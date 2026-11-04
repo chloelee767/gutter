@@ -1,0 +1,192 @@
+# gutter -- design
+
+Review git diffs locally in the browser -- your working tree, a branch, or a GitHub PR -- with inline comment threads and **IDE-grade code navigation powered by LSP** (go to definition, find references, hover, implementations, symbols). Navigation is the point: it is what GitHub's PR view lacks.
+
+Sibling of [margin](https://github.com/chloelee767/margin) (comments on markdown); same stack and conventions, and gutter reuses margin's re-anchoring code.
+
+## 1. Goals / non-goals
+
+**Goals (P0)**
+- View diffs: local changes (working tree + index + untracked vs `HEAD`), branch vs base (`gutter main`), arbitrary ranges (`a..b`, `a...b`), GitHub PRs (`gutter pr 123`, or a PR URL).
+- Comment: line / line-range threads on either side of a diff, reply, resolve, edit, delete; comments survive edits and rebases (re-anchoring), and show as *outdated* when their code is gone.
+- LSP navigation on any language with an LSP server; **Go (gopls) must work well**: hover, definition, type definition, implementation, references, document symbols, workspace symbols, document highlights, semantic tokens. Navigation works across files, into files not in the diff, and into dependencies (Go module cache, GOROOT). Back/forward history.
+- Edit files (local mode), save to disk, LSP sees edits. Must cope with large files (multi-MB).
+- CLI usable by humans and AI agents: open the UI, list/add/reply/resolve comments (so an agent can address review comments).
+
+**P1** (after P0 is solid): show existing GitHub PR review comments (read-only), PR description/overview, file-level and review-level comments.
+**Non-goals:** posting to GitHub, multi-user, remote hosting, being a full IDE (no debugger, terminals, git operations other than read + worktree management).
+**Anti-goals:** a comment silently attached to the wrong line; LSP features that silently return nothing (always surface "LSP not available / still indexing"); losing unsaved edits or draft comments.
+
+## 2. Key decisions
+
+| Topic | Decision | Why |
+|---|---|---|
+| Stack | TypeScript. Node >= 22 server + CLI (`node:http`, no framework), Svelte 5 + Vite SPA, pnpm. | Same as margin; one language. |
+| Editor | **Monaco** (`monaco-editor` ESM, Vite workers). `DiffEditor` for diffs, `Editor` for plain files. | Virtualized (large files), built-in diff (side-by-side/inline, hide unchanged regions), and built-in LSP-shaped UI: hover, cmd-click definition, peek references, quick outline, semantic tokens, editor opener for cross-file jumps. |
+| LSP transport | Server spawns language servers (stdio, `vscode-jsonrpc`) and exposes a generic request endpoint; the web client registers Monaco providers that call it. No `monaco-languageclient`. | Thin, version-stable, server owns document sync and process lifetime; one LSP process serves all browser tabs. |
+| Not `monaco.lsp` | Monaco >= 0.55 ships `lsp.MonacoLspClient` (one transport = one server, syncs every created model via `onDidCreateModel`). Rejected: base-side and dependency models would be opened on the server, no indexing-status hooks, one websocket per language server. | Control over sync, status UX and multi-server routing. |
+| Head checkout | LSP needs the head revision on disk. Local / `<rev>` targets: the working tree itself (editable). Commit heads and PRs: a **managed worktree** (`git worktree add --detach`) under `~/.gutter/worktrees/`, read-only in the UI. | Real files on disk is what language servers expect. |
+| Base-side navigation | Old-side (base) models are not on disk. LSP requests on the old side are mapped to the head side through the diff line mapping when the line is unchanged; on changed/deleted lines navigation is unavailable (UI says so). | Cheap; covers most reading. (Later: a base worktree + second LSP.) |
+| Storage | `~/.gutter/` (override `GUTTER_HOME`): JSON per review + content-addressed snapshots; dirs 0700, files 0600; atomic writes + lock files (ported from margin). | Nothing in user repos. Greppable by agents. |
+| Comment anchoring | Port margin's `anchor.ts`/`diff.ts`/`text.ts` (char-offset re-anchoring with snapshots). A line-range anchor is stored as the char range of whole lines. | Battle-tested; orphan rather than mis-attach. |
+| Security | Bind 127.0.0.1; `Host` check; non-GET needs `X-Gutter: 1`; `/api/*` refuses cross-site `Sec-Fetch-Site`. File reads only under the review's head root, the repo root, GOROOT, GOMODCACHE, or a path an LSP response returned (allowlist). Writes only to files under an editable head root. | Same model as margin + a read allowlist. |
+
+## 3. Concepts
+
+- **Repo**: a git repository (main worktree root, `git rev-parse --show-toplevel` of where the CLI ran; for managed worktrees the *main* repo is the owner).
+- **Target** (what is diffed):
+  - `{ kind: 'local', base: string }` -- base rev spec, default `HEAD`; head = working tree. `gutter main` = `{ kind:'local', base:'main', mergeBase:true }`: base is `merge-base(main, HEAD)`.
+  - `{ kind: 'range', base: string, head: string, mergeBase: boolean }` -- `a..b` (mergeBase false) / `a...b` (true). If `head` resolves to the commit checked out in the working tree *and* the tree is clean, still use a managed worktree (keeps it stable/read-only). 
+  - `{ kind: 'pr', owner, repo, number }` -- resolved with `gh pr view`; fetch `refs/pull/N/head` and the base branch from the remote matching `owner/repo`; base = `merge-base(baseOid, headOid)` (GitHub's three-dot), head = managed worktree at `headOid`. Refreshing updates the worktree (`git checkout --detach --force <newOid>`).
+- **Review**: a target in a repo. `reviewId = sha1(repoRoot + "\0" + targetKey).slice(0, 16)`; `targetKey`: `local:<base>[:mb]`, `range:<base>..<head>` / `range:<base>...<head>`, `pr:<owner>/<repo>#<n>`. Base/head oids are re-resolved on every load (HEAD moves; PRs get pushes); comments re-anchor.
+- **Head root**: absolute dir where head files live (working tree or managed worktree). LSP workspace root = head root.
+- **Side**: `'old'` (base) or `'new'` (head).
+
+## 4. Storage
+
+```
+$GUTTER_HOME (default ~/.gutter)
+  reviews/<reviewId>.json      ReviewRecord
+  snapshots/<sha256>.txt       file contents comments were anchored to (content-addressed, shared)
+  worktrees/<repoName>-<reviewId>/   managed worktrees
+  server.json                  { port, pid, startedAt, version }
+  config.json                  user config (LSP servers, etc.), optional
+  locks/<reviewId>.lock
+```
+
+`ReviewRecord` (see `src/shared/types.ts`, the source of truth for all shared types):
+```ts
+{ schemaVersion: 1, id, repoRoot, target, title, createdAt, updatedAt,
+  threads: Thread[], viewed: Record<path, contentHash /* new-side hash when marked */> }
+```
+A file counts as *viewed* only while its current new-side hash equals the stored one (GitHub semantics: changes un-view it).
+
+Snapshot GC: snapshots not referenced by any thread and older than 7 days are deleted on server start (at most daily).
+
+## 5. Comments and anchoring
+
+```ts
+interface LineAnchorSnapshot extends AnchorSnapshot { startLine: number; endLine: number } // 1-based inclusive, informative
+interface Thread {
+  id: 't_xxxxxx'; path: string /* repo-relative, new path for renames */; side: 'old'|'new';
+  anchor: { original: AnchorSnapshot; current: AnchorSnapshot }; // margin AnchorSnapshot: start/end char offsets of whole lines, quote, prefix, suffix, docHash
+  status: 'open'|'resolved'; createdAt; resolvedAt?; resolvedBy?; comments: Comment[] }
+```
+- Creating: client sends `{ path, side, startLine, endLine, contentHash }` (hash of the content the user saw). Server converts to the char range `[lineStart(startLine), lineEnd(endLine) incl. trailing \n)`, snapshots the content, stores the thread. If `contentHash` differs from the current content, re-anchor from the snapshot of the seen version (the server snapshots every version it serves via `/file`); orphaned -> 409.
+- Resolving (every review load): for each thread, take the current content of `path` on `side` (renames: the thread's path is matched against `path` and `oldPath` of file entries; old side uses `oldPath`), run margin's `resolveAnchor`, then convert the resolved char range to lines. States: `anchored`, `changed` (text differs: still shown at the new place, marked "code changed"), `orphaned` (shown as **outdated**: in the comments panel and, if `nearLine` is known, as a collapsed outdated thread at that line). File no longer in the diff -> thread is still listed, state from resolving against the file at head (if it exists), with a "not in diff" note.
+- `current` is persisted after resolution (sticky tracking), `original` only changes on explicit reattach (P1).
+
+Authors: `--author`, else `$GUTTER_AUTHOR`, else `git config user.name`, else `$USER`. Comment bodies are markdown.
+
+## 6. Server
+
+`gutter` reuses a running server (`server.json`, health check) or starts one in the foreground; default port 4488 (next free up to +20). One server serves all reviews and repos.
+
+### 6.1 HTTP API (JSON; errors `{ error: { code, message } }` -> 400 INVALID / 404 NOT_FOUND|FILE_MISSING / 409 CONFLICT|AMBIGUOUS / 500)
+
+| Method | Path | Body / query | Returns |
+|---|---|---|---|
+| GET | `/api/health` | | `{ ok, version, pid }` |
+| GET | `/api/me` | | `{ name }` |
+| GET | `/api/reviews` | | `ReviewSummary[]` (known reviews, newest first) |
+| POST | `/api/reviews` | `{ repoRoot, target }` | `{ id }` -- register (CLI uses this) |
+| GET | `/api/reviews/:id` | | `ReviewView` (re-resolves base/head, file list, all threads) |
+| POST | `/api/reviews/:id/refresh` | | `ReviewView` (PR: re-fetch + update worktree) |
+| GET | `/api/reviews/:id/file` | `?path=` | `FileDiff` (both sides' content; snapshots served versions) |
+| PUT | `/api/reviews/:id/file` | `{ path, content, baseHash }` (body limit 200MB) | `{ hash }`; 409 if disk hash != baseHash; 400 if head not editable |
+| GET | `/api/reviews/:id/files/all` | | `{ paths: string[] }` all tracked + untracked-not-ignored files at head (quick open) |
+| GET | `/api/fs` | `?review=&path=<abs>` | `OpenedFile` (allowlist, §2) |
+| POST | `/api/reviews/:id/threads` | `{ path, side, startLine, endLine, contentHash, body, author? }` | `ResolvedThread` |
+| POST | `/api/threads/:id/replies` | `{ body, author? }` | `ResolvedThread` |
+| POST | `/api/threads/:id/status` | `{ status, author? }` | `ResolvedThread` |
+| PATCH | `/api/comments/:id` | `{ body }` | `ResolvedThread` |
+| DELETE | `/api/comments/:id` | | `{ deletedThread }` (deleting root comment deletes the thread) |
+| DELETE | `/api/threads/:id` | | `{ ok }` |
+| POST | `/api/reviews/:id/viewed` | `{ path, viewed, hash }` | `{ ok }` |
+| POST | `/api/reviews/:id/lsp` | `LspRequest` | `LspResponse` |
+| GET | `/api/reviews/:id/lsp/status` | | `LspStatus[]` |
+| GET | `/api/reviews/:id/events` | | SSE: `files` (head files changed on disk: `{ paths }`), `threads` (store changed), `lsp` (`LspStatus`), heartbeat every 15s |
+
+Static: `dist/web`, SPA fallback; the SPA route is `/r/<reviewId>`.
+
+### 6.2 Git (`src/core/git.ts`)
+All via `git` subprocesses (`execFile`, `maxBuffer` large, `-c core.quotepath=false`, NUL-separated output `-z`). Key operations: resolve rev, merge-base, `diff --name-status -z -M` + `--numstat -z` between base oid and (working tree | head oid), untracked files (`ls-files --others --exclude-standard -z`), `cat-file --batch` / `show <oid>:<path>` for old content, binary detection (numstat `-`, or NUL byte in first 8KB), *generated* detection (`.gitattributes` `linguist-generated`, first 1KB contains `Code generated` + `DO NOT EDIT`, well-known names: `go.sum`, `*.pb.go`, `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `*.min.js`). Generated files are collapsed (not auto-opened, not counted as unviewed) but viewable.
+
+### 6.3 File watching
+Per head root with an open SSE client: `fs.watch(root, { recursive: true })`, ignoring `.git/` except `HEAD`, `index`, `refs/`; debounce 300ms; emit `files` with changed repo-relative paths; also forwards to the LSP hub (`workspace/didChangeWatchedFiles`). Fallback polling if `fs.watch` throws.
+
+### 6.4 LSP hub (`src/lsp/`)
+- `LspHub.get(headRoot, languageId)` -> lazily spawned `LspServer` (one per root+server config). Idle shutdown after 30 min without requests; restart on crash (max 3 times / 5 min, then status `error`).
+- Server configs: built-ins below, overridable/extended via `~/.gutter/config.json` `{ "lsp": { "<languageId>": { "command": [...], "extensions": [...], "initializationOptions": {}, "settings": {} } } }`. A missing binary -> status `unavailable` with a message naming the command.
+
+| languageId | command | extensions |
+|---|---|---|
+| go | `gopls` (also tries `$(go env GOPATH)/bin/gopls`) | .go (+ go.mod/go.work via gopls' own handling: `go.mod` languageId `go.mod`) |
+| typescript / javascript (+react variants) | `typescript-language-server --stdio` | .ts .tsx .mts .cts .js .jsx .mjs .cjs |
+| python | `pyright-langserver --stdio` (fallback `basedpyright-langserver`, `pylsp`) | .py |
+| rust | `rust-analyzer` | .rs |
+| c / cpp | `clangd` | .c .h .cc .cpp .hpp .cxx |
+| java | `jdtls` | .java |
+- gopls: `initializationOptions`/settings `{ semanticTokens: true, hoverKind: 'FullDocumentation', linksInHover: true, usePlaceholders: false }`; answer `workspace/configuration` from settings; answer `client/registerCapability`, `window/workDoneProgress/create`, `workspace/workspaceFolders` properly; track `$/progress` into `LspStatus` (`starting` / `indexing` with message / `ready` / `error` / `unavailable`).
+- Document sync (full sync, `TextDocumentSyncKind.Full` sent regardless): before any `textDocument/*` request for a URI, the hub ensures it is opened (disk content, or the client's latest unsaved content). Client sends unsaved edits with `LspRequest.method = 'gutter/didChange'` `{ uri, text }` (debounced) and `gutter/didClose`. Disk changes from the watcher -> `didChange` for open docs not dirty in any client, plus `didChangeWatchedFiles`.
+- Generic request: `LspRequest = { method, params, languageId? }`. Allowed methods: `textDocument/{hover,definition,declaration,typeDefinition,implementation,references,documentHighlight,documentSymbol,semanticTokens/full,semanticTokens/range,signatureHelp,foldingRange,prepareCallHierarchy,codeLens?}`, `callHierarchy/{incomingCalls,outgoingCalls}`, `workspace/symbol` (fan out to all running servers of the root, or `languageId`), plus `gutter/didChange`, `gutter/didClose`. The response also returns `semanticTokensLegend` on demand via `LspStatus.legend`.
+- Every `Location`/`LocationLink` URI in a response is added to the review's read allowlist so the client can `GET /api/fs` it.
+- URIs: `file://` absolute paths of the head root (or dependencies). Requests must target the head root or allowlisted files; base-side mapping is done by the client.
+
+## 7. Web UI
+
+```
+┌─ top bar ── gutter · repo · [base ▸ head] · PR #123 title ↗ · ⟳ · LSP: gopls ● ready · ⚙ ────────────┐
+├─ sidebar (resizable, Mod+B) ─┬─ main ───────────────────────────────────────────────────────────────┤
+│ [Files] [Comments]            │ breadcrumb: ← → | path/to/file.go  +12 −3  ☐ Viewed  ⋯               │
+│ filter…                       │ Monaco DiffEditor (side-by-side | inline), unchanged regions hidden  │
+│ ▾ pkg/foo                     │   inline comment threads (view zones), "+" on line-number hover       │
+│    M bar.go   +12 −3  💬2 ✓    │   cmd-click = definition, hover = LSP hover, ⇧F12 = peek references    │
+│    A baz.go   +40             │ ...or a plain Monaco Editor for a non-diff file (after navigation)    │
+├───────────────────────────────┴──────────────────────────────────────────────────────────────────────┤
+│ status bar: Ln 12, Col 4 · Go · gopls: indexing (Loading packages…) · 3/12 files viewed · ? shortcuts │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+- **Landing (`/`)**: list of known reviews (repo, target, open comment count, updated). Opening a review: `/r/<id>`; current file in the URL hash (`#f=<path>&l=<line>`), so reload/back works.
+- **File tree**: compressed directories, status letter (A/M/D/R/U), +/- counts, comment count, viewed check; generated files dimmed and collapsed under "Generated"; filter box (fuzzy). First file opens automatically.
+- **Diff view**: Monaco DiffEditor; `hideUnchangedRegions` on (toggle), side-by-side by default (inline below 1000px or by toggle), ignore-whitespace toggle, word-wrap toggle; light/dark follows the system. New side editable in local mode only (dirty dot, Mod+S saves, 409 -> conflict dialog: reload or overwrite). On a disk change: clean editor reloads keeping view state; dirty editor shows a banner. Binary / too-large (> 50MB) files show a placeholder; > 5MB diff computation is skipped (new-side only, notice). Deleted file: old side only; added: new side only.
+- **Comments**: hovering the line-number area shows a "+" glyph; click (or drag across lines, or select and press Mod+Alt+C / context menu "Add comment") opens a composer as a view zone below the last line. Threads render as view zones (Svelte components mounted into the zone DOM node; height tracked with ResizeObserver). Thread: comments (author, relative time, markdown via `marked` + `DOMPurify`), reply, resolve/reopen, edit/delete own comments, collapse; resolved threads collapsed to a one-line summary. Changed/outdated badges. Drafts saved to `localStorage` per review+anchor and restored. Comments tab lists all threads by file (filter: open/resolved/outdated), click jumps.
+- **LSP providers** (registered for every Monaco language, dispatching by model URI): hover, definition, declaration, typeDefinition, implementation, references, documentHighlight, documentSymbol (Mod+Shift+O outline), document semantic tokens (legend from status), workspace symbols in the palette. Before returning cross-file locations, the client fetches those files (`/api/fs`) and creates Monaco models so peek widgets can preview them. `registerEditorOpener` routes cross-file jumps to the app's navigation: file in the review -> diff view of it at that line (new side); otherwise -> plain file view (read-only unless under an editable head root).
+- **Navigation history**: every jump (definition, reference, palette, file tree) pushes `{ file, mode, position }`; Back/Forward via toolbar buttons, Ctrl+- / Ctrl+Shift+-, mouse buttons 3/4.
+- **Palette (Mod+P)**: files (review files first, then all files), `@` symbols in current file, `#` workspace symbols (LSP), `:` go to line, `>` commands.
+- **Shortcuts**: Alt+J / Alt+K next/prev file; F7 / Shift+F7 next/prev change (Monaco); Alt+V toggle viewed (and go to next unviewed); Mod+Alt+C comment; Mod+P palette; Mod+B sidebar; F12 / Mod+click definition; Shift+F12 references; Mod+F12 implementations; `?` help overlay (when not typing).
+- **LSP status**: pill in the top bar and status bar; when a provider is invoked while indexing / unavailable, show a transient notice instead of silently doing nothing.
+
+## 8. CLI (`gutter`)
+
+```
+gutter [target] [--no-open] [--port N]   open the UI for a review (starts the server in the foreground if none)
+       target: (none) | <rev> | <a>..<b> | <a>...<b> | pr <n|url> | <github PR url>
+gutter serve [--port 4488]
+gutter reviews [--json]                  known reviews
+gutter comments [target] [--all] [--json]   threads with file:line and code context (agent view)
+gutter add <path>:<line>[-<line>] -m <body> [--side old] [target]
+gutter reply <thread-id> -m <body>       (-m - reads stdin)
+gutter resolve <thread-id> [-m <body>] / gutter reopen <thread-id>
+gutter edit <comment-id> -m <body> / gutter rm <thread-id|comment-id>
+gutter worktrees [--prune]               managed worktrees
+gutter guide                             agent guide (docs/AGENT_GUIDE.md)
+```
+CLI works without a running server (reads/writes the store directly; locks make it safe). Ids accept unique prefixes. Exit codes: 0 ok, 1 usage/validation, 2 not found, 3 conflict/ambiguous.
+
+## 9. Code layout
+
+```
+src/shared/types.ts     API + store types (imported by server and web)
+src/core/               git.ts, targets.ts, review.ts (ReviewService), github.ts, worktrees.ts,
+                        store.ts, anchor.ts, diff.ts, text.ts (ported from margin), comments.ts, config.ts, paths.ts
+src/lsp/                hub.ts, server.ts (one LSP process), configs.ts, documents.ts, status.ts
+src/server/             index.ts, http.ts, api.ts, events.ts, watch.ts, static.ts
+src/cli/                index.ts + commands
+web/src/                App.svelte, lib/ (api, monaco setup, lsp providers, navigation, drafts), components/
+```
+
+## 10. Testing
+
+- vitest. Core: real temp git repos (no mocking git). Anchoring: margin's tests ported. LSP: integration tests against real `gopls` on a fixture Go module in `fixtures/go-sample` (skipped with a message if gopls is missing). Server: HTTP tests on an ephemeral port. Web: pure logic modules (tree building, navigation history, line mapping) unit-tested.
+- Manual/agent E2E in a browser against this repo and a real Go repo.

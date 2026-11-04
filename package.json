@@ -1,0 +1,43 @@
+{
+  "name": "gutter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Review git diffs and PRs locally with comments and LSP-powered code navigation",
+  "type": "module",
+  "bin": {
+    "gutter": "./bin/gutter.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm build:web && pnpm build:node",
+    "build:web": "vite build",
+    "build:node": "tsc -p tsconfig.node.json",
+    "dev": "vite",
+    "test": "vitest run",
+    "check": "tsc -p tsconfig.node.json --noEmit && svelte-check --tsconfig ./tsconfig.web.json"
+  },
+  "dependencies": {
+    "approx-string-match": "^2.0.1",
+    "commander": "^15.0.0",
+    "diff-match-patch": "^1.0.5",
+    "vscode-jsonrpc": "^10.0.0",
+    "vscode-languageserver-protocol": "^3.18.5"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@tsconfig/svelte": "^5.0.8",
+    "@types/diff-match-patch": "^1.0.36",
+    "@types/node": "^26.6.6",
+    "dompurify": "^3.4.17",
+    "happy-dom": "^21.0.4",
+    "marked": "^18.1.3",
+    "monaco-editor": "^0.57.0",
+    "svelte": "^5.57.3",
+    "svelte-check": "^4.7.8",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.5",
+    "vitest": "^5.1.0"
+  }
+}

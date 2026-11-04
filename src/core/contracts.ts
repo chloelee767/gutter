@@ -1,0 +1,118 @@
+// Internal service boundaries. Implementations:
+//   ReviewService  -> src/core/review.ts   (git, targets, PRs, worktrees, file contents, viewed state)
+//   CommentService -> src/core/comments.ts (store, anchoring, thread CRUD)
+//   LspHub         -> src/lsp/hub.ts       (language server processes, document sync, status)
+// The server (src/server) and CLI (src/cli) only talk to these interfaces.
+
+import type {
+  FileDiff,
+  LspRequest,
+  LspResponse,
+  LspStatus,
+  OpenedFile,
+  ResolvedThread,
+  ReviewRecord,
+  ReviewSummary,
+  ReviewView,
+  Side,
+  Target,
+  ThreadStatus,
+} from '../shared/types.js';
+
+export class GutterError extends Error {
+  constructor(
+    readonly code: 'INVALID' | 'NOT_FOUND' | 'FILE_MISSING' | 'AMBIGUOUS' | 'CONFLICT' | 'UNAVAILABLE',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'GutterError';
+  }
+}
+
+/** Resolved, loaded state of a review needed by comments + LSP. */
+export interface ReviewContext {
+  record: ReviewRecord;
+  repoRoot: string;
+  headRoot: string;
+  editable: boolean;
+  baseOid: string;
+  headOid: string | null; // null = working tree
+  /** Content of a repo-relative path on a side at the current base/head; null if absent/binary/too large. */
+  getContent(path: string, side: Side): Promise<string | null>;
+  /** Whether (path, side) is part of the current diff (side 'old' matches FileEntry.oldPath ?? path). */
+  inDiff(path: string, side: Side): boolean;
+}
+
+/**
+ * Persistence for ReviewRecords + snapshots (src/core/store.ts, ported from margin's store/fs-atomic).
+ * Both ReviewService (viewed state, record creation) and CommentService (threads) write records,
+ * so every read-modify-write goes through `update` (lock + atomic rename).
+ */
+export interface ReviewStore {
+  readonly home: string; // GUTTER_HOME, default ~/.gutter
+  read(reviewId: string): Promise<ReviewRecord | null>;
+  /** Locked read-modify-write. `fn` may mutate and return the record; throws NOT_FOUND if missing. */
+  update(reviewId: string, fn: (record: ReviewRecord) => ReviewRecord | void): Promise<ReviewRecord>;
+  /** Create if missing (locked); returns the existing record otherwise. */
+  ensure(record: ReviewRecord): Promise<ReviewRecord>;
+  list(): Promise<ReviewRecord[]>;
+  writeSnapshot(content: string): Promise<string /* sha256 hex */>;
+  readSnapshot(hash: string): Promise<string | null>;
+  /** Snapshot GC (unreferenced and older than 7 days), at most daily. */
+  collectGarbageIfDue(): Promise<{ removed: number } | null>;
+}
+
+/** ReviewService implementation is constructed with `{ store: ReviewStore, comments: CommentService }`;
+ *  `view()` calls `comments.resolveAll(ctx)` to fill `ReviewView.threads` / `FileEntry.threadCount`. */
+export interface ReviewService {
+  /** Parse a CLI target string ("", "main", "a..b", "a...b", "pr 12", a PR URL) relative to cwd's repo. */
+  parseTarget(cwd: string, args: string[]): Promise<{ repoRoot: string; target: Target }>;
+  /** Create (or find) the review record; returns its id. Does not fetch/create worktrees. */
+  register(repoRoot: string, target: Target): Promise<string>;
+  list(): Promise<ReviewSummary[]>;
+  /** Resolve base/head (creating/updating managed worktrees, fetching PRs if needed). */
+  context(reviewId: string, opts?: { refresh?: boolean }): Promise<ReviewContext>;
+  view(reviewId: string, opts?: { refresh?: boolean }): Promise<ReviewView>;
+  fileDiff(reviewId: string, path: string): Promise<FileDiff>;
+  saveFile(reviewId: string, path: string, content: string, baseHash: string): Promise<{ hash: string }>;
+  allFiles(reviewId: string): Promise<string[]>;
+  /** Read any allowed file (see DESIGN §2 Security). `extraAllowed` = LSP-returned paths. */
+  openFile(reviewId: string, absPath: string, extraAllowed: (absPath: string) => boolean): Promise<OpenedFile>;
+  setViewed(reviewId: string, path: string, viewed: boolean, hash: string): Promise<void>;
+  /** Managed worktrees (for `gutter worktrees`). */
+  listWorktrees(): Promise<{ path: string; reviewId: string | null; repoRoot: string | null }[]>;
+  pruneWorktrees(): Promise<string[]>;
+}
+
+export interface CommentService {
+  /** Resolve every thread of the review against current content; persists updated `current` anchors. */
+  resolveAll(ctx: ReviewContext): Promise<ResolvedThread[]>;
+  createThread(
+    ctx: ReviewContext,
+    input: { path: string; side: Side; startLine: number; endLine: number; contentHash: string; body: string; author: string },
+  ): Promise<ResolvedThread>;
+  reply(threadId: string, input: { body: string; author: string }): Promise<{ reviewId: string; threadId: string }>;
+  setStatus(threadId: string, status: ThreadStatus, author: string): Promise<{ reviewId: string; threadId: string }>;
+  editComment(commentId: string, body: string): Promise<{ reviewId: string; threadId: string }>;
+  deleteComment(commentId: string): Promise<{ reviewId: string; deletedThread: boolean }>;
+  deleteThread(threadId: string): Promise<{ reviewId: string }>;
+  /** Find a thread or comment by id or unique prefix (with or without t_/c_), across all reviews. */
+  find(idOrPrefix: string): Promise<{ reviewId: string; threadId: string; commentId?: string }>;
+  /** Store a snapshot of served content so later comments made against it can be re-anchored. */
+  snapshot(content: string): Promise<string /* hash */>;
+}
+
+export interface LspHub {
+  request(ctx: { reviewId: string; headRoot: string; allowRead: (absPath: string) => boolean }, req: LspRequest): Promise<LspResponse>;
+  /** Start servers likely needed for a review (e.g. gopls for .go files) so indexing begins early. */
+  warm(headRoot: string, languageIds: string[]): void;
+  status(headRoot: string): LspStatus[];
+  onStatus(listener: (status: LspStatus) => void): () => void;
+  /** Disk changes under a head root (abs paths). */
+  filesChanged(headRoot: string, absPaths: string[]): void;
+  /** Absolute paths that LSP responses returned for this review (read allowlist). */
+  isAllowed(reviewId: string, absPath: string): boolean;
+  /** Language id (config key) for a path, or null if no server is configured. */
+  languageFor(absPath: string): string | null;
+  shutdown(): Promise<void>;
+}
