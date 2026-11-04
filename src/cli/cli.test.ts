@@ -1,0 +1,217 @@
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { initRepo, isolateGitConfig, tempDir, writeFiles } from '../core/test-repo.js';
+import type { RunningServer } from '../server/index.js';
+import type { ResolvedThread, ReviewSummary } from '../shared/types.js';
+import type { AgentReview } from './agent-view.js';
+import { parseLocation, runCli } from './program.js';
+
+beforeAll(() => isolateGitConfig());
+
+let dir: string;
+let repo: string;
+let opened: string[];
+let servers: RunningServer[];
+
+const MAIN_GO = `package main
+
+import "fmt"
+
+func main() {
+	fmt.Println("hello")
+}
+
+func helper() int {
+	return 1
+}
+`;
+
+beforeEach(() => {
+  dir = tempDir('gutter-cli-');
+  repo = join(dir, 'repo');
+  mkdirSync(repo);
+  initRepo(repo, { 'main.go': MAIN_GO, 'pkg/util.go': 'package pkg\n\nfunc Util() {}\n' });
+  writeFiles(repo, { 'main.go': MAIN_GO.replace('"hello"', '"hello, world"') });
+  opened = [];
+  servers = [];
+});
+
+afterEach(async () => {
+  for (const s of servers) await s.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function gutter(args: string[], opts: { cwd?: string; stdin?: string } = {}) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await runCli(args, {
+    cwd: opts.cwd ?? repo,
+    env: { ...process.env, GUTTER_HOME: join(dir, 'home'), GUTTER_AUTHOR: 'tester' },
+    stdout: (t) => out.push(t),
+    stderr: (t) => err.push(t),
+    readStdin: async () => opts.stdin ?? '',
+    openBrowser: (url) => opened.push(url),
+    onServer: (s) => servers.push(s),
+  });
+  return { code, stdout: out.join('\n'), stderr: err.join('\n') };
+}
+
+async function gutterJson<T>(args: string[], opts: { cwd?: string; stdin?: string } = {}): Promise<T> {
+  const { code, stdout, stderr } = await gutter([...args, '--json'], opts);
+  expect(code, stderr).toBe(0);
+  return JSON.parse(stdout) as T;
+}
+
+describe('parseLocation', () => {
+  it('parses lines and ranges', () => {
+    expect(parseLocation('a/b.go:3')).toEqual({ path: 'a/b.go', startLine: 3, endLine: 3 });
+    expect(parseLocation('a:b.go:3-5')).toEqual({ path: 'a:b.go', startLine: 3, endLine: 5 });
+    expect(() => parseLocation('a.go')).toThrow(/expected/);
+    expect(() => parseLocation('a.go:5-3')).toThrow(/invalid line range/);
+  });
+});
+
+describe('gutter (open)', () => {
+  it('registers the review, starts a server and opens the browser', async () => {
+    const { code, stdout } = await gutter([]);
+    expect(code).toBe(0);
+    expect(servers).toHaveLength(1);
+    const url = stdout.split('\n').at(-1)!;
+    expect(url).toMatch(new RegExp(`^${servers[0]!.url}/r/[0-9a-f]{16}$`));
+    expect(opened).toEqual([url]);
+    const res = await fetch(url.replace(/\/r\//, '/api/reviews/'));
+    expect(res.status).toBe(200);
+  });
+
+  it('reuses a running server', async () => {
+    await gutter(['--no-open']);
+    const second = await gutter(['--no-open']);
+    expect(servers).toHaveLength(1);
+    expect(second.stdout).toMatch(new RegExp(`^${servers[0]!.url}/r/`));
+    expect(opened).toEqual([]);
+  });
+
+  it('fails with exit 1 for an unknown revision', async () => {
+    const { code, stderr } = await gutter(['nosuchbranch', '--no-open']);
+    expect(code).toBe(1);
+    expect(stderr).toBe('gutter: unknown revision: nosuchbranch');
+    expect(servers).toHaveLength(0);
+  });
+});
+
+describe('comments', () => {
+  it('adds a thread and shows it with code context', async () => {
+    const thread = await gutterJson<ResolvedThread>(['add', 'main.go:6', '-m', 'Use a constant?']);
+    expect(thread).toMatchObject({ path: 'main.go', side: 'new', resolution: { state: 'anchored', startLine: 6, endLine: 6 } });
+    expect(thread.comments).toMatchObject([{ author: 'tester', body: 'Use a constant?' }]);
+
+    const { code, stdout } = await gutter(['comments']);
+    expect(code).toBe(0);
+    expect(stdout).toContain('Review ');
+    expect(stdout).toContain(`━━ ${thread.id} · open · main.go:6`);
+    expect(stdout).toContain('new side: the file in your working tree');
+    expect(stdout).toContain('  > 6 │ \tfmt.Println("hello, world")');
+    expect(stdout).toContain('    3 │ import "fmt"');
+    expect(stdout).toContain('    9 │ func helper() int {');
+    expect(stdout).toMatch(/tester · just now · c_[a-z0-9]{6}\n {5}Use a constant\?/);
+  });
+
+  it('resolves paths relative to the cwd', async () => {
+    const thread = await gutterJson<ResolvedThread>(['add', 'util.go:3', '-m', 'x'], { cwd: join(repo, 'pkg') });
+    expect(thread.path).toBe('pkg/util.go');
+  });
+
+  it('comments on the old side', async () => {
+    const thread = await gutterJson<ResolvedThread>(['add', 'main.go:6', '--side', 'old', '-m', 'was fine']);
+    expect(thread.resolution.text).toBe('\tfmt.Println("hello")\n');
+    const { stdout } = await gutter(['comments']);
+    expect(stdout).toContain('OLD side: the base version');
+  });
+
+  it('gives JSON for agents', async () => {
+    await gutter(['add', 'main.go:9-11', '-m', 'Unused']);
+    const view = await gutterJson<AgentReview>(['comments']);
+    expect(view.review).toMatchObject({ title: 'Local changes vs HEAD', repoRoot: repo, headRoot: repo, editable: true });
+    expect(view.counts).toEqual({ open: 1, resolved: 0 });
+    expect(view.threads[0]).toMatchObject({ path: 'main.go', side: 'new', state: 'anchored', startLine: 9, endLine: 11, inDiff: true });
+    expect(view.threads[0]!.code!.filter((l) => l.commented).map((l) => l.line)).toEqual([9, 10, 11]);
+    expect(view.threads[0]!.code![0]).toEqual({ line: 6, text: '\tfmt.Println("hello, world")', commented: false });
+  });
+
+  it('marks changed and outdated threads', async () => {
+    await gutter(['add', 'main.go:9-11', '-m', 'Remove helper']);
+    await gutter(['add', 'main.go:6', '-m', 'Greeting']);
+    writeFileSync(join(repo, 'main.go'), MAIN_GO.replace('"hello"', '"hi there"').replace(/\nfunc helper[\s\S]*$/, '\n'));
+    const { stdout } = await gutter(['comments']);
+    expect(stdout).toContain('OUTDATED: the commented code no longer exists');
+    expect(stdout).toContain('    - func helper() int {');
+  });
+
+  it('replies, resolves, reopens, edits and deletes', async () => {
+    const thread = await gutterJson<ResolvedThread>(['add', 'main.go:6', '-m', 'Why?']);
+    const short = thread.id.slice(2, 5);
+
+    const replied = await gutterJson<ResolvedThread>(['reply', short, '-m', '-'], { stdin: 'Because\nreasons\n' });
+    expect(replied.comments.map((c) => c.body)).toEqual(['Why?', 'Because\nreasons']);
+
+    expect((await gutter(['resolve', thread.id, '-m', 'Done'])).stdout).toMatch(/^Resolved t_\w+ · resolved/);
+    expect((await gutter(['comments'])).stdout).toContain('0 open, 1 resolved (1 resolved not shown');
+    expect((await gutter(['comments', '--all'])).stdout).toContain('(resolved by tester)');
+
+    expect((await gutterJson<ResolvedThread>(['reopen', thread.id])).status).toBe('open');
+    const edited = await gutterJson<ResolvedThread>(['edit', replied.comments[1]!.id, '-m', 'Edited']);
+    expect(edited.comments[1]!.body).toBe('Edited');
+
+    expect(await gutterJson(['rm', replied.comments[1]!.id])).toEqual({ kind: 'comment', id: replied.comments[1]!.id });
+    expect(await gutterJson(['rm', thread.id])).toEqual({ kind: 'thread', id: thread.id });
+    expect((await gutter(['comments'])).stdout).toContain('No open comment threads.');
+  });
+
+  it('uses documented exit codes', async () => {
+    expect((await gutter(['reply', 't_zzzzzz', '-m', 'x'])).code).toBe(2);
+    expect((await gutter(['add', 'main.go:999', '-m', 'x'])).code).toBe(1);
+    expect((await gutter(['add', 'nope.go:1', '-m', 'x'])).code).toBe(2);
+    const missingBody = await gutter(['add', 'main.go:1']);
+    expect(missingBody).toMatchObject({ code: 1, stderr: 'gutter: comment body is missing; pass -m <text> or -m - to read stdin' });
+    expect((await gutter(['frobnicate', 'a', 'b'])).code).toBe(1);
+    expect(await gutter(['pr'])).toMatchObject({ code: 1, stderr: 'gutter: usage: gutter pr <number|url>' });
+  });
+
+  it('reports a review that does not exist yet without creating it', async () => {
+    const { stdout } = await gutter(['comments', 'main']);
+    expect(stdout).toMatch(/^No review yet for main in /);
+    expect(await gutterJson<ReviewSummary[]>(['reviews'])).toEqual([]);
+  });
+
+  it('selects a review by id prefix', async () => {
+    const thread = await gutterJson<ResolvedThread>(['add', 'main.go:6', '-m', 'x']);
+    const [review] = await gutterJson<ReviewSummary[]>(['reviews']);
+    const view = await gutterJson<AgentReview>(['comments', '--review', review!.id.slice(0, 6)], { cwd: dir });
+    expect(view.threads.map((t) => t.id)).toEqual([thread.id]);
+  });
+});
+
+describe('other commands', () => {
+  it('lists reviews', async () => {
+    await gutter(['add', 'main.go:6', '-m', 'x']);
+    const { stdout } = await gutter(['reviews']);
+    expect(stdout).toMatch(/^[0-9a-f]{16} {2}Local changes vs HEAD {2}\[repo: \(local changes\)\] {2}1 open, 0 resolved/);
+  });
+
+  it('prints the agent guide', async () => {
+    const { code, stdout } = await gutter(['guide']);
+    expect(code).toBe(0);
+    expect(stdout).toContain('gutter comments');
+  });
+
+  it('lists and prunes worktrees', async () => {
+    expect((await gutter(['worktrees'])).stdout).toBe('No managed worktrees.');
+    expect((await gutter(['worktrees', '--prune'])).stdout).toBe('Nothing to prune.');
+  });
+
+  it('prints help and version with exit 0', async () => {
+    expect((await gutter(['--help'])).code).toBe(0);
+    expect((await gutter(['--version'])).stdout).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+});

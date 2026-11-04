@@ -171,6 +171,13 @@ export interface ReviewRecord {
   updatedAt: string;
   threads: Thread[];
   viewed: Record<string, string>; // path -> new-side hash when marked viewed
+  pr?: CachedPullRequest; // PR targets: last PR metadata fetched from GitHub (offline fallback)
+}
+
+export interface CachedPullRequest extends PullRequestInfo {
+  baseRefOid: string;
+  headRefOid: string;
+  fetchedAt: string; // ISO
 }
 
 // ---------- LSP ----------

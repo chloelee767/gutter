@@ -1,0 +1,294 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createLspHub } from '../lsp/hub.js';
+import { sha256Hex } from '../core/hash.js';
+import { initRepo, isolateGitConfig, tempDir, writeFiles } from '../core/test-repo.js';
+import type { FileDiff, OpenedFile, ResolvedThread, ReviewSummary, ReviewView } from '../shared/types.js';
+import { startServer, type RunningServer } from './index.js';
+import { createCoreServices, type CoreServices } from './services.js';
+
+beforeAll(() => isolateGitConfig());
+
+let dir: string;
+let repo: string;
+let services: CoreServices;
+let server: RunningServer;
+let reviewId: string;
+
+beforeEach(async () => {
+  dir = tempDir('gutter-server-');
+  repo = join(dir, 'repo');
+  mkdirSync(repo);
+  initRepo(repo, { 'main.go': 'package main\n\nfunc main() {}\n', 'notes.txt': 'one\ntwo\nthree\n' });
+  writeFiles(repo, { 'main.go': 'package main\n\nfunc main() { println("hi") }\n' });
+
+  const webDir = join(dir, 'web');
+  mkdirSync(join(webDir, 'assets'), { recursive: true });
+  writeFileSync(join(webDir, 'index.html'), '<!doctype html><title>gutter</title>');
+  writeFileSync(join(webDir, 'assets', 'app.js'), 'console.log(1)');
+
+  services = createCoreServices({ home: join(dir, 'home') });
+  const hub = createLspHub({ home: services.home, log: () => {} });
+  server = await startServer({ ...services, hub }, { port: 0, webDir, recordPollMs: 50, watch: { debounceMs: 50 } });
+  reviewId = await services.reviews.register(repo, { kind: 'local', base: 'HEAD', mergeBase: false });
+});
+
+afterEach(async () => {
+  await server.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function api(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (init.method && init.method !== 'GET') headers.set('X-Gutter', '1');
+  if (init.body) headers.set('Content-Type', 'application/json');
+  return fetch(server.url + path, { ...init, headers });
+}
+
+async function json<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await api(path, init);
+  expect(res.status, await res.clone().text()).toBe(200);
+  return (await res.json()) as T;
+}
+
+function send<T>(method: string, path: string, body: unknown): Promise<T> {
+  return json<T>(path, { method, body: JSON.stringify(body) });
+}
+
+function rawGet(path: string, headers: Record<string, string>): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port: server.port, path, headers }, (res) => {
+      res.resume();
+      resolve(res.statusCode!);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+/** Opens an SSE stream; `next()` resolves with the next named event. */
+async function openEvents(path: string) {
+  const controller = new AbortController();
+  const res = await fetch(server.url + path, { signal: controller.signal });
+  expect(res.headers.get('content-type')).toContain('text/event-stream');
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  async function next(type: string, timeoutMs = 5000): Promise<unknown> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const match = new RegExp(`event: ${type}\\ndata: (.*)\\n\\n`).exec(buffer);
+      if (match) {
+        buffer = buffer.slice(match.index + match[0].length);
+        return JSON.parse(match[1]!);
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error(`no ${type} event received; got: ${buffer}`);
+      const chunk = await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`no ${type} event received; got: ${buffer}`)), remaining)),
+      ]);
+      if (chunk.done) throw new Error('stream closed');
+      buffer += decoder.decode(chunk.value);
+    }
+  }
+
+  return { next, close: () => controller.abort() };
+}
+
+describe('security checks', () => {
+  it('rejects a foreign Host header', async () => {
+    expect(await rawGet('/api/health', { Host: `evil.example:${server.port}` })).toBe(403);
+    expect(await rawGet('/api/health', { Host: `localhost:${server.port}` })).toBe(200);
+    expect(await rawGet('/api/health', { Host: `127.0.0.1:${server.port}` })).toBe(200);
+  });
+
+  it('requires X-Gutter on non-GET requests', async () => {
+    const res = await fetch(`${server.url}/api/reviews/${reviewId}/viewed`, { method: 'POST', body: '{}' });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: { code: 'INVALID', message: 'missing X-Gutter: 1 header' } });
+  });
+
+  it('refuses cross-site browser requests to the API', async () => {
+    expect(await rawGet('/api/reviews', { Host: `127.0.0.1:${server.port}`, 'Sec-Fetch-Site': 'cross-site' })).toBe(403);
+    expect(await rawGet('/api/reviews', { Host: `127.0.0.1:${server.port}`, 'Sec-Fetch-Site': 'same-site' })).toBe(403);
+    expect(await rawGet('/api/reviews', { Host: `127.0.0.1:${server.port}`, 'Sec-Fetch-Site': 'same-origin' })).toBe(200);
+    expect(await rawGet('/api/reviews', { Host: `127.0.0.1:${server.port}`, 'Sec-Fetch-Site': 'none' })).toBe(200);
+  });
+
+  it('limits request bodies', async () => {
+    const res = await api(`/api/reviews/${reviewId}/viewed`, { method: 'POST', body: JSON.stringify({ path: 'x'.repeat(2 * 1024 * 1024) }) });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.message).toBe('request body too large');
+  });
+});
+
+describe('static files', () => {
+  it('serves the SPA for / and /r/*, assets, and 404s otherwise', async () => {
+    expect(await (await api('/')).text()).toContain('<title>gutter</title>');
+    expect(await (await api(`/r/${reviewId}`)).text()).toContain('<title>gutter</title>');
+    const asset = await api('/assets/app.js');
+    expect(asset.headers.get('cache-control')).toContain('immutable');
+    expect(await asset.text()).toBe('console.log(1)');
+    expect((await api('/nope')).status).toBe(404);
+    expect((await api('/assets/../../repo/main.go')).status).toBe(404);
+  });
+
+  it('answers unknown API paths with a JSON 404', async () => {
+    const res = await api('/api/nope');
+    expect(res.status).toBe(404);
+    expect((await res.json()).error.code).toBe('NOT_FOUND');
+  });
+});
+
+describe('reviews API', () => {
+  it('reports health and the current user', async () => {
+    expect(await json('/api/health')).toMatchObject({ ok: true, pid: process.pid });
+    expect(await json<{ name: string }>('/api/me')).toHaveProperty('name');
+  });
+
+  it('registers and lists reviews', async () => {
+    const { id } = await send<{ id: string }>('POST', '/api/reviews', { repoRoot: repo, target: { kind: 'local', base: 'HEAD', mergeBase: false } });
+    expect(id).toBe(reviewId);
+    const list = await json<ReviewSummary[]>('/api/reviews');
+    expect(list).toMatchObject([{ id: reviewId, repoName: 'repo', openThreads: 0 }]);
+
+    const bad = await api('/api/reviews', { method: 'POST', body: JSON.stringify({ repoRoot: dir, target: { kind: 'local', base: 'HEAD' } }) });
+    expect(bad.status).toBe(400);
+  });
+
+  it('returns the review view, file diffs and all files', async () => {
+    const view = await json<ReviewView>(`/api/reviews/${reviewId}`);
+    expect(view.files.map((f) => f.path)).toEqual(['main.go']);
+    const diff = await json<FileDiff>(`/api/reviews/${reviewId}/file?path=main.go`);
+    expect(diff).toMatchObject({ status: 'modified', languageId: 'go', new: { content: 'package main\n\nfunc main() { println("hi") }\n' } });
+    expect(await json(`/api/reviews/${reviewId}/files/all`)).toEqual({ paths: ['main.go', 'notes.txt'] });
+    expect((await api('/api/reviews/0000000000000000')).status).toBe(404);
+    expect((await api(`/api/reviews/${reviewId}/file?path=..%2Fx`)).status).toBe(400);
+    expect((await api(`/api/reviews/${reviewId}/refresh`, { method: 'POST' })).status).toBe(200);
+  });
+
+  it('saves files with conflict detection', async () => {
+    const diff = await json<FileDiff>(`/api/reviews/${reviewId}/file?path=notes.txt`);
+    const saved = await send<{ hash: string }>('PUT', `/api/reviews/${reviewId}/file`, { path: 'notes.txt', content: 'edited\n', baseHash: diff.new.hash });
+    expect(saved.hash).toBe(sha256Hex('edited\n'));
+    const conflict = await api(`/api/reviews/${reviewId}/file`, {
+      method: 'PUT',
+      body: JSON.stringify({ path: 'notes.txt', content: 'again\n', baseHash: diff.new.hash }),
+    });
+    expect(conflict.status).toBe(409);
+    expect((await conflict.json()).error.code).toBe('CONFLICT');
+  });
+
+  it('opens files through the allowlist', async () => {
+    const opened = await json<OpenedFile>(`/api/fs?review=${reviewId}&path=${encodeURIComponent(join(repo, 'notes.txt'))}`);
+    expect(opened).toMatchObject({ relPath: 'notes.txt', editable: true });
+    writeFileSync(join(dir, 'outside.txt'), 'x\n');
+    const denied = await api(`/api/fs?review=${reviewId}&path=${encodeURIComponent(join(dir, 'outside.txt'))}`);
+    expect(denied.status).toBe(400);
+  });
+
+  it('marks files viewed', async () => {
+    const view = await json<ReviewView>(`/api/reviews/${reviewId}`);
+    await send('POST', `/api/reviews/${reviewId}/viewed`, { path: 'main.go', viewed: true, hash: view.files[0]!.newHash });
+    expect((await json<ReviewView>(`/api/reviews/${reviewId}`)).files[0]!.viewed).toBe(true);
+  });
+
+  it('answers LSP status and requests', async () => {
+    expect(Array.isArray(await json(`/api/reviews/${reviewId}/lsp/status`))).toBe(true);
+    const res = await api(`/api/reviews/${reviewId}/lsp`, {
+      method: 'POST',
+      body: JSON.stringify({
+        method: 'textDocument/hover',
+        params: { textDocument: { uri: `file://${join(repo, 'main.go')}` }, position: { line: 2, character: 6 } },
+      }),
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(await res.json()).toHaveProperty('result');
+  });
+});
+
+describe('comments API', () => {
+  async function createThread(): Promise<ResolvedThread> {
+    const diff = await json<FileDiff>(`/api/reviews/${reviewId}/file?path=main.go`);
+    return send<ResolvedThread>('POST', `/api/reviews/${reviewId}/threads`, {
+      path: 'main.go',
+      side: 'new',
+      startLine: 3,
+      endLine: 3,
+      contentHash: diff.new.hash,
+      body: 'Why print?',
+      author: 'alice',
+    });
+  }
+
+  it('creates, replies to, resolves, edits and deletes threads', async () => {
+    const thread = await createThread();
+    expect(thread).toMatchObject({ path: 'main.go', side: 'new', status: 'open', resolution: { state: 'anchored', startLine: 3, endLine: 3 } });
+    expect(thread.comments).toMatchObject([{ author: 'alice', body: 'Why print?' }]);
+
+    const replied = await send<ResolvedThread>('POST', `/api/threads/${thread.id}/replies`, { body: 'Debugging', author: 'bob' });
+    expect(replied.comments.map((c) => c.author)).toEqual(['alice', 'bob']);
+
+    const resolved = await send<ResolvedThread>('POST', `/api/threads/${thread.id}/status`, { status: 'resolved', author: 'alice' });
+    expect(resolved).toMatchObject({ status: 'resolved', resolvedBy: 'alice' });
+
+    const edited = await send<ResolvedThread>('PATCH', `/api/comments/${replied.comments[1]!.id}`, { body: 'Debugging only' });
+    expect(edited.comments[1]!.body).toBe('Debugging only');
+
+    expect(await json(`/api/comments/${replied.comments[1]!.id}`, { method: 'DELETE' })).toEqual({ deletedThread: false });
+    expect(await json(`/api/threads/${thread.id}`, { method: 'DELETE' })).toEqual({ ok: true });
+    expect((await json<ReviewView>(`/api/reviews/${reviewId}`)).threads).toEqual([]);
+  });
+
+  it('rejects comments outside the file', async () => {
+    const diff = await json<FileDiff>(`/api/reviews/${reviewId}/file?path=main.go`);
+    const res = await api(`/api/reviews/${reviewId}/threads`, {
+      method: 'POST',
+      body: JSON.stringify({ path: 'main.go', side: 'new', startLine: 99, endLine: 99, contentHash: diff.new.hash, body: 'x' }),
+    });
+    expect(res.status).toBe(400);
+  });
+});
+
+describe('events', () => {
+  it('sends threads events for store changes from any process', async () => {
+    const events = await openEvents(`/api/reviews/${reviewId}/events`);
+    try {
+      const ctx = await services.reviews.context(reviewId);
+      const diff = await services.reviews.fileDiff(reviewId, 'main.go');
+      // Written straight to the store, as the CLI does.
+      await services.comments.createThread(ctx, {
+        path: 'main.go',
+        side: 'new',
+        startLine: 1,
+        endLine: 1,
+        contentHash: diff.new.hash!,
+        body: 'from the CLI',
+        author: 'agent',
+      });
+      expect(await events.next('threads')).toEqual({ type: 'threads' });
+    } finally {
+      events.close();
+    }
+  });
+
+  it('sends files events for changes under the head root', async () => {
+    const events = await openEvents(`/api/reviews/${reviewId}/events`);
+    try {
+      await new Promise((r) => setTimeout(r, 200)); // let the watcher start
+      writeFileSync(join(repo, 'notes.txt'), 'changed\n');
+      expect(await events.next('files')).toEqual({ type: 'files', paths: ['notes.txt'] });
+    } finally {
+      events.close();
+    }
+  });
+
+  it('404s for an unknown review', async () => {
+    expect((await api('/api/reviews/0000000000000000/events')).status).toBe(404);
+  });
+});

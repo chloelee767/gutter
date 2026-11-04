@@ -1,0 +1,333 @@
+import { readFileSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { Command, CommanderError, Option } from 'commander';
+import { defaultAuthor } from '../core/author.js';
+import { GutterError } from '../core/contracts.js';
+import { sha256Hex } from '../core/hash.js';
+import { packageRoot, packageVersion } from '../core/package-root.js';
+import { gutterHome } from '../core/paths.js';
+import { describeTarget, reviewIdFor } from '../core/targets.js';
+import { realpathOrSelf } from '../core/worktrees.js';
+import { DEFAULT_PORT, type RunningServer } from '../server/index.js';
+import { createCoreServices, type CoreServices } from '../server/services.js';
+import type { ErrorCode, Side } from '../shared/types.js';
+import { buildAgentReview, renderAgentReview } from './agent-view.js';
+import { resolveBody } from './body.js';
+import { relativeTime, threadHeader } from './format.js';
+import { openBrowser, reviewUrl, runningServerUrl, serveForeground } from './serve.js';
+
+export interface CliIO {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  stdout(text: string): void;
+  stderr(text: string): void;
+  readStdin(): Promise<string>;
+  openBrowser(url: string): void;
+  /** Tests: receive a server started by this command instead of it running until a signal. */
+  onServer?(server: RunningServer): void;
+}
+
+const EXIT_CODES: Record<ErrorCode, number> = {
+  INVALID: 1,
+  UNAVAILABLE: 1,
+  NOT_FOUND: 2,
+  FILE_MISSING: 2,
+  AMBIGUOUS: 3,
+  CONFLICT: 3,
+};
+
+function isUnder(path: string, root: string): boolean {
+  return path === root || path.startsWith(root + sep);
+}
+
+/** `path:12` or `path:12-14`. */
+export function parseLocation(value: string): { path: string; startLine: number; endLine: number } {
+  const match = /^(.+):(\d+)(?:-(\d+))?$/.exec(value);
+  if (!match) throw new GutterError('INVALID', `expected <path>:<line>[-<line>], got ${JSON.stringify(value)}`);
+  const startLine = Number(match[2]);
+  const endLine = match[3] === undefined ? startLine : Number(match[3]);
+  if (startLine < 1 || endLine < startLine) throw new GutterError('INVALID', `invalid line range in ${JSON.stringify(value)}`);
+  return { path: match[1]!, startLine, endLine };
+}
+
+export function buildProgram(io: CliIO): Command {
+  const home = gutterHome(io.env);
+  const author = (explicit?: string) => defaultAuthor(explicit, io.env);
+  const print = (lines: string | string[]) => io.stdout(Array.isArray(lines) ? lines.join('\n') : lines);
+  const printJson = (value: unknown) => io.stdout(JSON.stringify(value, null, 2));
+  const services = (refreshPrOnFirstLoad = false): CoreServices => createCoreServices({ home, refreshPrOnFirstLoad });
+  const body = (option: string | undefined, required = true) => resolveBody(option, io.readStdin, required);
+
+  /** Review id from --review (id prefix) or from the target args relative to cwd. Does not register. */
+  async function findReview(core: CoreServices, target: string[], reviewOpt?: string): Promise<{ id: string; exists: boolean; label: string }> {
+    if (reviewOpt) {
+      const matches = (await core.reviews.list()).filter((r) => r.id.startsWith(reviewOpt));
+      if (matches.length === 0) throw new GutterError('NOT_FOUND', `no review matches "${reviewOpt}" (see \`gutter reviews\`)`);
+      if (matches.length > 1) throw new GutterError('AMBIGUOUS', `"${reviewOpt}" matches several reviews: ${matches.map((r) => r.id).join(', ')}`);
+      return { id: matches[0]!.id, exists: true, label: matches[0]!.title };
+    }
+    const { repoRoot, target: parsed } = await core.reviews.parseTarget(io.cwd, target);
+    const id = reviewIdFor(repoRoot, parsed);
+    return { id, exists: (await core.store.read(id)) !== null, label: `${describeTarget(parsed)} in ${repoRoot}` };
+  }
+
+  async function registerReview(core: CoreServices, target: string[], reviewOpt?: string): Promise<string> {
+    if (reviewOpt) return (await findReview(core, [], reviewOpt)).id;
+    const { repoRoot, target: parsed } = await core.reviews.parseTarget(io.cwd, target);
+    return core.reviews.register(repoRoot, parsed);
+  }
+
+  function warn(warnings: string[]) {
+    for (const w of warnings) io.stderr(`gutter: warning: ${w}`);
+  }
+
+  async function threadJson(core: CoreServices, reviewId: string, threadId: string) {
+    const ctx = await core.reviews.context(reviewId);
+    return core.comments.resolveThread(ctx, threadId);
+  }
+
+  async function report(core: CoreServices, verb: string, result: { reviewId: string; threadId: string }, json: boolean) {
+    const thread = await threadJson(core, result.reviewId, result.threadId);
+    if (json) printJson(thread);
+    else print(`${verb} ${threadHeader(thread)}`);
+  }
+
+  const jsonOption = () => new Option('--json', 'machine-readable output');
+  const authorOption = () => new Option('--author <name>', 'comment author (default: $GUTTER_AUTHOR, git user.name, $USER)');
+  const bodyOption = () => new Option('-m, --body <text>', 'comment body (markdown); "-m -" reads it from stdin');
+  const reviewOption = () => new Option('--review <id>', 'review id or unique prefix (instead of a target)');
+
+  const program = new Command()
+    .name('gutter')
+    .description(
+      'Review git diffs and GitHub PRs in the browser, with comments and LSP code navigation.\n' +
+        'target: (none) = local changes vs HEAD | <rev> | <a>..<b> | <a>...<b> | pr <n|url> | <PR url>\n' +
+        'Agents: run `gutter guide` first.',
+    )
+    .version(packageVersion)
+    .showHelpAfterError()
+    .exitOverride()
+    .configureOutput({
+      writeOut: (s) => io.stdout(s.replace(/\n$/, '')),
+      writeErr: (s) => io.stderr(s.replace(/\n$/, '')),
+    })
+    .argument('[target...]', 'what to review')
+    .option('--no-open', 'print the URL without opening a browser')
+    .option('--port <port>', 'port to start the server on if none is running', String(DEFAULT_PORT))
+    .option('--refresh', 'PRs: re-fetch from GitHub even if fetched recently')
+    .action(async (target: string[], opts: { open: boolean; port: string; refresh?: boolean }) => {
+      const core = services(true);
+      const id = await registerReview(core, target);
+      const described = await core.reviews.describe(id, { refresh: opts.refresh });
+      warn(described.warnings);
+      let base = await runningServerUrl(home);
+      if (!base) base = (await serveForeground(core, Number(opts.port), io)).url;
+      const url = reviewUrl(base, id);
+      print(url);
+      if (opts.open) io.openBrowser(url);
+    });
+
+  program
+    .command('serve')
+    .description('run the web server in the foreground (port auto-increments if busy); Ctrl-C stops it')
+    .option('--port <port>', 'first port to try', String(DEFAULT_PORT))
+    .action(async (opts: { port: string }) => {
+      const running = await runningServerUrl(home);
+      if (running) throw new GutterError('CONFLICT', `a gutter server is already running at ${running}`);
+      await serveForeground(services(true), Number(opts.port), io);
+    });
+
+  program
+    .command('reviews')
+    .description('list known reviews, newest first')
+    .addOption(jsonOption())
+    .action(async (opts: { json?: boolean }) => {
+      const list = await services().reviews.list();
+      if (opts.json) return printJson(list);
+      if (list.length === 0) return print('No reviews yet. Run `gutter` in a git repository.');
+      print(
+        list.map((r) => `${r.id}  ${r.title}  [${r.repoName}: ${describeTarget(r.target)}]  ${r.openThreads} open, ${r.resolvedThreads} resolved  · ${relativeTime(r.updatedAt)}`),
+      );
+    });
+
+  program
+    .command('comments')
+    .description('comment threads with file:line and the code they are on (the view for agents)')
+    .argument('[target...]', 'which review (default: local changes in the current repo)')
+    .addOption(reviewOption())
+    .option('--all', 'include resolved threads')
+    .option('--refresh', 'PRs: re-fetch from GitHub first')
+    .addOption(jsonOption())
+    .action(async (target: string[], opts: { review?: string; all?: boolean; refresh?: boolean; json?: boolean }) => {
+      const core = services();
+      const found = await findReview(core, target, opts.review);
+      if (!found.exists) {
+        if (opts.json) return printJson({ review: null, counts: { open: 0, resolved: 0 }, threads: [] });
+        return print(`No review yet for ${found.label}; nothing to show.`);
+      }
+      const described = await core.reviews.describe(found.id, { refresh: opts.refresh });
+      warn(described.warnings);
+      const threads = await core.comments.resolveAll(described.ctx);
+      const record = (await core.store.read(found.id)) ?? described.ctx.record;
+      const view = await buildAgentReview(record, described.ctx, threads, described, Boolean(opts.all));
+      if (opts.json) return printJson(view);
+      print(renderAgentReview(view, Boolean(opts.all)));
+    });
+
+  program
+    .command('add')
+    .description('add a comment thread on lines of a file in the diff')
+    .argument('<location>', '<path>:<line>[-<line>] (path relative to the cwd or repo root)')
+    .argument('[target...]', 'which review (default: local changes in the current repo)')
+    .addOption(bodyOption())
+    .addOption(new Option('--side <side>', 'new (head) or old (base) side').choices(['new', 'old']).default('new'))
+    .addOption(reviewOption())
+    .addOption(authorOption())
+    .addOption(jsonOption())
+    .action(async (location: string, target: string[], opts: { body?: string; side: Side; review?: string; author?: string; json?: boolean }) => {
+      const core = services();
+      const loc = parseLocation(location);
+      const text = (await body(opts.body))!;
+      const id = await registerReview(core, target, opts.review);
+      const ctx = await core.reviews.context(id);
+      const path = repoRelativePath(loc.path, [ctx.headRoot, ctx.repoRoot]);
+      const content = await ctx.getContent(path, opts.side);
+      if (content === null) throw new GutterError('FILE_MISSING', `${path} does not exist on the ${opts.side} side (or is binary/too large)`);
+      const thread = await core.comments.createThread(ctx, {
+        path,
+        side: opts.side,
+        startLine: loc.startLine,
+        endLine: loc.endLine,
+        contentHash: sha256Hex(content),
+        body: text,
+        author: author(opts.author),
+      });
+      if (opts.json) printJson(thread);
+      else print(`Added ${threadHeader(thread)}`);
+    });
+
+  function repoRelativePath(input: string, roots: string[]): string {
+    const cwd = realpathOrSelf(io.cwd);
+    const abs = realpathOrSelf(resolve(cwd, input));
+    for (const root of roots.map(realpathOrSelf)) {
+      if (isUnder(abs, root) && abs !== root) return relative(root, abs).split(sep).join('/');
+    }
+    if (isAbsolute(input)) throw new GutterError('INVALID', `${input} is outside the review's repository`);
+    return input.replace(/^(\.\/)+/, '');
+  }
+
+  program
+    .command('reply')
+    .description('reply to a thread')
+    .argument('<thread-id>')
+    .addOption(bodyOption())
+    .addOption(authorOption())
+    .addOption(jsonOption())
+    .action(async (id: string, opts: { body?: string; author?: string; json?: boolean }) => {
+      const core = services();
+      const result = await core.comments.reply(id, { body: (await body(opts.body))!, author: author(opts.author) });
+      await report(core, 'Replied to', result, Boolean(opts.json));
+    });
+
+  program
+    .command('resolve')
+    .description('resolve a thread, optionally with a closing reply')
+    .argument('<thread-id>')
+    .addOption(bodyOption())
+    .addOption(authorOption())
+    .addOption(jsonOption())
+    .action(async (id: string, opts: { body?: string; author?: string; json?: boolean }) => {
+      const core = services();
+      const who = author(opts.author);
+      const text = await body(opts.body, false);
+      if (text !== undefined) await core.comments.reply(id, { body: text, author: who });
+      await report(core, 'Resolved', await core.comments.setStatus(id, 'resolved', who), Boolean(opts.json));
+    });
+
+  program
+    .command('reopen')
+    .description('reopen a resolved thread')
+    .argument('<thread-id>')
+    .addOption(authorOption())
+    .addOption(jsonOption())
+    .action(async (id: string, opts: { author?: string; json?: boolean }) => {
+      const core = services();
+      await report(core, 'Reopened', await core.comments.setStatus(id, 'open', author(opts.author)), Boolean(opts.json));
+    });
+
+  program
+    .command('edit')
+    .description('replace the body of a comment')
+    .argument('<comment-id>')
+    .addOption(bodyOption())
+    .addOption(jsonOption())
+    .action(async (id: string, opts: { body?: string; json?: boolean }) => {
+      const core = services();
+      await report(core, 'Edited comment in', await core.comments.editComment(id, (await body(opts.body))!), Boolean(opts.json));
+    });
+
+  program
+    .command('rm')
+    .description('delete a thread (t_...) or one comment (c_...); deleting a root comment deletes its thread')
+    .argument('<id>')
+    .addOption(jsonOption())
+    .action(async (id: string, opts: { json?: boolean }) => {
+      const core = services();
+      const found = await core.comments.find(id);
+      let deleted: { kind: 'thread' | 'comment'; id: string };
+      if (found.commentId) {
+        const { deletedThread } = await core.comments.deleteComment(found.commentId);
+        deleted = deletedThread ? { kind: 'thread', id: found.threadId } : { kind: 'comment', id: found.commentId };
+      } else {
+        await core.comments.deleteThread(found.threadId);
+        deleted = { kind: 'thread', id: found.threadId };
+      }
+      if (opts.json) printJson(deleted);
+      else print(`Deleted ${deleted.kind} ${deleted.id}`);
+    });
+
+  program
+    .command('worktrees')
+    .description(`managed worktrees (read-only checkouts of range/PR heads under ${join(home, 'worktrees')})`)
+    .option('--prune', 'remove worktrees whose review is gone')
+    .addOption(jsonOption())
+    .action(async (opts: { prune?: boolean; json?: boolean }) => {
+      const core = services();
+      if (opts.prune) {
+        const removed = await core.reviews.pruneWorktrees();
+        if (opts.json) return printJson({ removed });
+        return print(removed.length === 0 ? 'Nothing to prune.' : removed.map((p) => `Removed ${p}`));
+      }
+      const list = await core.reviews.listWorktrees();
+      if (opts.json) return printJson(list);
+      if (list.length === 0) return print('No managed worktrees.');
+      print(list.map((w) => `${w.path}  ${w.reviewId ? `review ${w.reviewId}` : '(review gone; `--prune` removes it)'}  repo: ${w.repoRoot ?? '?'}`));
+    });
+
+  program
+    .command('guide')
+    .description('print the guide for AI agents using this CLI')
+    .action(() => {
+      io.stdout(readFileSync(join(packageRoot, 'docs', 'AGENT_GUIDE.md'), 'utf8').replace(/\n$/, ''));
+    });
+
+  return program;
+}
+
+/** Runs the CLI; resolves with the exit code. A command that starts a server resolves once it is listening. */
+export async function runCli(argv: string[], io: CliIO): Promise<number> {
+  const program = buildProgram(io);
+  try {
+    await program.parseAsync(argv, { from: 'user' });
+    return 0;
+  } catch (err) {
+    if (err instanceof CommanderError) return err.exitCode;
+    if (err instanceof GutterError) {
+      io.stderr(`gutter: ${err.message}`);
+      return EXIT_CODES[err.code];
+    }
+    io.stderr(`gutter: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+    return 1;
+  }
+}
+

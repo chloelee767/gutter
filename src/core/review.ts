@@ -1,0 +1,932 @@
+// ReviewService: targets -> base/head revisions, file lists, file contents, viewed state.
+
+import { randomBytes } from 'node:crypto';
+import { existsSync, realpathSync } from 'node:fs';
+import { chmod, lstat, mkdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import type {
+  CachedPullRequest,
+  FileDiff,
+  FileEntry,
+  FileSide,
+  FileStatus,
+  OpenedFile,
+  PullRequestInfo,
+  ResolvedThread,
+  ReviewRecord,
+  ReviewSummary,
+  ReviewView,
+  RevInfo,
+  Side,
+  Target,
+} from '../shared/types.js';
+import { languageIdForPath } from '../shared/languages.js';
+import { GutterError, type CommentService, type ReviewContext, type ReviewService, type ReviewStore } from './contracts.js';
+import { sha256Hex } from './hash.js';
+import {
+  CommandError,
+  EMPTY_TREE,
+  SUBMODULE_MODE,
+  ZERO_OID,
+  allWorkTreeFiles,
+  checkAttr,
+  commonDir,
+  countLines,
+  diffEntries,
+  git,
+  gitRaw,
+  isBinary,
+  mergeBase,
+  objectExists,
+  readBlob,
+  remoteUrls,
+  runProcess,
+  toplevel,
+  tryResolveCommit,
+  untrackedFiles,
+} from './git.js';
+import { cloneRepo, pickRemote, viewPullRequest, type PullRequestDetails, type RepoRef } from './github.js';
+import { clonesDir, worktreesDir } from './paths.js';
+import { defaultTitle, parseTargetArgs, reviewIdFor, validateTarget } from './targets.js';
+import { ensureWorktree, listManagedWorktrees, realpathOrSelf, removeWorktree, worktreePath } from './worktrees.js';
+
+export const MAX_SIDE_BYTES = 50 * 1024 * 1024;
+/** A PR fetched this recently (e.g. by the CLI just before it opened the browser) is not re-fetched on first load. */
+const PR_FRESH_MS = 60_000;
+/** Local-mode file lists are reused by fileDiff for this long (committed heads are immutable). */
+const LOCAL_ENTRIES_TTL_MS = 2_000;
+const READ_CONCURRENCY = 32;
+
+const GENERATED_NAMES = new Set([
+  'go.sum',
+  'go.work.sum',
+  'pnpm-lock.yaml',
+  'package-lock.json',
+  'yarn.lock',
+  'npm-shrinkwrap.json',
+  'Cargo.lock',
+  'poetry.lock',
+  'composer.lock',
+  'Gemfile.lock',
+]);
+const GENERATED_SUFFIXES = ['.pb.go', '.pb.gw.go', '.min.js', '.min.css', '_pb2.py', '_pb2_grpc.py'];
+
+interface DiffEntry {
+  path: string;
+  oldPath?: string;
+  status: FileStatus;
+  additions: number;
+  deletions: number;
+  binary: boolean;
+  oldMode: string;
+  newMode: string;
+  oldOid: string;
+  newOid: string;
+}
+
+interface Resolved {
+  record: ReviewRecord;
+  repoRoot: string;
+  headRoot: string;
+  editable: boolean;
+  baseOid: string;
+  headOid: string | null;
+  base: RevInfo;
+  head: RevInfo;
+  pr?: PullRequestInfo;
+  warnings: string[];
+}
+
+interface SideRead {
+  exists: boolean;
+  content: string | null;
+  data: Buffer | null;
+  size: number;
+  binary: boolean;
+  tooLarge: boolean;
+}
+
+const ABSENT: SideRead = { exists: false, content: null, data: null, size: 0, binary: false, tooLarge: false };
+
+export interface ReadPolicy {
+  headRoot: string;
+  editable: boolean;
+  /** Whether a (not necessarily existing) absolute path may be read: head root, repo root, GOROOT, GOMODCACHE. */
+  isReadable(absPath: string): boolean;
+}
+
+/** ReviewService plus the hooks the server needs beyond the shared contract. */
+export interface GutterReviewService extends ReviewService {
+  readonly home: string;
+  readPolicy(reviewId: string): Promise<ReadPolicy>;
+  /** Head root without resolving revisions (cheap; the dir may not exist yet). */
+  headRootOf(reviewId: string): Promise<string>;
+  /** Paths of the last computed file list (for `OpenedFile.inReview`). */
+  cachedPaths(reviewId: string): Set<string> | null;
+  /** `context()` plus the resolved revision labels and warnings (for the CLI). */
+  describe(reviewId: string, opts?: { refresh?: boolean }): Promise<ReviewDescription>;
+}
+
+export interface ReviewDescription {
+  ctx: ReviewContext;
+  base: RevInfo;
+  head: RevInfo;
+  pr?: PullRequestInfo;
+  warnings: string[];
+}
+
+export interface ReviewServiceOptions {
+  store: ReviewStore;
+  comments: CommentService;
+  /** Re-fetch a PR from GitHub on its first load in this process (default true). False: use the cached PR when there is one. */
+  refreshPrOnFirstLoad?: boolean;
+}
+
+function shortOid(oid: string | null): string | null {
+  return oid ? oid.slice(0, 7) : null;
+}
+
+function isUnder(path: string, root: string): boolean {
+  return path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
+}
+
+function errorMessage(err: unknown): string {
+  if (err instanceof CommandError) return err.stderr.trim().split('\n').at(-1) || err.message;
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** Repo-relative path from a client: no absolute paths, no `..`, no NUL. */
+export function validateRelPath(path: unknown): string {
+  if (typeof path !== 'string' || path === '' || path.includes('\0') || isAbsolute(path) || path.startsWith('\\')) {
+    throw new GutterError('INVALID', `invalid path: ${JSON.stringify(path)}`);
+  }
+  const segments = path.split('/');
+  if (segments.some((s) => s === '..' || s === '' || s === '.')) {
+    throw new GutterError('INVALID', `invalid path: ${JSON.stringify(path)}`);
+  }
+  return path;
+}
+
+const STATUS_BY_LETTER: Record<string, FileStatus> = {
+  A: 'added',
+  C: 'copied',
+  D: 'deleted',
+  M: 'modified',
+  R: 'renamed',
+  T: 'typechange',
+  U: 'modified',
+  X: 'modified',
+};
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i]!, i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+function byPath(a: { path: string }, b: { path: string }): number {
+  return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+}
+
+function fromBuffer(data: Buffer): SideRead {
+  const binary = isBinary(data);
+  return { exists: true, content: binary ? null : data.toString('utf8'), data, size: data.length, binary, tooLarge: false };
+}
+
+function fromText(text: string): SideRead {
+  return fromBuffer(Buffer.from(text, 'utf8'));
+}
+
+function toFileSide(side: SideRead): FileSide {
+  return { content: side.content, hash: side.content === null ? null : sha256Hex(side.content), size: side.size };
+}
+
+function isGeneratedByName(path: string): boolean {
+  const name = basename(path);
+  return GENERATED_NAMES.has(name) || GENERATED_SUFFIXES.some((s) => name.endsWith(s));
+}
+
+function hasGeneratedHeader(data: Buffer | null): boolean {
+  if (!data) return false;
+  const head = data.subarray(0, 1024).toString('utf8');
+  return head.includes('Code generated') && head.includes('DO NOT EDIT');
+}
+
+/** realpath of a path that may not exist yet: resolves its nearest existing ancestor. */
+function realpathOfNearest(path: string): string {
+  const missing: string[] = [];
+  for (let current = path; ; current = dirname(current)) {
+    try {
+      return join(realpathSync(current), ...missing.reverse());
+    } catch {
+      if (dirname(current) === current) return path;
+      missing.push(basename(current));
+    }
+  }
+}
+
+/** Main repository of a work tree (the owner of linked worktrees). */
+async function mainRepoRoot(workTree: string): Promise<string> {
+  const common = await commonDir(workTree);
+  return basename(common) === '.git' ? dirname(common) : common;
+}
+
+export class LocalReviewService implements GutterReviewService {
+  readonly home: string;
+  private readonly store: ReviewStore;
+  private readonly comments: CommentService;
+  private readonly refreshPrOnFirstLoad: boolean;
+  private readonly prLoaded = new Set<string>();
+  private readonly entryCache = new Map<string, { key: string; at: number; entries: DiffEntry[] }>();
+  private readonly recordShapes = new Map<string, { repoRoot: string; target: Target }>();
+  private readonly queues = new Map<string, Promise<unknown>>();
+  private goRootsPromise: Promise<string[]> | null = null;
+
+  constructor(opts: ReviewServiceOptions) {
+    this.store = opts.store;
+    this.comments = opts.comments;
+    this.home = opts.store.home;
+    this.refreshPrOnFirstLoad = opts.refreshPrOnFirstLoad ?? true;
+  }
+
+  // ------------------------------------------------------------ targets & registration
+
+  async parseTarget(cwd: string, args: string[]): Promise<{ repoRoot: string; target: Target }> {
+    const spec = parseTargetArgs(args);
+    if (spec.kind === 'pr') return this.parsePrTarget(cwd, spec);
+
+    let repoRoot = realpathOrSelf(await toplevel(cwd));
+    if (isUnder(repoRoot, realpathOrSelf(worktreesDir(this.home)))) repoRoot = realpathOrSelf(await mainRepoRoot(repoRoot));
+    if (spec.kind === 'local') {
+      if (!(await tryResolveCommit(repoRoot, spec.base)) && !(spec.base === 'HEAD' && !(await tryResolveCommit(repoRoot, 'HEAD')))) {
+        throw new GutterError('INVALID', `unknown revision: ${spec.base}`);
+      }
+      return { repoRoot, target: spec };
+    }
+    for (const rev of [spec.base, spec.head]) {
+      if (!(await tryResolveCommit(repoRoot, rev))) throw new GutterError('INVALID', `unknown revision: ${rev}`);
+    }
+    return { repoRoot, target: spec };
+  }
+
+  private async parsePrTarget(cwd: string, spec: { number: number; owner?: string; repo?: string }) {
+    const cwdRepo = await toplevel(cwd)
+      .then((root) => mainRepoRoot(root))
+      .then(realpathOrSelf)
+      .catch(() => null);
+    const remotes = cwdRepo ? await remoteUrls(cwdRepo) : new Map<string, string>();
+    let ref: RepoRef;
+    if (spec.owner && spec.repo) {
+      ref = { owner: spec.owner, repo: spec.repo };
+    } else {
+      if (!cwdRepo) throw new GutterError('INVALID', `not in a git repository: run inside a clone of the PR's repo, or pass the PR URL`);
+      const picked = pickRemote(remotes);
+      if (!picked) throw new GutterError('INVALID', `no GitHub remote in ${cwdRepo}; pass the PR URL instead`);
+      ref = { owner: picked.owner, repo: picked.repo };
+    }
+    const target: Target = { kind: 'pr', owner: ref.owner, repo: ref.repo, number: spec.number };
+    if (cwdRepo && pickRemote(remotes, ref)) return { repoRoot: cwdRepo, target };
+
+    const clone = join(clonesDir(this.home), ref.owner.toLowerCase(), ref.repo.toLowerCase());
+    if (!existsSync(join(clone, '.git'))) {
+      await rm(clone, { recursive: true, force: true });
+      try {
+        await cloneRepo(ref, clone);
+      } catch (err) {
+        await rm(clone, { recursive: true, force: true });
+        if (err instanceof GutterError) throw err;
+        throw new GutterError('UNAVAILABLE', `could not clone ${ref.owner}/${ref.repo}: ${errorMessage(err)}`);
+      }
+    }
+    return { repoRoot: realpathOrSelf(clone), target };
+  }
+
+  async register(repoRoot: string, target: Target): Promise<string> {
+    const valid = validateTarget(target);
+    if (!isAbsolute(repoRoot)) throw new GutterError('INVALID', `repoRoot must be absolute: ${repoRoot}`);
+    const root = realpathOrSelf(repoRoot);
+    const top = await toplevel(root).then(realpathOrSelf);
+    if (top !== root) throw new GutterError('INVALID', `not the root of a git work tree: ${repoRoot} (root is ${top})`);
+    const id = reviewIdFor(root, valid);
+    const now = new Date().toISOString();
+    await this.store.ensure({
+      schemaVersion: 1,
+      id,
+      repoRoot: root,
+      target: valid,
+      title: defaultTitle(valid),
+      createdAt: now,
+      updatedAt: now,
+      threads: [],
+      viewed: {},
+    });
+    return id;
+  }
+
+  async list(): Promise<ReviewSummary[]> {
+    const records = await this.store.list();
+    return records
+      .map((r) => ({
+        id: r.id,
+        title: r.title,
+        repoRoot: r.repoRoot,
+        repoName: basename(r.repoRoot),
+        target: r.target,
+        openThreads: r.threads.filter((t) => t.status === 'open').length,
+        resolvedThreads: r.threads.filter((t) => t.status === 'resolved').length,
+        updatedAt: r.updatedAt,
+      }))
+      .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+  }
+
+  // ------------------------------------------------------------ resolution
+
+  private async readRecord(reviewId: string): Promise<ReviewRecord> {
+    const record = await this.store.read(reviewId);
+    if (!record) throw new GutterError('NOT_FOUND', `review ${reviewId} not found`);
+    this.recordShapes.set(reviewId, { repoRoot: record.repoRoot, target: record.target });
+    return record;
+  }
+
+  /** Serializes resolution per review (worktree checkouts must not race). */
+  private serialized<T>(reviewId: string, fn: () => Promise<T>): Promise<T> {
+    const previous = this.queues.get(reviewId) ?? Promise.resolve();
+    const run = previous.then(fn, fn);
+    const settled = run.catch(() => {});
+    this.queues.set(reviewId, settled);
+    void settled.then(() => {
+      if (this.queues.get(reviewId) === settled) this.queues.delete(reviewId);
+    });
+    return run;
+  }
+
+  private resolve(reviewId: string, refresh: boolean): Promise<Resolved> {
+    return this.serialized(reviewId, async () => {
+      const record = await this.readRecord(reviewId);
+      const { target } = record;
+      if (!existsSync(record.repoRoot)) throw new GutterError('NOT_FOUND', `repository ${record.repoRoot} no longer exists`);
+      switch (target.kind) {
+        case 'local':
+          return this.resolveLocal(record, target);
+        case 'range':
+          return this.resolveRange(record, target);
+        case 'pr':
+          return this.resolvePr(record, target, refresh);
+      }
+    });
+  }
+
+  private async resolveLocal(record: ReviewRecord, target: Extract<Target, { kind: 'local' }>): Promise<Resolved> {
+    const repo = record.repoRoot;
+    let baseOid = await tryResolveCommit(repo, target.base);
+    let label = target.base;
+    if (!baseOid) {
+      if (target.base !== 'HEAD' || (await tryResolveCommit(repo, 'HEAD'))) throw new GutterError('INVALID', `unknown revision: ${target.base}`);
+      baseOid = EMPTY_TREE;
+      label = 'HEAD (no commits yet)';
+    } else if (target.mergeBase) {
+      baseOid = await mergeBase(repo, baseOid, 'HEAD');
+    }
+    return {
+      record,
+      repoRoot: repo,
+      headRoot: repo,
+      editable: true,
+      baseOid,
+      headOid: null,
+      base: { label, oid: baseOid === EMPTY_TREE ? null : baseOid, shortOid: baseOid === EMPTY_TREE ? null : shortOid(baseOid) },
+      head: { label: 'working tree', oid: null, shortOid: null },
+      warnings: [],
+    };
+  }
+
+  private async resolveRange(record: ReviewRecord, target: Extract<Target, { kind: 'range' }>): Promise<Resolved> {
+    const repo = record.repoRoot;
+    const headOid = await tryResolveCommit(repo, target.head);
+    if (!headOid) throw new GutterError('INVALID', `unknown revision: ${target.head}`);
+    let baseOid = await tryResolveCommit(repo, target.base);
+    if (!baseOid) throw new GutterError('INVALID', `unknown revision: ${target.base}`);
+    if (target.mergeBase) baseOid = await mergeBase(repo, baseOid, headOid);
+    const headRoot = worktreePath(this.home, repo, record.id);
+    await ensureWorktree(this.home, repo, headRoot, headOid);
+    return {
+      record,
+      repoRoot: repo,
+      headRoot,
+      editable: false,
+      baseOid,
+      headOid,
+      base: { label: target.base, oid: baseOid, shortOid: shortOid(baseOid) },
+      head: { label: target.head, oid: headOid, shortOid: shortOid(headOid) },
+      warnings: [],
+    };
+  }
+
+  private async fetchPrRefs(repo: string, ref: RepoRef, pr: PullRequestDetails): Promise<void> {
+    const remotes = await remoteUrls(repo);
+    const remote = pickRemote(remotes, ref)?.name ?? (remotes.has('origin') ? 'origin' : `https://github.com/${ref.owner}/${ref.repo}.git`);
+    const refspecs = [`+refs/pull/${pr.number}/head:refs/gutter/pr/${pr.number}/head`];
+    if (/^[^-:\s~^?*[\\][^:\s~^?*[\\]*$/.test(pr.baseRef)) {
+      refspecs.push(`+refs/heads/${pr.baseRef}:refs/gutter/pr/${pr.number}/base`);
+    }
+    await git(repo, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--recurse-submodules=no', remote, ...refspecs]);
+  }
+
+  private async resolvePr(record: ReviewRecord, target: Extract<Target, { kind: 'pr' }>, refresh: boolean): Promise<Resolved> {
+    const repo = record.repoRoot;
+    const ref = { owner: target.owner, repo: target.repo };
+    const warnings: string[] = [];
+    let cached = record.pr;
+    const fresh = cached !== undefined && Date.now() - Date.parse(cached.fetchedAt) < PR_FRESH_MS;
+    const firstLoad = !this.prLoaded.has(record.id);
+    if (refresh || !cached || (firstLoad && this.refreshPrOnFirstLoad && !fresh)) {
+      try {
+        const details = await viewPullRequest(ref, target.number);
+        await this.fetchPrRefs(repo, ref, details);
+        const next: CachedPullRequest = { ...details, fetchedAt: new Date().toISOString() };
+        record = await this.store.update(record.id, (r) => {
+          r.pr = next;
+          r.title = defaultTitle(target, details.title);
+        });
+        cached = next;
+      } catch (err) {
+        if (!cached) {
+          throw new GutterError('UNAVAILABLE', `could not load PR ${target.owner}/${target.repo}#${target.number}: ${errorMessage(err)}`);
+        }
+        warnings.push(`Could not refresh the PR from GitHub (${errorMessage(err)}); showing the version fetched at ${cached.fetchedAt}.`);
+      }
+      this.prLoaded.add(record.id);
+    }
+
+    const headOid = (await objectExists(repo, cached.headRefOid))
+      ? cached.headRefOid
+      : await tryResolveCommit(repo, `refs/gutter/pr/${target.number}/head`);
+    if (!headOid) throw new GutterError('UNAVAILABLE', `PR head ${cached.headRefOid} is not available locally; refresh when online`);
+    const baseTip = (await objectExists(repo, cached.baseRefOid))
+      ? cached.baseRefOid
+      : await tryResolveCommit(repo, `refs/gutter/pr/${target.number}/base`);
+    if (!baseTip) throw new GutterError('UNAVAILABLE', `PR base ${cached.baseRef} is not available locally; refresh when online`);
+    let baseOid: string;
+    try {
+      baseOid = await mergeBase(repo, baseTip, headOid);
+    } catch (err) {
+      warnings.push(`No merge base between ${cached.baseRef} and the PR head (${errorMessage(err)}); diffing against ${cached.baseRef} directly.`);
+      baseOid = baseTip;
+    }
+
+    const headRoot = worktreePath(this.home, repo, record.id);
+    await ensureWorktree(this.home, repo, headRoot, headOid);
+    const { baseRefOid: _b, headRefOid: _h, fetchedAt: _f, ...pr } = cached;
+    return {
+      record,
+      repoRoot: repo,
+      headRoot,
+      editable: false,
+      baseOid,
+      headOid,
+      base: { label: cached.baseRef, oid: baseOid, shortOid: shortOid(baseOid) },
+      head: { label: cached.headRef || `#${target.number} head`, oid: headOid, shortOid: shortOid(headOid) },
+      pr,
+      warnings,
+    };
+  }
+
+  // ------------------------------------------------------------ file lists
+
+  private async computeEntries(resolved: Resolved): Promise<DiffEntry[]> {
+    const { repoRoot, baseOid, headOid } = resolved;
+    const [{ raw, numstat }, untracked] = await Promise.all([
+      diffEntries(repoRoot, baseOid, headOid),
+      headOid === null ? untrackedFiles(repoRoot) : Promise.resolve([]),
+    ]);
+    const entries: DiffEntry[] = [];
+    for (const r of raw) {
+      const stats = numstat.get(r.path) ?? { additions: 0, deletions: 0 };
+      const status = STATUS_BY_LETTER[r.status] ?? 'modified';
+      const binary = stats.additions === -1;
+      // Stat-only changes in the work tree: same mode, no content change.
+      if (status === 'modified' && r.oldMode === r.newMode && !binary && stats.additions === 0 && stats.deletions === 0 && r.newMode !== SUBMODULE_MODE) {
+        continue;
+      }
+      entries.push({
+        path: r.path,
+        ...(r.oldPath !== undefined ? { oldPath: r.oldPath } : {}),
+        status,
+        additions: binary ? -1 : stats.additions,
+        deletions: binary ? 0 : stats.deletions,
+        binary,
+        oldMode: r.oldMode,
+        newMode: r.newMode,
+        oldOid: r.oldOid,
+        newOid: r.newOid,
+      });
+    }
+    const known = new Set(entries.map((e) => e.path));
+    for (const path of untracked) {
+      if (known.has(path)) continue;
+      entries.push({
+        path,
+        status: 'untracked',
+        additions: 0,
+        deletions: 0,
+        binary: false,
+        oldMode: '000000',
+        newMode: '100644',
+        oldOid: '0'.repeat(40),
+        newOid: '0'.repeat(40),
+      });
+    }
+    entries.sort(byPath);
+    this.entryCache.set(resolved.record.id, { key: `${baseOid}|${headOid}`, at: Date.now(), entries });
+    return entries;
+  }
+
+  private async entriesForFile(resolved: Resolved, path: string): Promise<DiffEntry[]> {
+    const cached = this.entryCache.get(resolved.record.id);
+    const usable =
+      cached &&
+      cached.key === `${resolved.baseOid}|${resolved.headOid}` &&
+      (resolved.headOid !== null || Date.now() - cached.at < LOCAL_ENTRIES_TTL_MS) &&
+      cached.entries.some((e) => e.path === path);
+    return usable ? cached.entries : this.computeEntries(resolved);
+  }
+
+  cachedPaths(reviewId: string): Set<string> | null {
+    const cached = this.entryCache.get(reviewId);
+    return cached ? new Set(cached.entries.filter((e) => e.status !== 'deleted').map((e) => e.path)) : null;
+  }
+
+  // ------------------------------------------------------------ contents
+
+  private async readNewSide(headRoot: string, path: string, entry?: DiffEntry): Promise<SideRead> {
+    const abs = join(headRoot, path);
+    let info;
+    try {
+      info = await lstat(abs);
+    } catch {
+      return ABSENT;
+    }
+    if (info.isSymbolicLink()) return fromText(await readlink(abs));
+    if (info.isDirectory()) {
+      if (entry?.newMode !== SUBMODULE_MODE && !existsSync(join(abs, '.git'))) return ABSENT;
+      let oid = entry && !ZERO_OID.test(entry.newOid) ? entry.newOid : null;
+      if (!oid) {
+        const head = await gitRaw(abs, ['rev-parse', 'HEAD']).catch(() => null);
+        oid = head?.code === 0 ? head.stdout.toString('utf8').trim() : 'unknown';
+      }
+      return fromText(`Subproject commit ${oid}\n`);
+    }
+    if (!info.isFile()) return ABSENT;
+    if (info.size > MAX_SIDE_BYTES) return { ...ABSENT, exists: true, size: info.size, tooLarge: true };
+    try {
+      return fromBuffer(await readFile(abs));
+    } catch {
+      return ABSENT;
+    }
+  }
+
+  private async readOldSide(repoRoot: string, baseOid: string, path: string, entry?: DiffEntry): Promise<SideRead> {
+    if (baseOid === EMPTY_TREE) return ABSENT;
+    if (entry?.oldMode === SUBMODULE_MODE) return fromText(`Subproject commit ${entry.oldOid}\n`);
+    const spec = entry && !ZERO_OID.test(entry.oldOid) ? entry.oldOid : `${baseOid}:${path}`;
+    const blob = await readBlob(repoRoot, spec, MAX_SIDE_BYTES);
+    if (blob.kind === 'missing') return ABSENT;
+    if (blob.kind === 'tooLarge') return { ...ABSENT, exists: true, size: blob.size, tooLarge: true };
+    return fromBuffer(blob.data);
+  }
+
+  private buildContext(resolved: Resolved, entries: DiffEntry[]): ReviewContext {
+    const byNew = new Map<string, DiffEntry>();
+    const byOld = new Map<string, DiffEntry>();
+    for (const e of entries) {
+      if (e.status !== 'deleted') byNew.set(e.path, e);
+      if (e.status !== 'added' && e.status !== 'untracked') byOld.set(e.oldPath ?? e.path, e);
+    }
+    const contents = new Map<string, Promise<string | null>>();
+    return {
+      record: resolved.record,
+      repoRoot: resolved.repoRoot,
+      headRoot: resolved.headRoot,
+      editable: resolved.editable,
+      baseOid: resolved.baseOid,
+      headOid: resolved.headOid,
+      getContent: (path, side) => {
+        const key = `${side}\0${path}`;
+        let content = contents.get(key);
+        if (!content) {
+          content = (
+            side === 'old'
+              ? this.readOldSide(resolved.repoRoot, resolved.baseOid, path, byOld.get(path))
+              : this.readNewSide(resolved.headRoot, path, byNew.get(path))
+          ).then((s) => s.content);
+          contents.set(key, content);
+        }
+        return content;
+      },
+      inDiff: (path, side) => (side === 'old' ? byOld.has(path) : byNew.has(path)),
+    };
+  }
+
+  private async load(reviewId: string, refresh: boolean): Promise<{ resolved: Resolved; entries: DiffEntry[]; ctx: ReviewContext }> {
+    const resolved = await this.resolve(reviewId, refresh);
+    const entries = await this.computeEntries(resolved);
+    return { resolved, entries, ctx: this.buildContext(resolved, entries) };
+  }
+
+  async context(reviewId: string, opts: { refresh?: boolean } = {}): Promise<ReviewContext> {
+    return (await this.load(reviewId, opts.refresh ?? false)).ctx;
+  }
+
+  async describe(reviewId: string, opts: { refresh?: boolean } = {}): Promise<ReviewDescription> {
+    const { resolved, ctx } = await this.load(reviewId, opts.refresh ?? false);
+    return { ctx, base: resolved.base, head: resolved.head, ...(resolved.pr ? { pr: resolved.pr } : {}), warnings: resolved.warnings };
+  }
+
+  private async fileEntries(resolved: Resolved, entries: DiffEntry[], threads: ResolvedThread[]): Promise<FileEntry[]> {
+    const { headRoot, record } = resolved;
+    const live = entries.filter((e) => e.status !== 'deleted');
+    const attrs = await checkAttr(headRoot, 'linguist-generated', live.map((e) => e.path)).catch(() => new Map<string, string>());
+    return mapLimit(entries, READ_CONCURRENCY, async (e): Promise<FileEntry> => {
+      const side = e.status === 'deleted' ? ABSENT : await this.readNewSide(headRoot, e.path, e);
+      const attr = attrs.get(e.path);
+      const generated = attr === 'set' || attr === 'true' ? true : attr === 'unset' || attr === 'false' ? false : isGeneratedByName(e.path) || hasGeneratedHeader(side.data);
+      const binary = e.binary || side.binary;
+      let additions = e.additions;
+      if (e.status === 'untracked') additions = side.binary ? -1 : side.data ? countLines(side.data) : 0;
+      const newHash = side.content === null ? null : sha256Hex(side.content);
+      const viewedHash = record.viewed[e.path];
+      const oldPath = e.oldPath ?? e.path;
+      return {
+        path: e.path,
+        ...(e.oldPath !== undefined ? { oldPath: e.oldPath } : {}),
+        status: e.status,
+        additions,
+        deletions: e.deletions,
+        binary,
+        generated,
+        newHash,
+        viewed: viewedHash !== undefined && viewedHash === (newHash ?? ''),
+        threadCount: threads.filter(
+          (t) => t.status === 'open' && (t.side === 'new' ? t.path === e.path && e.status !== 'deleted' : t.path === oldPath && e.status !== 'added' && e.status !== 'untracked'),
+        ).length,
+      };
+    });
+  }
+
+  async view(reviewId: string, opts: { refresh?: boolean } = {}): Promise<ReviewView> {
+    const { resolved, entries, ctx } = await this.load(reviewId, opts.refresh ?? false);
+    const threads = await this.comments.resolveAll(ctx);
+    const record = (await this.store.read(reviewId)) ?? resolved.record;
+    const files = await this.fileEntries({ ...resolved, record }, entries, threads);
+    return {
+      id: record.id,
+      title: record.title,
+      repoRoot: resolved.repoRoot,
+      repoName: basename(resolved.repoRoot),
+      headRoot: resolved.headRoot,
+      editable: resolved.editable,
+      target: record.target,
+      base: resolved.base,
+      head: resolved.head,
+      ...(resolved.pr ? { pr: resolved.pr } : {}),
+      files,
+      threads,
+      warnings: resolved.warnings,
+    };
+  }
+
+  async fileDiff(reviewId: string, path: string): Promise<FileDiff> {
+    validateRelPath(path);
+    const resolved = await this.resolve(reviewId, false);
+    const entries = await this.entriesForFile(resolved, path);
+    const entry = entries.find((e) => e.path === path);
+    const oldPath = entry?.oldPath ?? path;
+    const [oldSide, newSide] = await Promise.all([
+      entry && (entry.status === 'added' || entry.status === 'untracked')
+        ? ABSENT
+        : this.readOldSide(resolved.repoRoot, resolved.baseOid, oldPath, entry),
+      entry?.status === 'deleted' ? ABSENT : this.readNewSide(resolved.headRoot, path, entry),
+    ]);
+    if (!oldSide.exists && !newSide.exists) throw new GutterError('FILE_MISSING', `${path} does not exist on either side`);
+    let status: FileStatus = entry?.status ?? 'modified';
+    // The work tree may have moved on since the list was computed.
+    if (!newSide.exists && oldSide.exists) status = 'deleted';
+    else if (newSide.exists && !oldSide.exists && status !== 'untracked') status = 'added';
+    for (const side of [oldSide, newSide]) if (side.content !== null) await this.comments.snapshot(side.content);
+    return {
+      path,
+      oldPath: entry?.oldPath ?? null,
+      status,
+      languageId: languageIdForPath(path),
+      binary: Boolean(entry?.binary) || oldSide.binary || newSide.binary,
+      tooLarge: oldSide.tooLarge || newSide.tooLarge,
+      old: toFileSide(oldSide),
+      new: toFileSide(newSide),
+      absPath: join(resolved.headRoot, path),
+    };
+  }
+
+  // ------------------------------------------------------------ editing
+
+  async saveFile(reviewId: string, path: string, content: string, baseHash: string): Promise<{ hash: string }> {
+    validateRelPath(path);
+    if (typeof content !== 'string') throw new GutterError('INVALID', 'content must be a string');
+    const { headRoot, editable } = await this.shape(reviewId);
+    if (!editable) throw new GutterError('INVALID', 'this review is read-only (its head is not your working tree)');
+    if (path.split('/').includes('.git')) throw new GutterError('INVALID', `refusing to write inside .git: ${path}`);
+    const realHead = await realpath(headRoot);
+    const target = await this.writableTarget(realHead, join(realHead, path));
+
+    let mode: number | undefined;
+    let current: string | null = null;
+    try {
+      const info = await stat(target);
+      if (!info.isFile()) throw new GutterError('INVALID', `not a regular file: ${path}`);
+      mode = info.mode & 0o7777;
+      current = await readFile(target, 'utf8');
+    } catch (err) {
+      if (err instanceof GutterError) throw err;
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+    if (current === null ? baseHash !== '' : sha256Hex(current) !== baseHash) {
+      throw new GutterError('CONFLICT', current === null ? `${path} was deleted on disk` : `${path} changed on disk since it was loaded`);
+    }
+
+    await mkdir(dirname(target), { recursive: true });
+    const temp = `${target}.gutter-${randomBytes(4).toString('hex')}.tmp`;
+    try {
+      await writeFile(temp, content, mode === undefined ? undefined : { mode });
+      if (mode !== undefined) await chmod(temp, mode);
+      await rename(temp, target);
+    } catch (err) {
+      await rm(temp, { force: true });
+      throw err;
+    }
+    this.entryCache.delete(reviewId);
+    return { hash: sha256Hex(content) };
+  }
+
+  /** Real path to write for `abs`, which must stay under the (real) head root even through symlinks. */
+  private async writableTarget(realHead: string, abs: string): Promise<string> {
+    let existing = abs;
+    const missing: string[] = [];
+    for (;;) {
+      try {
+        const real = await realpath(existing);
+        const target = join(real, ...missing.reverse());
+        if (!isUnder(target, realHead) || target === realHead) throw new GutterError('INVALID', `path escapes the work tree: ${abs}`);
+        return target;
+      } catch (err) {
+        if (err instanceof GutterError) throw err;
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+        missing.push(basename(existing));
+        const parent = dirname(existing);
+        if (parent === existing) throw new GutterError('INVALID', `path escapes the work tree: ${abs}`);
+        existing = parent;
+      }
+    }
+  }
+
+  async setViewed(reviewId: string, path: string, viewed: boolean, hash: string): Promise<void> {
+    validateRelPath(path);
+    await this.store.update(reviewId, (record) => {
+      if (viewed) record.viewed[path] = hash ?? '';
+      else delete record.viewed[path];
+    });
+  }
+
+  // ------------------------------------------------------------ reading other files
+
+  private async shape(reviewId: string): Promise<{ repoRoot: string; target: Target; headRoot: string; editable: boolean }> {
+    const shape = this.recordShapes.get(reviewId) ?? (await this.readRecord(reviewId));
+    const local = shape.target.kind === 'local';
+    return {
+      repoRoot: shape.repoRoot,
+      target: shape.target,
+      headRoot: local ? shape.repoRoot : worktreePath(this.home, shape.repoRoot, reviewId),
+      editable: local,
+    };
+  }
+
+  async headRootOf(reviewId: string): Promise<string> {
+    return (await this.shape(reviewId)).headRoot;
+  }
+
+  private goRoots(): Promise<string[]> {
+    this.goRootsPromise ??= runProcess('go', ['env', 'GOROOT', 'GOMODCACHE'], { timeoutMs: 15_000 })
+      .then((r) =>
+        r.code === 0
+          ? r.stdout
+              .toString('utf8')
+              .split('\n')
+              .map((l) => l.trim())
+              .filter((l) => isAbsolute(l) && existsSync(l))
+              .map(realpathOrSelf)
+          : [],
+      )
+      .catch(() => []);
+    return this.goRootsPromise;
+  }
+
+  async readPolicy(reviewId: string): Promise<ReadPolicy> {
+    const { repoRoot, headRoot, editable } = await this.shape(reviewId);
+    const roots = [realpathOrSelf(headRoot), realpathOrSelf(repoRoot), ...(await this.goRoots())];
+    return {
+      headRoot,
+      editable,
+      isReadable: (absPath) => {
+        if (typeof absPath !== 'string' || !isAbsolute(absPath) || absPath.includes('\0')) return false;
+        const real = realpathOfNearest(resolve(absPath));
+        return roots.some((root) => isUnder(real, root));
+      },
+    };
+  }
+
+  async openFile(reviewId: string, absPath: string, extraAllowed: (absPath: string) => boolean): Promise<OpenedFile> {
+    if (typeof absPath !== 'string' || !isAbsolute(absPath)) throw new GutterError('INVALID', `path must be absolute: ${absPath}`);
+    const policy = await this.readPolicy(reviewId);
+    let real: string;
+    try {
+      real = await realpath(absPath);
+    } catch {
+      throw new GutterError('FILE_MISSING', `file not found: ${absPath}`);
+    }
+    const allowed = policy.isReadable(real) || extraAllowed(resolve(absPath)) || extraAllowed(real);
+    if (!allowed) throw new GutterError('INVALID', `reading ${absPath} is not allowed (outside the review's files and dependencies)`);
+    const info = await stat(real);
+    if (info.isDirectory()) throw new GutterError('INVALID', `${absPath} is a directory`);
+    if (!info.isFile()) throw new GutterError('INVALID', `${absPath} is not a regular file`);
+
+    const realHead = realpathOrSelf(policy.headRoot);
+    const relPath = isUnder(real, realHead) && real !== realHead ? relative(realHead, real).split(sep).join('/') : null;
+    const languageId = languageIdForPath(real);
+    const base = {
+      absPath: resolve(absPath),
+      relPath,
+      inReview: relPath !== null && (this.cachedPaths(reviewId)?.has(relPath) ?? false),
+      languageId,
+      editable: policy.editable && relPath !== null && !relPath.split('/').includes('.git'),
+    };
+    if (info.size > MAX_SIDE_BYTES) return { ...base, content: '', hash: '', tooLarge: true };
+    const data = await readFile(real);
+    if (isBinary(data)) throw new GutterError('INVALID', `${absPath} is a binary file`);
+    const content = data.toString('utf8');
+    if (relPath !== null) await this.comments.snapshot(content);
+    return { ...base, content, hash: sha256Hex(content), tooLarge: false };
+  }
+
+  async allFiles(reviewId: string): Promise<string[]> {
+    const resolved = await this.resolve(reviewId, false);
+    const files = await allWorkTreeFiles(resolved.headRoot);
+    if (resolved.headOid !== null) return files.sort();
+    // Deleted-but-tracked files are still in the index.
+    const present = await mapLimit(files, 64, async (p) => {
+      try {
+        await lstat(join(resolved.headRoot, p));
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    return files.filter((_, i) => present[i]).sort();
+  }
+
+  // ------------------------------------------------------------ managed worktrees
+
+  async listWorktrees(): Promise<{ path: string; reviewId: string | null; repoRoot: string | null }[]> {
+    const worktrees = listManagedWorktrees(this.home);
+    return Promise.all(
+      worktrees.map(async (w) => ({
+        path: w.path,
+        reviewId: w.reviewId && (await this.store.read(w.reviewId).catch(() => null)) ? w.reviewId : null,
+        repoRoot: w.repoRoot,
+      })),
+    );
+  }
+
+  async pruneWorktrees(): Promise<string[]> {
+    const removed: string[] = [];
+    for (const w of listManagedWorktrees(this.home)) {
+      const alive = w.reviewId !== null && (await this.store.read(w.reviewId).catch(() => null)) !== null;
+      if (alive) continue;
+      await removeWorktree(this.home, w);
+      removed.push(w.path);
+    }
+    const repos = new Set(
+      (await this.store.list()).map((r) => r.repoRoot).filter((root) => existsSync(root)),
+    );
+    for (const repo of repos) await gitRaw(repo, ['worktree', 'prune']);
+    return removed;
+  }
+}
+
+export function createReviewService(opts: ReviewServiceOptions): LocalReviewService {
+  return new LocalReviewService(opts);
+}

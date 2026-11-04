@@ -1,0 +1,31 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+/** $GUTTER_HOME, default ~/.gutter. */
+export function gutterHome(env: NodeJS.ProcessEnv = process.env): string {
+  return env.GUTTER_HOME || join(homedir(), '.gutter');
+}
+
+export function worktreesDir(home: string): string {
+  return join(home, 'worktrees');
+}
+
+export function clonesDir(home: string): string {
+  return join(home, 'clones');
+}
+
+export function reviewsDir(home: string): string {
+  return join(home, 'reviews');
+}
+
+export function reviewFile(home: string, reviewId: string): string {
+  return join(reviewsDir(home), `${reviewId}.json`);
+}
+
+export function serverInfoFile(home: string): string {
+  return join(home, 'server.json');
+}
+
+export function configFile(home: string): string {
+  return join(home, 'config.json');
+}
