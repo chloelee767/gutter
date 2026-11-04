@@ -205,6 +205,34 @@ describe('local changes', () => {
     expect((await rejection(service.saveFile(id, 'escape/evil.txt', 'x', ''))).message).toMatch(/escapes/);
   });
 
+  it('never writes into .git, whatever the case or a symlink says', async () => {
+    const id = await register();
+    expect((await rejection(service.saveFile(id, '.GIT/hooks/pre-commit', '#!/bin/sh\n', ''))).message).toMatch(/inside \.git/);
+    symlinkSync('.git', join(repo, 'gitlink'));
+    expect((await rejection(service.saveFile(id, 'gitlink/hooks/pre-commit', '#!/bin/sh\n', ''))).message).toMatch(/inside \.git/);
+    expect(existsSync(join(repo, '.git', 'hooks', 'pre-commit'))).toBe(false);
+  });
+
+  it('refuses to save over a file that is not UTF-8 (it would be corrupted)', async () => {
+    const latin1 = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]); // "café\n" in Latin-1
+    writeFileSync(join(repo, 'latin1.txt'), latin1);
+    const id = await register();
+    const diff = await service.fileDiff(id, 'latin1.txt');
+    const err = await rejection(service.saveFile(id, 'latin1.txt', diff.new.content + 'more\n', diff.new.hash!));
+    expect(err.message).toMatch(/not valid UTF-8/);
+    expect(readFileSync(join(repo, 'latin1.txt'))).toEqual(latin1);
+  });
+
+  it('does not read outside the head root through a symlinked directory', async () => {
+    writeFileSync(join(dir, 'secret.txt'), 'secret\n');
+    symlinkSync(dir, join(repo, 'escape'));
+    const id = await register();
+    expect((await rejection(service.fileDiff(id, 'escape/secret.txt'))).code).toBe('FILE_MISSING');
+    const ctx = await service.context(id);
+    expect(await ctx.getContent('escape/secret.txt', 'new')).toBeNull();
+    expect(await ctx.getContent('../secret.txt', 'new')).toBeNull();
+  });
+
   it('opens allowed files only', async () => {
     const id = await register();
     const opened = await service.openFile(id, join(repo, 'main.go'), () => false);
@@ -325,6 +353,15 @@ describe('ranges', () => {
     expect(await service.pruneWorktrees()).toEqual([headRoot]);
     expect(existsSync(headRoot)).toBe(false);
     expect(gitSync(repo, 'worktree', 'list')).not.toContain(headRoot);
+  });
+
+  it('creates the worktree once when several processes load the review at the same time', async () => {
+    const id = await register(['main..topic']);
+    // Separate service instances stand in for separate gutter processes (server, CLI, agent).
+    const views = await Promise.all([newService(), newService(), newService(), newService()].map((s) => s.view(id)));
+    expect(views.map((v) => v.files.length)).toEqual([2, 2, 2, 2]);
+    expect(gitSync(views[0]!.headRoot, 'rev-parse', 'HEAD')).toBe(second);
+    expect(gitSync(repo, 'worktree', 'list', '--porcelain')).not.toContain('prunable');
   });
 
   it('recreates a worktree that was deleted behind its back', async () => {
@@ -462,6 +499,28 @@ esac
     expect(view.files.map((f) => f.path)).toEqual(['b.txt', 'c.txt']);
   });
 
+  it('loads a merged PR whose base branch was deleted', async () => {
+    writeFileSync(join(dir, 'pr.json'), PR_JSON(headOid, baseOid).replace('"baseRefName":"main"', '"baseRefName":"deleted-stack-base"'));
+    const id = await register(['pr', '7']);
+    const view = await service.view(id);
+    expect(view.base).toMatchObject({ label: 'deleted-stack-base', oid: baseOid });
+    expect(view.files.map((f) => f.path)).toEqual(['b.txt']);
+  });
+
+  it('fetches a deleted base branch commit by its oid when it is not local', async () => {
+    const upstream = join(dir, 'upstream');
+    gitSync(upstream, 'checkout', '-q', '-b', 'stack-base', baseOid);
+    writeFiles(upstream, { 'stack.txt': 's\n' });
+    const stackOid = commitAll(upstream, 'stack base');
+    gitSync(bare, 'fetch', '-q', upstream, `${stackOid}:refs/kept/stack-base`); // on GitHub but on no branch
+    gitSync(bare, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+    writeFileSync(join(dir, 'pr.json'), PR_JSON(headOid, stackOid).replace('"baseRefName":"main"', '"baseRefName":"stack-base"'));
+    const id = await register(['pr', '7']);
+    const view = await service.view(id);
+    expect(view.base.oid).toBe(baseOid); // merge base of the stack base and the head
+    expect(view.files.map((f) => f.path)).toEqual(['b.txt']);
+  });
+
   it('clones the repo for a PR URL when the cwd is not a clone', async () => {
     const elsewhere = join(dir, 'elsewhere');
     mkdirSync(elsewhere);
@@ -477,6 +536,19 @@ esac
   it('uses the cwd clone for a PR URL with a matching remote', async () => {
     const { repoRoot } = await service.parseTarget(join(repo), ['https://github.com/ACME/widget/pull/7']);
     expect(repoRoot).toBe(repo);
+  });
+
+  it('works from a worktree of a bare repository', async () => {
+    const bareClone = join(dir, 'mine.git');
+    gitSync(dir, 'clone', '-q', '--bare', bare, bareClone);
+    gitSync(bareClone, 'remote', 'set-url', 'origin', 'https://github.com/acme/widget.git');
+    gitSync(bareClone, 'config', `url.${bare}.insteadOf`, 'https://github.com/acme/widget.git');
+    const workTree = join(dir, 'mine');
+    gitSync(bareClone, 'worktree', 'add', '-q', workTree, 'main');
+    const { repoRoot, target } = await service.parseTarget(workTree, ['pr', '7']);
+    expect(repoRoot).toBe(workTree);
+    const view = await service.view(await service.register(repoRoot, target));
+    expect(view.files.map((f) => f.path)).toEqual(['b.txt']);
   });
 
   it('needs a GitHub remote for `pr <n>`', async () => {

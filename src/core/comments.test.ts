@@ -133,6 +133,13 @@ describe('createThread', () => {
     await expect(add(ctx, MAIN, 1, 1, { side: 'old' })).rejects.toMatchObject({ code: 'FILE_MISSING' });
   });
 
+  it('refuses paths that are not repo-relative, even when the context would serve them', async () => {
+    const { ctx } = await review('r1', { 'new:../secret.txt': 'secret\n', 'new:/etc/hosts': 'hosts\n' });
+    await expect(add(ctx, 'secret\n', 1, 1, { path: '../secret.txt' })).rejects.toMatchObject({ code: 'INVALID' });
+    await expect(add(ctx, 'hosts\n', 1, 1, { path: '/etc/hosts' })).rejects.toMatchObject({ code: 'INVALID' });
+    expect((await store.read('r1'))!.threads).toHaveLength(0);
+  });
+
   it('anchors the last line of a file without a trailing newline', async () => {
     const content = 'package a\n\nvar x = 1';
     const { ctx } = await review('r1', { 'new:a.go': content });

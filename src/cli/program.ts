@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Command, CommanderError, Option } from 'commander';
 import { defaultAuthor } from '../core/author.js';
+import { commonDir } from '../core/git.js';
 import { GutterError } from '../core/contracts.js';
 import { sha256Hex } from '../core/hash.js';
 import { packageRoot, packageVersion } from '../core/package-root.js';
@@ -10,7 +11,7 @@ import { describeTarget, reviewIdFor } from '../core/targets.js';
 import { realpathOrSelf } from '../core/worktrees.js';
 import { DEFAULT_PORT, type RunningServer } from '../server/index.js';
 import { createCoreServices, type CoreServices } from '../server/services.js';
-import type { ErrorCode, Side } from '../shared/types.js';
+import type { ErrorCode, ReviewSummary, Side } from '../shared/types.js';
 import { buildAgentReview, renderAgentReview } from './agent-view.js';
 import { resolveBody } from './body.js';
 import { relativeTime, threadHeader } from './format.js';
@@ -50,6 +51,12 @@ export function parseLocation(value: string): { path: string; startLine: number;
   return { path: match[1]!, startLine, endLine };
 }
 
+function parsePort(value: string): number {
+  const port = Number(value);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new GutterError('INVALID', `invalid port: ${JSON.stringify(value)}`);
+  return port;
+}
+
 export function buildProgram(io: CliIO): Command {
   const home = gutterHome(io.env);
   const author = (explicit?: string) => defaultAuthor(explicit, io.env);
@@ -59,7 +66,11 @@ export function buildProgram(io: CliIO): Command {
   const body = (option: string | undefined, required = true) => resolveBody(option, io.readStdin, required);
 
   /** Review id from --review (id prefix) or from the target args relative to cwd. Does not register. */
-  async function findReview(core: CoreServices, target: string[], reviewOpt?: string): Promise<{ id: string; exists: boolean; label: string }> {
+  async function findReview(
+    core: CoreServices,
+    target: string[],
+    reviewOpt?: string,
+  ): Promise<{ id: string; exists: boolean; label: string; repoRoot?: string }> {
     if (reviewOpt) {
       const matches = (await core.reviews.list()).filter((r) => r.id.startsWith(reviewOpt));
       if (matches.length === 0) throw new GutterError('NOT_FOUND', `no review matches "${reviewOpt}" (see \`gutter reviews\`)`);
@@ -68,7 +79,16 @@ export function buildProgram(io: CliIO): Command {
     }
     const { repoRoot, target: parsed } = await core.reviews.parseTarget(io.cwd, target);
     const id = reviewIdFor(repoRoot, parsed);
-    return { id, exists: (await core.store.read(id)) !== null, label: `${describeTarget(parsed)} in ${repoRoot}` };
+    return { id, exists: (await core.store.read(id)) !== null, label: `${describeTarget(parsed)} in ${repoRoot}`, repoRoot };
+  }
+
+  /** Reviews of the same repository (any of its worktrees), e.g. the `gutter main` review when `gutter comments` looked for local changes. */
+  async function reviewsOfRepo(core: CoreServices, repoRoot: string): Promise<ReviewSummary[]> {
+    const common = await commonDir(repoRoot).catch(() => null);
+    const sameRepo = async (root: string) => root === repoRoot || (common !== null && (await commonDir(root).catch(() => null)) === common);
+    const all = await core.reviews.list();
+    const same = await Promise.all(all.map((r) => sameRepo(r.repoRoot)));
+    return all.filter((_, i) => same[i]);
   }
 
   async function registerReview(core: CoreServices, target: string[], reviewOpt?: string): Promise<string> {
@@ -105,6 +125,8 @@ export function buildProgram(io: CliIO): Command {
         'Agents: run `gutter guide` first.',
     )
     .version(packageVersion)
+    // `gutter serve --port N`: options after a subcommand are the subcommand's, not the root command's.
+    .enablePositionalOptions()
     .showHelpAfterError()
     .exitOverride()
     .configureOutput({
@@ -117,11 +139,17 @@ export function buildProgram(io: CliIO): Command {
     .option('--refresh', 'PRs: re-fetch from GitHub even if fetched recently')
     .action(async (target: string[], opts: { open: boolean; port: string; refresh?: boolean }) => {
       const core = services(true);
-      const id = await registerReview(core, target);
+      const id = await registerReview(core, target).catch((err: unknown) => {
+        // `gutter comment` (a typo of a command) reads as a revision named "comment".
+        if (target.length === 1 && err instanceof GutterError && err.message.startsWith('unknown revision')) {
+          throw new GutterError(err.code, `${err.message} (and not a gutter command; see \`gutter --help\`)`);
+        }
+        throw err;
+      });
       const described = await core.reviews.describe(id, { refresh: opts.refresh });
       warn(described.warnings);
       let base = await runningServerUrl(home);
-      if (!base) base = (await serveForeground(core, Number(opts.port), io)).url;
+      if (!base) base = (await serveForeground(core, parsePort(opts.port), io)).url;
       const url = reviewUrl(base, id);
       print(url);
       if (opts.open) io.openBrowser(url);
@@ -134,7 +162,7 @@ export function buildProgram(io: CliIO): Command {
     .action(async (opts: { port: string }) => {
       const running = await runningServerUrl(home);
       if (running) throw new GutterError('CONFLICT', `a gutter server is already running at ${running}`);
-      await serveForeground(services(true), Number(opts.port), io);
+      await serveForeground(services(true), parsePort(opts.port), io);
     });
 
   program
@@ -162,8 +190,16 @@ export function buildProgram(io: CliIO): Command {
       const core = services();
       const found = await findReview(core, target, opts.review);
       if (!found.exists) {
-        if (opts.json) return printJson({ review: null, counts: { open: 0, resolved: 0 }, threads: [] });
-        return print(`No review yet for ${found.label}; nothing to show.`);
+        const others = found.repoRoot ? await reviewsOfRepo(core, found.repoRoot) : [];
+        if (opts.json) {
+          const otherReviews = others.map((r) => ({ id: r.id, title: r.title, target: r.target, openThreads: r.openThreads }));
+          return printJson({ review: null, counts: { open: 0, resolved: 0 }, threads: [], otherReviews });
+        }
+        if (others.length === 0) return print(`No review yet for ${found.label}; nothing to show.`);
+        return print([
+          `No review yet for ${found.label}. Other reviews of this repository:`,
+          ...others.map((r) => `  ${r.id}  ${r.title}  (${r.openThreads} open)  ->  gutter comments --review ${r.id.slice(0, 8)}`),
+        ]);
       }
       const described = await core.reviews.describe(found.id, { refresh: opts.refresh });
       warn(described.warnings);
@@ -212,7 +248,7 @@ export function buildProgram(io: CliIO): Command {
     for (const root of roots.map(realpathOrSelf)) {
       if (isUnder(abs, root) && abs !== root) return relative(root, abs).split(sep).join('/');
     }
-    if (isAbsolute(input)) throw new GutterError('INVALID', `${input} is outside the review's repository`);
+    if (isAbsolute(input) || input.split('/')[0] === '..') throw new GutterError('INVALID', `${input} is outside the review's repository`);
     return input.replace(/^(\.\/)+/, '');
   }
 

@@ -1,4 +1,6 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { initRepo, isolateGitConfig, tempDir, writeFiles } from '../core/test-repo.js';
@@ -84,6 +86,19 @@ describe('gutter (open)', () => {
     expect(res.status).toBe(200);
   });
 
+  it('serves on the port given to `serve --port`', async () => {
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+    const port = (probe.address() as AddressInfo).port;
+    await new Promise((resolve) => probe.close(resolve));
+    expect((await gutter(['serve', '--port', String(port)])).code).toBe(0);
+    expect(servers.map((s) => s.port)).toEqual([port]);
+  });
+
+  it('rejects an invalid port', async () => {
+    expect(await gutter(['serve', '--port', 'abc'])).toMatchObject({ code: 1, stderr: 'gutter: invalid port: "abc"' });
+  });
+
   it('reuses a running server', async () => {
     await gutter(['--no-open']);
     const second = await gutter(['--no-open']);
@@ -95,7 +110,7 @@ describe('gutter (open)', () => {
   it('fails with exit 1 for an unknown revision', async () => {
     const { code, stderr } = await gutter(['nosuchbranch', '--no-open']);
     expect(code).toBe(1);
-    expect(stderr).toBe('gutter: unknown revision: nosuchbranch');
+    expect(stderr).toBe('gutter: unknown revision: nosuchbranch (and not a gutter command; see `gutter --help`)');
     expect(servers).toHaveLength(0);
   });
 });
@@ -172,6 +187,7 @@ describe('comments', () => {
     expect((await gutter(['reply', 't_zzzzzz', '-m', 'x'])).code).toBe(2);
     expect((await gutter(['add', 'main.go:999', '-m', 'x'])).code).toBe(1);
     expect((await gutter(['add', 'nope.go:1', '-m', 'x'])).code).toBe(2);
+    expect(await gutter(['add', '../outside.go:1', '-m', 'x'])).toMatchObject({ code: 1, stderr: "gutter: ../outside.go is outside the review's repository" });
     const missingBody = await gutter(['add', 'main.go:1']);
     expect(missingBody).toMatchObject({ code: 1, stderr: 'gutter: comment body is missing; pass -m <text> or -m - to read stdin' });
     expect((await gutter(['frobnicate', 'a', 'b'])).code).toBe(1);
@@ -182,6 +198,23 @@ describe('comments', () => {
     const { stdout } = await gutter(['comments', 'main']);
     expect(stdout).toMatch(/^No review yet for main in /);
     expect(await gutterJson<ReviewSummary[]>(['reviews'])).toEqual([]);
+  });
+
+  it('points at the other reviews of the repository when the asked-for one does not exist', async () => {
+    await gutter(['add', 'main.go:6', '-m', 'x']);
+    const [local] = await gutterJson<ReviewSummary[]>(['reviews']);
+    const { stdout } = await gutter(['comments', 'main']);
+    expect(stdout).toContain('No review yet for main in ');
+    expect(stdout).toContain(`${local!.id}  Local changes vs HEAD  (1 open)  ->  gutter comments --review ${local!.id.slice(0, 8)}`);
+    const json = await gutterJson<{ otherReviews: { id: string }[] }>(['comments', 'main']);
+    expect(json.otherReviews.map((r) => r.id)).toEqual([local!.id]);
+  });
+
+  it('hints that a mistyped command is not a revision', async () => {
+    expect(await gutter(['comment'])).toMatchObject({
+      code: 1,
+      stderr: 'gutter: unknown revision: comment (and not a gutter command; see `gutter --help`)',
+    });
   });
 
   it('selects a review by id prefix', async () => {

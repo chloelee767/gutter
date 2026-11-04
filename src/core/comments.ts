@@ -3,6 +3,7 @@ import { GutterError, type CommentService, type ReviewContext, type ReviewStore 
 import { makeSnapshot, resolveAnchor, sameSnapshot, type CharResolution } from './anchor.js';
 import { sha256Hex } from './hash.js';
 import { isCommentId, isThreadId, matchesIdQuery, newId } from './ids.js';
+import { validateRelPath } from './paths.js';
 import { LineIndex, type Range } from './text.js';
 
 interface FileVersion {
@@ -195,7 +196,7 @@ export class LocalCommentService implements CommentService {
     input: { path: string; side: Side; startLine: number; endLine: number; contentHash: string; body: string; author: string },
   ): Promise<ResolvedThread> {
     const body = requireBody(input.body);
-    if (typeof input.path !== 'string' || input.path === '') throw new GutterError('INVALID', 'path is required');
+    validateRelPath(input.path);
     if (input.side !== 'old' && input.side !== 'new') throw new GutterError('INVALID', `invalid side: ${String(input.side)}`);
     const startLine = requireLine(input.startLine, 'startLine');
     const endLine = requireLine(input.endLine, 'endLine');

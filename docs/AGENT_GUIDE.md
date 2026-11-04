@@ -68,6 +68,7 @@ Review 1a2b3c4d5e6f7a8b: Local changes vs HEAD
                originalText,                                   // the commented lines when the comment was made
                comments: [ { id, author, body, createdAt, updatedAt? } ] } ] }
 ```
+When no review matches the target, `review` is `null`, and `otherReviews: [ { id, title, target, openThreads } ]` lists the reviews of the same repository (any worktree of it); pick one with `--review <id>`.
 
 ## Adding comments
 

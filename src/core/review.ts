@@ -46,9 +46,9 @@ import {
   untrackedFiles,
 } from './git.js';
 import { cloneRepo, pickRemote, viewPullRequest, type PullRequestDetails, type RepoRef } from './github.js';
-import { clonesDir, worktreesDir } from './paths.js';
+import { clonesDir, isValidRelPath, validateRelPath, worktreesDir } from './paths.js';
 import { defaultTitle, parseTargetArgs, reviewIdFor, validateTarget } from './targets.js';
-import { ensureWorktree, listManagedWorktrees, realpathOrSelf, removeWorktree, worktreePath } from './worktrees.js';
+import { ensureWorktree, listManagedWorktrees, realpathOrSelf, removeWorktree, withDirLock, worktreePath } from './worktrees.js';
 
 export const MAX_SIDE_BYTES = 50 * 1024 * 1024;
 /** A PR fetched this recently (e.g. by the CLI just before it opened the browser) is not re-fetched on first load. */
@@ -155,17 +155,12 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Repo-relative path from a client: no absolute paths, no `..`, no NUL. */
-export function validateRelPath(path: unknown): string {
-  if (typeof path !== 'string' || path === '' || path.includes('\0') || isAbsolute(path) || path.startsWith('\\')) {
-    throw new GutterError('INVALID', `invalid path: ${JSON.stringify(path)}`);
-  }
-  const segments = path.split('/');
-  if (segments.some((s) => s === '..' || s === '' || s === '.')) {
-    throw new GutterError('INVALID', `invalid path: ${JSON.stringify(path)}`);
-  }
-  return path;
+function isGitDirPath(relPath: string): boolean {
+  // Case-insensitive: `.GIT` is `.git` on macOS and Windows file systems.
+  return relPath.split(/[\\/]/).some((segment) => segment.toLowerCase() === '.git');
 }
+
+export { validateRelPath };
 
 const STATUS_BY_LETTER: Record<string, FileStatus> = {
   A: 'added',
@@ -235,7 +230,8 @@ function realpathOfNearest(path: string): string {
 /** Main repository of a work tree (the owner of linked worktrees). */
 async function mainRepoRoot(workTree: string): Promise<string> {
   const common = await commonDir(workTree);
-  return basename(common) === '.git' ? dirname(common) : common;
+  // A bare repository with linked worktrees has no main work tree: the work tree itself is the repo.
+  return basename(common) === '.git' ? dirname(common) : workTree;
 }
 
 export class LocalReviewService implements GutterReviewService {
@@ -295,7 +291,8 @@ export class LocalReviewService implements GutterReviewService {
     if (cwdRepo && pickRemote(remotes, ref)) return { repoRoot: cwdRepo, target };
 
     const clone = join(clonesDir(this.home), ref.owner.toLowerCase(), ref.repo.toLowerCase());
-    if (!existsSync(join(clone, '.git'))) {
+    await withDirLock(this.home, `clone-${ref.owner.toLowerCase()}-${ref.repo.toLowerCase()}`, async () => {
+      if (existsSync(join(clone, '.git'))) return;
       await rm(clone, { recursive: true, force: true });
       try {
         await cloneRepo(ref, clone);
@@ -304,7 +301,7 @@ export class LocalReviewService implements GutterReviewService {
         if (err instanceof GutterError) throw err;
         throw new GutterError('UNAVAILABLE', `could not clone ${ref.owner}/${ref.repo}: ${errorMessage(err)}`);
       }
-    }
+    });
     return { repoRoot: realpathOrSelf(clone), target };
   }
 
@@ -432,11 +429,19 @@ export class LocalReviewService implements GutterReviewService {
   private async fetchPrRefs(repo: string, ref: RepoRef, pr: PullRequestDetails): Promise<void> {
     const remotes = await remoteUrls(repo);
     const remote = pickRemote(remotes, ref)?.name ?? (remotes.has('origin') ? 'origin' : `https://github.com/${ref.owner}/${ref.repo}.git`);
-    const refspecs = [`+refs/pull/${pr.number}/head:refs/gutter/pr/${pr.number}/head`];
-    if (/^[^-:\s~^?*[\\][^:\s~^?*[\\]*$/.test(pr.baseRef)) {
-      refspecs.push(`+refs/heads/${pr.baseRef}:refs/gutter/pr/${pr.number}/base`);
+    const fetch = (refspecs: string[]) => gitRaw(repo, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--recurse-submodules=no', remote, ...refspecs]);
+    const headSpec = `+refs/pull/${pr.number}/head:refs/gutter/pr/${pr.number}/head`;
+    const baseSpecs = /^[^-:\s~^?*[\\][^:\s~^?*[\\]*$/.test(pr.baseRef) ? [`+refs/heads/${pr.baseRef}:refs/gutter/pr/${pr.number}/base`] : [];
+    const both = await fetch([headSpec, ...baseSpecs]);
+    if (both.code === 0 && (baseSpecs.length > 0 || (await objectExists(repo, pr.baseRefOid)))) return;
+    // The base branch may be gone (e.g. a merged stacked PR); its commit usually still is on GitHub.
+    if (both.code !== 0) {
+      const head = await fetch([headSpec]);
+      if (head.code !== 0) throw new CommandError('git', ['fetch', remote, headSpec], head.code, head.stderr);
     }
-    await git(repo, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--recurse-submodules=no', remote, ...refspecs]);
+    if (await objectExists(repo, pr.baseRefOid)) return;
+    const base = await fetch([pr.baseRefOid]);
+    if (base.code !== 0) throw new CommandError('git', ['fetch', remote, pr.baseRefOid], base.code, base.stderr);
   }
 
   private async resolvePr(record: ReviewRecord, target: Extract<Target, { kind: 'pr' }>, refresh: boolean): Promise<Resolved> {
@@ -567,6 +572,8 @@ export class LocalReviewService implements GutterReviewService {
 
   private async readNewSide(headRoot: string, path: string, entry?: DiffEntry): Promise<SideRead> {
     const abs = join(headRoot, path);
+    // git never lists paths below a symlink; a client-supplied one must not read outside the head root.
+    if (!isUnder(realpathOfNearest(dirname(abs)), realpathOrSelf(headRoot))) return ABSENT;
     let info;
     try {
       info = await lstat(abs);
@@ -618,6 +625,7 @@ export class LocalReviewService implements GutterReviewService {
       baseOid: resolved.baseOid,
       headOid: resolved.headOid,
       getContent: (path, side) => {
+        if (!isValidRelPath(path)) return Promise.resolve(null);
         const key = `${side}\0${path}`;
         let content = contents.get(key);
         if (!content) {
@@ -740,9 +748,11 @@ export class LocalReviewService implements GutterReviewService {
     if (typeof content !== 'string') throw new GutterError('INVALID', 'content must be a string');
     const { headRoot, editable } = await this.shape(reviewId);
     if (!editable) throw new GutterError('INVALID', 'this review is read-only (its head is not your working tree)');
-    if (path.split('/').includes('.git')) throw new GutterError('INVALID', `refusing to write inside .git: ${path}`);
+    const refuseGitDir = () => new GutterError('INVALID', `refusing to write inside .git: ${path}`);
+    if (isGitDirPath(path)) throw refuseGitDir();
     const realHead = await realpath(headRoot);
     const target = await this.writableTarget(realHead, join(realHead, path));
+    if (isGitDirPath(relative(realHead, target))) throw refuseGitDir();
 
     let mode: number | undefined;
     let current: string | null = null;
@@ -750,7 +760,11 @@ export class LocalReviewService implements GutterReviewService {
       const info = await stat(target);
       if (!info.isFile()) throw new GutterError('INVALID', `not a regular file: ${path}`);
       mode = info.mode & 0o7777;
-      current = await readFile(target, 'utf8');
+      const bytes = await readFile(target);
+      current = bytes.toString('utf8');
+      if (!Buffer.from(current, 'utf8').equals(bytes)) {
+        throw new GutterError('INVALID', `${path} is not valid UTF-8 text; saving it from gutter would corrupt it`);
+      }
     } catch (err) {
       if (err instanceof GutterError) throw err;
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
@@ -872,7 +886,7 @@ export class LocalReviewService implements GutterReviewService {
       relPath,
       inReview: relPath !== null && (this.cachedPaths(reviewId)?.has(relPath) ?? false),
       languageId,
-      editable: policy.editable && relPath !== null && !relPath.split('/').includes('.git'),
+      editable: policy.editable && relPath !== null && !isGitDirPath(relPath),
     };
     if (info.size > MAX_SIDE_BYTES) return { ...base, content: '', hash: '', tooLarge: true };
     const data = await readFile(real);

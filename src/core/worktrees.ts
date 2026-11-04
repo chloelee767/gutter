@@ -3,12 +3,20 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { GutterError } from './contracts.js';
-import { ensurePrivateDir } from './fs-atomic.js';
+import { ensurePrivateDir, withLock } from './fs-atomic.js';
 import { git, gitRaw } from './git.js';
 import { worktreesDir } from './paths.js';
 
 // Checkouts in managed worktrees must not run the user's hooks.
 const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'];
+
+/** Checkouts and clones of big repos take minutes; a dead holder is still detected at once by its pid. */
+const SLOW_GIT_LOCK = { timeoutMs: 30 * 60_000, staleMs: 30 * 60_000, retryMs: 100 };
+
+/** Cross-process lock for slow git operations on a managed dir (server, CLI and agents may race); `key` names the dir. */
+export function withDirLock<T>(home: string, key: string, fn: () => Promise<T>): Promise<T> {
+  return withLock(join(home, 'locks', `dir-${basename(key)}.lock`), fn, SLOW_GIT_LOCK);
+}
 
 export function worktreePath(home: string, repoRoot: string, reviewId: string): string {
   return join(worktreesDir(home), `${basename(repoRoot)}-${reviewId}`);
@@ -28,6 +36,11 @@ async function headOf(path: string): Promise<string | null> {
 /** Creates the worktree at `oid`, or moves it there. */
 export async function ensureWorktree(home: string, repoRoot: string, path: string, oid: string): Promise<void> {
   assertManaged(home, path);
+  if ((await headOf(path)) === oid) return;
+  await withDirLock(home, path, () => checkoutWorktree(repoRoot, path, oid));
+}
+
+async function checkoutWorktree(repoRoot: string, path: string, oid: string): Promise<void> {
   const head = await headOf(path);
   if (head === oid) return;
   if (head !== null) {

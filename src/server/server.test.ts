@@ -129,8 +129,12 @@ describe('security checks', () => {
 
 describe('static files', () => {
   it('serves the SPA for / and /r/*, assets, and 404s otherwise', async () => {
-    expect(await (await api('/')).text()).toContain('<title>gutter</title>');
-    expect(await (await api(`/r/${reviewId}`)).text()).toContain('<title>gutter</title>');
+    const index = await api('/');
+    expect(index.headers.get('cache-control')).toBe('no-cache');
+    expect(await index.text()).toContain('<title>gutter</title>');
+    const spaRoute = await api(`/r/${reviewId}`);
+    expect(spaRoute.headers.get('cache-control')).toBe('no-cache');
+    expect(await spaRoute.text()).toContain('<title>gutter</title>');
     const asset = await api('/assets/app.js');
     expect(asset.headers.get('cache-control')).toContain('immutable');
     expect(await asset.text()).toBe('console.log(1)');
