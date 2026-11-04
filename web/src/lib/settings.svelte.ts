@@ -1,0 +1,85 @@
+// User preferences persisted in localStorage (best effort: storage may be unavailable).
+
+export type SidebarTab = 'files' | 'comments' | 'overview';
+
+export interface Settings {
+  diffMode: 'side-by-side' | 'inline';
+  ignoreWhitespace: boolean;
+  wordWrap: boolean;
+  hideUnchanged: boolean;
+  semanticHighlighting: boolean;
+  minimap: boolean;
+  fontSize: number;
+  sidebarWidth: number;
+  sidebarCollapsed: boolean;
+  sidebarTab: SidebarTab;
+}
+
+const KEY = 'gutter.settings.v1';
+
+const DEFAULTS: Settings = {
+  diffMode: 'side-by-side',
+  ignoreWhitespace: false,
+  wordWrap: false,
+  hideUnchanged: true,
+  semanticHighlighting: true,
+  minimap: false,
+  fontSize: 12,
+  sidebarWidth: 300,
+  sidebarCollapsed: false,
+  sidebarTab: 'files',
+};
+
+function load(): Settings {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return { ...DEFAULTS };
+    const parsed = JSON.parse(raw) as Partial<Settings>;
+    const merged = { ...DEFAULTS };
+    for (const k of Object.keys(DEFAULTS) as (keyof Settings)[]) {
+      if (parsed[k] !== undefined && typeof parsed[k] === typeof DEFAULTS[k]) (merged as Record<string, unknown>)[k] = parsed[k];
+    }
+    return merged;
+  } catch {
+    return { ...DEFAULTS };
+  }
+}
+
+export const settings = $state<Settings>(load());
+
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Persist after changes (debounced so dragging the sidebar does not hammer storage). */
+export function saveSettings(): void {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try {
+      localStorage.setItem(KEY, JSON.stringify($state.snapshot(settings)));
+    } catch {
+      // storage unavailable (private mode, quota): settings live for this session only
+    }
+  }, 200);
+}
+
+export function updateSettings(patch: Partial<Settings>): void {
+  Object.assign(settings, patch);
+  saveSettings();
+}
+
+/** Small per-review UI memory (collapsed dirs etc.), also best effort. */
+export function loadLocal<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveLocal(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore
+  }
+}

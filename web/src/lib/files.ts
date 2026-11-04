@@ -1,0 +1,70 @@
+// Review file list helpers: display order (same as the sidebar tree), next/prev, viewed state.
+import type { FileEntry, ReviewView } from '../../../src/shared/types';
+import { api } from './api';
+import { app, notify } from './state.svelte';
+import { buildFileTree, type FileTree } from './tree';
+
+let memo: { files: FileEntry[]; tree: FileTree } | null = null;
+
+export function reviewTree(review: ReviewView | null = app.review): FileTree {
+  const files = review?.files ?? [];
+  if (!memo || memo.files !== files) memo = { files, tree: buildFileTree(files) };
+  return memo.tree;
+}
+
+export function findEntry(path: string, review: ReviewView | null = app.review): FileEntry | null {
+  if (!review) return null;
+  return review.files.find((f) => f.path === path) ?? review.files.find((f) => f.oldPath === path) ?? null;
+}
+
+/** Next/previous file in display order. Generated files are skipped unless the current one is generated. */
+export function adjacentFile(currentPath: string | null, direction: 1 | -1, opts: { unviewedOnly?: boolean } = {}): FileEntry | null {
+  const order = reviewTree().order;
+  if (order.length === 0) return null;
+  const current = currentPath ? order.findIndex((f) => f.path === currentPath) : -1;
+  const includeGenerated = current >= 0 && order[current].generated;
+  const candidates = (f: FileEntry) => (includeGenerated || !f.generated) && (!opts.unviewedOnly || !f.viewed);
+  if (current < 0) {
+    const list = direction === 1 ? order : [...order].reverse();
+    return list.find(candidates) ?? null;
+  }
+  for (let step = 1; step < order.length; step++) {
+    const i = (current + direction * step + order.length) % order.length;
+    if (opts.unviewedOnly === undefined && ((direction === 1 && i < current) || (direction === -1 && i > current))) {
+      return null; // plain next/prev does not wrap around
+    }
+    if (candidates(order[i])) return order[i];
+  }
+  return null;
+}
+
+export function firstFile(): FileEntry | null {
+  const order = reviewTree().order;
+  return order.find((f) => !f.generated) ?? order[0] ?? null;
+}
+
+export async function setViewed(entry: FileEntry, viewed: boolean): Promise<void> {
+  const review = app.review;
+  if (!review) return;
+  const live = review.files.find((f) => f.path === entry.path);
+  if (!live) return;
+  const before = live.viewed;
+  live.viewed = viewed;
+  try {
+    await api.setViewed(review.id, live.path, viewed, live.newHash ?? '');
+  } catch (err) {
+    live.viewed = before;
+    notify(`Could not update viewed state: ${(err as Error).message}`, 'error');
+  }
+}
+
+export function viewedProgress(review: ReviewView | null = app.review): { viewed: number; total: number } {
+  let viewed = 0;
+  let total = 0;
+  for (const f of review?.files ?? []) {
+    if (f.generated) continue;
+    total++;
+    if (f.viewed) viewed++;
+  }
+  return { viewed, total };
+}

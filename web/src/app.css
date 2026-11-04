@@ -1,0 +1,339 @@
+/* Design tokens (light; dark below). Shared with the comments UI -- keep names stable. */
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --bg-elev: #f7f7f8;
+  --bg-sunken: #f1f1f3;
+  --bg-hover: #ececef;
+  --bg-active: #e1e7f5;
+  --border: #e4e4e8;
+  --border-strong: #cfd0d6;
+  --text: #1f2328;
+  --text-muted: #59606a;
+  --text-faint: #8b9099;
+  --accent: #2f6be0;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(47, 107, 224, 0.11);
+  --danger: #cf222e;
+  --danger-soft: rgba(207, 34, 46, 0.1);
+  --warn: #9a6700;
+  --warn-soft: rgba(212, 160, 23, 0.14);
+  --success: #1a7f37;
+  --success-soft: rgba(26, 127, 55, 0.1);
+  --added: #1a7f37;
+  --deleted: #cf222e;
+  --renamed: #8250df;
+  --focus-ring: rgba(47, 107, 224, 0.45);
+  --shadow-pop: 0 8px 28px rgba(15, 20, 30, 0.14), 0 1px 3px rgba(15, 20, 30, 0.08);
+
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'SF Mono', SFMono-Regular, Menlo, 'JetBrains Mono', ui-monospace, Consolas, monospace;
+  --fs-ui: 13px;
+  --fs-small: 12px;
+  --fs-code: 12px;
+  --radius: 6px;
+  --radius-sm: 4px;
+
+  --topbar-h: 40px;
+  --statusbar-h: 24px;
+  --row-h: 24px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b1c1f;
+    --bg-elev: #202125;
+    --bg-sunken: #17181a;
+    --bg-hover: #2a2c31;
+    --bg-active: #2c3547;
+    --border: #2d2f35;
+    --border-strong: #3c3f47;
+    --text: #e2e4e8;
+    --text-muted: #a0a5ae;
+    --text-faint: #6d727b;
+    --accent: #6b9cff;
+    --accent-fg: #0d1320;
+    --accent-soft: rgba(107, 156, 255, 0.14);
+    --danger: #f47067;
+    --danger-soft: rgba(244, 112, 103, 0.13);
+    --warn: #d9a23a;
+    --warn-soft: rgba(217, 162, 58, 0.14);
+    --success: #57ab5a;
+    --success-soft: rgba(87, 171, 90, 0.14);
+    --added: #57ab5a;
+    --deleted: #f47067;
+    --renamed: #b083f0;
+    --focus-ring: rgba(107, 156, 255, 0.5);
+    --shadow-pop: 0 10px 32px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-ui);
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+
+code,
+kbd,
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--fs-code);
+}
+
+kbd {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+/* Generic controls */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-small);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn:hover {
+  background: var(--bg-hover);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+.btn.primary:hover {
+  filter: brightness(1.06);
+}
+.btn.danger {
+  color: var(--danger);
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex: none;
+}
+.icon-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.icon-btn.on {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.input {
+  height: 26px;
+  width: 100%;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-small);
+}
+.input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.input::placeholder {
+  color: var(--text-faint);
+}
+
+.popover {
+  position: absolute;
+  z-index: 50;
+  min-width: 220px;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-pop);
+}
+
+.muted {
+  color: var(--text-muted);
+}
+.faint {
+  color: var(--text-faint);
+}
+
+/* File status colors */
+.st-A,
+.st-U {
+  color: var(--added);
+}
+.st-M {
+  color: var(--warn);
+}
+.st-D {
+  color: var(--deleted);
+}
+.st-R,
+.st-C,
+.st-T {
+  color: var(--renamed);
+}
+
+.add-count {
+  color: var(--added);
+}
+.del-count {
+  color: var(--deleted);
+}
+
+/* Rendered markdown (PR description) */
+.markdown {
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.markdown :first-child {
+  margin-top: 0;
+}
+.markdown :last-child {
+  margin-bottom: 0;
+}
+.markdown h1,
+.markdown h2,
+.markdown h3 {
+  font-size: 1.05em;
+  margin: 1em 0 0.4em;
+}
+.markdown p,
+.markdown ul,
+.markdown ol {
+  margin: 0.5em 0;
+}
+.markdown ul,
+.markdown ol {
+  padding-left: 1.4em;
+}
+.markdown pre {
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+  overflow-x: auto;
+}
+.markdown code {
+  padding: 0.1em 0.3em;
+  border-radius: 3px;
+  background: var(--bg-sunken);
+}
+.markdown pre code {
+  padding: 0;
+  background: none;
+}
+.markdown img {
+  max-width: 100%;
+}
+.markdown blockquote {
+  margin: 0.5em 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-muted);
+}
+.markdown table {
+  border-collapse: collapse;
+}
+.markdown td,
+.markdown th {
+  border: 1px solid var(--border);
+  padding: 3px 6px;
+}
+
+/* Monaco tweaks */
+.monaco-editor .peekview-widget .head .peekview-title .filename,
+.monaco-editor .peekview-widget .head .peekview-title .dirname {
+  font-family: var(--font-ui);
+}
+.monaco-hover {
+  font-family: var(--font-ui);
+}
+.monaco-hover code {
+  font-size: 12px;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+  border-radius: 6px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest';
+import type { FileEntry } from '../../../../src/shared/types';
+import { filterCounts, groupThreads } from './panel';
+import { thread } from './testdata';
+
+function file(path: string, oldPath?: string): FileEntry {
+  return { path, oldPath, status: oldPath ? 'renamed' : 'modified', additions: 1, deletions: 1, binary: false, generated: false, newHash: null, viewed: false, threadCount: 0 };
+}
+
+const files = [file('z.go'), file('a/new.go', 'a/old.go')];
+const threads = [
+  thread('t-open-z', { path: 'z.go', resolution: { startLine: 9, endLine: 9 } }),
+  thread('t-early-z', { path: 'z.go', resolution: { startLine: 2, endLine: 3 } }),
+  thread('t-resolved', { path: 'a/new.go', status: 'resolved' }),
+  thread('t-old-side', { path: 'a/old.go', side: 'old', resolution: { startLine: 4, endLine: 4 } }),
+  thread('t-outdated', { path: 'z.go', resolution: { state: 'orphaned', startLine: null, endLine: null, nearLine: 5 } }),
+  thread('t-gone', { path: 'gone.go', resolution: { inDiff: false } }),
+];
+
+describe('filterCounts', () => {
+  it('counts open, resolved, outdated and all', () => {
+    expect(filterCounts(threads)).toEqual({ open: 5, resolved: 1, outdated: 1, all: 6 });
+  });
+});
+
+describe('groupThreads', () => {
+  it('groups by file in diff order, not-in-diff last, threads by line', () => {
+    const groups = groupThreads(threads, files, 'all');
+    expect(groups.map((g) => [g.path, g.inDiff, g.threads.map((t) => t.id)])).toEqual([
+      ['z.go', true, ['t-early-z', 't-outdated', 't-open-z']],
+      ['a/new.go', true, ['t-resolved', 't-old-side']],
+      ['gone.go', false, ['t-gone']],
+    ]);
+  });
+
+  it('filters', () => {
+    expect(groupThreads(threads, files, 'resolved').flatMap((g) => g.threads.map((t) => t.id))).toEqual(['t-resolved']);
+    expect(groupThreads(threads, files, 'outdated').flatMap((g) => g.threads.map((t) => t.id))).toEqual(['t-outdated']);
+    expect(groupThreads(threads, files, 'open').flatMap((g) => g.threads.map((t) => t.id))).not.toContain('t-resolved');
+  });
+
+  it('files an old-side thread of a rename under the new path', () => {
+    const groups = groupThreads([threads[3]!], files, 'all');
+    expect(groups.map((g) => g.path)).toEqual(['a/new.go']);
+  });
+});

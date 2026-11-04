@@ -3,6 +3,7 @@
 
 import type * as monaco from 'monaco-editor';
 import type { Side } from '../../../../src/shared/types';
+import { CommentsController } from './controller.svelte';
 
 export interface CommentsAttachment {
   /** Re-read threads from app.review and re-render zones (call after content/model changes). */
@@ -28,11 +29,12 @@ export interface AttachOptions {
   mapOldLineToModified?: (oldLine: number) => number;
 }
 
-/** Wire comment threads, the "+" gutter affordance, composer and the "Add comment" action into a code editor. */
+/**
+ * Wire comment threads, the "+" gutter affordance, composer and the "Add comment" action into a code editor.
+ * Thread changes in app.review are picked up automatically; call refresh() after replacing the model content.
+ */
 export function attachComments(editor: monaco.editor.ICodeEditor, opts: AttachOptions): CommentsAttachment {
-  void editor;
-  void opts;
-  throw new Error('not implemented');
+  return new CommentsController(editor, opts);
 }
 
 // Also exported by the web-comments agent (Svelte components):

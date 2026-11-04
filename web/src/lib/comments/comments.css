@@ -1,0 +1,249 @@
+/* Comments UI: shared controls (scoped under .gutter-comments) and Monaco decorations (gutter-c-*). */
+
+.gutter-comments {
+  font-family: var(--font-ui);
+  font-size: var(--fs-ui);
+  color: var(--text);
+  line-height: 1.4;
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: auto;
+  letter-spacing: normal;
+  font-feature-settings: normal;
+}
+
+.gutter-comments .gc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-small);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.gutter-comments .gc-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+.gutter-comments .gc-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.gutter-comments .gc-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+.gutter-comments .gc-btn.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, black);
+  border-color: transparent;
+}
+.gutter-comments .gc-btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-muted);
+}
+.gutter-comments .gc-btn.success:hover:not(:disabled) {
+  color: var(--success);
+  background: var(--success-soft);
+  border-color: transparent;
+}
+.gutter-comments .gc-btn.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+.gutter-comments .gc-btn:focus-visible,
+.gutter-comments .gc-icon:focus-visible,
+.gutter-comments .gc-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.gutter-comments .gc-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+  line-height: 1;
+}
+.gutter-comments .gc-icon:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.gutter-comments .gc-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--fs-small);
+  cursor: pointer;
+}
+.gutter-comments .gc-link:hover {
+  text-decoration: underline;
+}
+
+.gutter-comments .gc-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--bg-sunken);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex: none;
+}
+.gutter-comments .gc-badge.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.gutter-comments .gc-badge.success {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.gutter-comments .gc-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 2px);
+  z-index: 30;
+  min-width: 130px;
+  padding: 3px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-pop);
+}
+.gutter-comments .gc-menu button {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-small);
+  text-align: left;
+  cursor: pointer;
+}
+.gutter-comments .gc-menu button:hover,
+.gutter-comments .gc-menu button:focus-visible {
+  background: var(--bg-hover);
+  outline: none;
+}
+.gutter-comments .gc-menu button.danger {
+  color: var(--danger);
+}
+
+/* ---- view zones ---- */
+
+.gutter-c-zone {
+  box-sizing: border-box;
+  padding: 4px 16px 6px 4px;
+  will-change: transform;
+}
+.gutter-c-zone.mapped-old {
+  padding-left: 4px;
+}
+.gutter-c-measure {
+  position: absolute;
+  left: -100000px;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* ---- Monaco decorations ---- */
+
+.monaco-editor .gutter-c-line {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.monaco-editor .gutter-c-line.resolved {
+  background: none;
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--text-faint) 45%, transparent);
+}
+.monaco-editor .gutter-c-pending {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.monaco-editor .gutter-c-glyph,
+.monaco-editor .gutter-c-add {
+  cursor: pointer;
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+}
+.monaco-editor .gutter-c-glyph::before {
+  content: '';
+  width: 14px;
+  height: 12px;
+  border-radius: 3px 3px 3px 0;
+  background: var(--accent);
+  opacity: 0.9;
+}
+.monaco-editor .gutter-c-glyph.resolved::before {
+  background: var(--text-faint);
+  opacity: 0.7;
+}
+.monaco-editor .gutter-c-glyph::after {
+  position: absolute;
+  font: 600 9px/12px var(--font-ui);
+  color: var(--accent-fg);
+  content: '';
+}
+.monaco-editor .gutter-c-glyph.n2::after { content: '2'; }
+.monaco-editor .gutter-c-glyph.n3::after { content: '3'; }
+.monaco-editor .gutter-c-glyph.n4::after { content: '4'; }
+.monaco-editor .gutter-c-glyph.n5::after { content: '5'; }
+.monaco-editor .gutter-c-glyph.n6::after { content: '6'; }
+.monaco-editor .gutter-c-glyph.n7::after { content: '7'; }
+.monaco-editor .gutter-c-glyph.n8::after { content: '8'; }
+.monaco-editor .gutter-c-glyph.n9::after { content: '9'; }
+.monaco-editor .gutter-c-glyph.nmany::after { content: '+'; }
+.monaco-editor .gutter-c-glyph.collapsed::before {
+  opacity: 0.55;
+}
+
+.monaco-editor .gutter-c-add::before {
+  content: '+';
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font: 600 13px/1 var(--font-ui);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+  transition: transform 80ms ease;
+}
+.monaco-editor .gutter-c-add:hover::before {
+  transform: scale(1.12);
+}
+.monaco-editor .gutter-c-add.disabled::before {
+  background: var(--text-faint);
+  cursor: not-allowed;
+}

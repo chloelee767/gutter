@@ -1,0 +1,184 @@
+// Global keyboard shortcuts (capture phase, so they work while Monaco has focus) and the help listing.
+import {
+  back,
+  forward,
+  nextFile,
+  openPalette,
+  toggleSidebar,
+  toggleViewedAndAdvance,
+} from './actions';
+import { editors } from './editors.svelte';
+import { workspace } from './workspace.svelte';
+
+export const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+/** Render a key combo for display ("Mod+Shift+O" -> "⌘⇧O" on macOS, "Ctrl+Shift+O" elsewhere). */
+export function formatKeys(combo: string): string {
+  return combo
+    .split(' ')
+    .map((chord) => {
+      const parts = chord.split('+');
+      if (!IS_MAC) return parts.map((p) => (p === 'Mod' ? 'Ctrl' : p)).join('+');
+      const sym: Record<string, string> = { Mod: '⌘', Ctrl: '⌃', Alt: '⌥', Shift: '⇧', Enter: '↩', Up: '↑', Down: '↓', Left: '←', Right: '→' };
+      return parts.map((p) => sym[p] ?? p).join('');
+    })
+    .join(' ');
+}
+
+export interface ShortcutInfo {
+  keys: string[];
+  label: string;
+}
+
+export const SHORTCUT_GROUPS: { title: string; items: ShortcutInfo[] }[] = [
+  {
+    title: 'Files',
+    items: [
+      { keys: ['Mod+P', 'Mod+K'], label: 'Go to file / command palette' },
+      { keys: ['Alt+J', 'Alt+K'], label: 'Next / previous file' },
+      { keys: ['Alt+V'], label: 'Toggle viewed (and go to next unviewed file)' },
+      { keys: ['F7', 'Shift+F7'], label: 'Next / previous change' },
+      { keys: ['Mod+S'], label: 'Save file (editable reviews)' },
+      { keys: ['Mod+B'], label: 'Toggle sidebar' },
+    ],
+  },
+  {
+    title: 'Code navigation (LSP)',
+    items: [
+      { keys: ['F12', 'Mod+Click'], label: 'Go to definition' },
+      { keys: ['Alt+F12'], label: 'Peek definition' },
+      { keys: ['Shift+F12'], label: 'Peek references' },
+      { keys: ['Mod+F12'], label: 'Go to implementations' },
+      { keys: ['Mod+Shift+O'], label: 'Go to symbol in file (outline)' },
+      { keys: ['Mod+P then @'], label: 'Symbols in file (palette)' },
+      { keys: ['Mod+P then #'], label: 'Workspace symbols' },
+      { keys: ['Ctrl+-', 'Ctrl+Shift+-'], label: 'Navigate back / forward' },
+      { keys: ['Mouse 4', 'Mouse 5'], label: 'Navigate back / forward' },
+    ],
+  },
+  {
+    title: 'Comments',
+    items: [
+      { keys: ['Ctrl+Alt+C'], label: 'Comment on selected lines' },
+      { keys: ['Click +'], label: 'Comment on a line (drag for a range)' },
+    ],
+  },
+  {
+    title: 'Palette prefixes',
+    items: [
+      { keys: [':'], label: 'Go to line' },
+      { keys: ['>'], label: 'Commands' },
+      { keys: ['@'], label: 'Symbols in the current file' },
+      { keys: ['#'], label: 'Workspace symbols' },
+    ],
+  },
+  {
+    title: 'Editor',
+    items: [
+      { keys: ['Mod+F'], label: 'Find in file' },
+      { keys: ['Mod+G', 'Ctrl+G'], label: 'Go to line (palette)' },
+      { keys: ['?'], label: 'This help' },
+      { keys: ['Esc'], label: 'Close overlay / peek' },
+    ],
+  },
+];
+
+function isModifier(e: KeyboardEvent): boolean {
+  return IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+}
+
+/** Text inputs other than Monaco's own (comment composer, palette, filter box). */
+export function isForeignTextInput(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const editable = target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
+  if (!editable) return false;
+  const inMonaco = target.closest('.monaco-editor');
+  if (!inMonaco) return true;
+  // Monaco's hidden input (textarea or EditContext div) vs. inputs hosted inside the editor (view zones, widgets).
+  return !!target.closest('.view-zones, .overlayWidgets, .contentWidgets, .overflowingContentWidgets, .quick-input-widget');
+}
+
+/** Any place where a key types text, including Monaco (its EditContext input is a plain, non-editable div). */
+function isAnyTextInput(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.closest('.monaco-editor')) return true;
+  return target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
+}
+
+function anyOverlayOpen(): boolean {
+  return workspace.paletteOpen || workspace.helpOpen || workspace.conflict !== null;
+}
+
+/** Physical key (layout- and Option-independent: macOS Alt+J types "∆"); falls back to `key` when code is unset. */
+function physicalKey(e: KeyboardEvent): string {
+  if (e.code) return e.code;
+  const k = e.key;
+  if (k === '-' || k === '_') return 'Minus';
+  if (/^[a-z]$/i.test(k)) return `Key${k.toUpperCase()}`;
+  return k;
+}
+
+function handle(e: KeyboardEvent, onSave: () => void): boolean {
+  const mod = isModifier(e);
+  const code = physicalKey(e);
+  const foreign = isForeignTextInput(e.target);
+
+  if (mod && !e.altKey && !e.shiftKey && (code === 'KeyP' || code === 'KeyK')) {
+    openPalette();
+    return true;
+  }
+  if (mod && !e.altKey && !e.shiftKey && code === 'KeyS') {
+    if (!foreign) onSave();
+    return true; // never the browser's "save page"
+  }
+  if (anyOverlayOpen()) return false;
+  if (foreign) return false;
+
+  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+    if (code === 'KeyJ') {
+      nextFile(1);
+      return true;
+    }
+    if (code === 'KeyK') {
+      nextFile(-1);
+      return true;
+    }
+    if (code === 'KeyV') {
+      void toggleViewedAndAdvance();
+      return true;
+    }
+  }
+  if (mod && !e.altKey && !e.shiftKey && code === 'KeyB') {
+    toggleSidebar();
+    return true;
+  }
+  if (e.ctrlKey && !e.metaKey && !e.altKey && code === 'Minus') {
+    if (e.shiftKey) forward();
+    else back();
+    return true;
+  }
+  if ((mod || (IS_MAC && e.ctrlKey && !e.metaKey)) && !e.altKey && !e.shiftKey && code === 'KeyG') {
+    openPalette(':');
+    return true;
+  }
+  if (code === 'F7' && !mod && !e.altKey) {
+    return editors.goToChange(e.shiftKey ? 'previous' : 'next');
+  }
+  if (e.key === '?' && !mod && !e.altKey && !isAnyTextInput(e.target)) {
+    workspace.helpOpen = true;
+    return true;
+  }
+  return false;
+}
+
+export function installShortcuts(opts: { onSave: () => void }): () => void {
+  const listener = (e: KeyboardEvent) => {
+    if (e.defaultPrevented && e.key !== 's') return;
+    if (handle(e, opts.onSave)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+  window.addEventListener('keydown', listener, true);
+  return () => window.removeEventListener('keydown', listener, true);
+}

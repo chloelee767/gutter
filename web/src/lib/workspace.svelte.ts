@@ -1,0 +1,40 @@
+// Shell-only UI state (what the main area shows, cursor, dirty files, LSP status, overlays).
+import type { FileDiff, LspStatus, OpenedFile } from '../../../src/shared/types';
+import type { Location } from './state.svelte';
+
+export type MainView =
+  | { kind: 'empty' }
+  | { kind: 'loading'; loc: Location }
+  | { kind: 'diff'; loc: Location; file: FileDiff; notice: string | null }
+  | { kind: 'single'; loc: Location; file: FileDiff | null; opened: OpenedFile | null; side: 'old' | 'new'; notice: string | null }
+  | { kind: 'placeholder'; loc: Location; file: FileDiff | null; title: string; detail: string }
+  | { kind: 'error'; loc: Location; message: string };
+
+export interface ConflictState {
+  uri: string;
+  path: string; // repo-relative
+}
+
+export const workspace = $state({
+  view: { kind: 'empty' } as MainView,
+  /** Repo-relative path of the review file shown (null for non-review files). */
+  currentPath: null as string | null,
+  /** URI of the head model shown, if any (for save, dirty marker). */
+  currentHeadUri: null as string | null,
+  cursor: null as { line: number; column: number } | null,
+  languageId: null as string | null,
+  /** Effective diff layout (user setting, or inline when the editor is narrow). */
+  inline: false,
+  dirty: {} as Record<string, true>,
+  diskChanged: {} as Record<string, true>,
+  lsp: [] as LspStatus[],
+  connected: true,
+  paletteOpen: false,
+  paletteInitial: '',
+  helpOpen: false,
+  conflict: null as ConflictState | null,
+  saving: false,
+  canBack: false,
+  canForward: false,
+  allFiles: null as string[] | null,
+});

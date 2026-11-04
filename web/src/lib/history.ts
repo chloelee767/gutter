@@ -1,0 +1,73 @@
+// Navigation history (pure): a list of entries with a cursor, like a browser's session history.
+// Entry ids are stored in window.history.state so popstate can be mapped back to an entry.
+
+export interface HistoryEntry<T> {
+  id: number;
+  value: T;
+}
+
+export class NavigationHistory<T> {
+  private entries: HistoryEntry<T>[] = [];
+  private index = -1;
+  private nextId = 1;
+
+  constructor(private readonly max = 500) {}
+
+  get current(): HistoryEntry<T> | null {
+    return this.entries[this.index] ?? null;
+  }
+
+  get canBack(): boolean {
+    return this.index > 0;
+  }
+
+  get canForward(): boolean {
+    return this.index < this.entries.length - 1;
+  }
+
+  get size(): number {
+    return this.entries.length;
+  }
+
+  /** Add an entry after the current one, dropping any forward entries. */
+  push(value: T): HistoryEntry<T> {
+    this.entries.length = this.index + 1;
+    const entry = { id: this.nextId++, value };
+    this.entries.push(entry);
+    if (this.entries.length > this.max) this.entries.splice(0, this.entries.length - this.max);
+    this.index = this.entries.length - 1;
+    return entry;
+  }
+
+  /** Update the current entry in place (e.g. remember the cursor position before leaving it). */
+  updateCurrent(value: T): void {
+    const cur = this.entries[this.index];
+    if (cur) cur.value = value;
+  }
+
+  back(): HistoryEntry<T> | null {
+    if (!this.canBack) return null;
+    this.index--;
+    return this.entries[this.index];
+  }
+
+  forward(): HistoryEntry<T> | null {
+    if (!this.canForward) return null;
+    this.index++;
+    return this.entries[this.index];
+  }
+
+  /** Move the cursor to the entry with this id (popstate); null if unknown (e.g. after a reload). */
+  goTo(id: number): HistoryEntry<T> | null {
+    const i = this.entries.findIndex((e) => e.id === id);
+    if (i < 0) return null;
+    this.index = i;
+    return this.entries[i];
+  }
+
+  /** Relative offset from the current entry to `id`, or null if unknown. */
+  offsetOf(id: number): number | null {
+    const i = this.entries.findIndex((e) => e.id === id);
+    return i < 0 ? null : i - this.index;
+  }
+}

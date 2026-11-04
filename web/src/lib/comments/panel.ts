@@ -1,0 +1,78 @@
+// Comments panel model: filter threads and group them by file (files in the diff first, in diff order).
+
+import type { FileEntry, ResolvedThread } from '../../../../src/shared/types';
+
+export type ThreadFilter = 'open' | 'resolved' | 'outdated' | 'all';
+
+export const FILTERS: { id: ThreadFilter; label: string }[] = [
+  { id: 'open', label: 'Open' },
+  { id: 'resolved', label: 'Resolved' },
+  { id: 'outdated', label: 'Outdated' },
+  { id: 'all', label: 'All' },
+];
+
+export function matchesFilter(t: ResolvedThread, filter: ThreadFilter): boolean {
+  switch (filter) {
+    case 'open':
+      return t.status === 'open';
+    case 'resolved':
+      return t.status === 'resolved';
+    case 'outdated':
+      return t.resolution.state === 'orphaned';
+    case 'all':
+      return true;
+  }
+}
+
+export function filterCounts(threads: readonly ResolvedThread[]): Record<ThreadFilter, number> {
+  const counts: Record<ThreadFilter, number> = { open: 0, resolved: 0, outdated: 0, all: threads.length };
+  for (const t of threads) {
+    if (t.status === 'open') counts.open++;
+    else counts.resolved++;
+    if (t.resolution.state === 'orphaned') counts.outdated++;
+  }
+  return counts;
+}
+
+export interface FileGroup {
+  /** Path to open (the review file's path, i.e. the new path for renames). */
+  path: string;
+  inDiff: boolean;
+  threads: ResolvedThread[];
+}
+
+/** The review file a thread belongs to: by path, or by oldPath for old-side threads of renames. */
+export function fileForThread(t: ResolvedThread, files: readonly FileEntry[]): FileEntry | undefined {
+  return (
+    files.find((f) => f.path === t.path && (t.side === 'new' || !f.oldPath)) ??
+    files.find((f) => t.side === 'old' && f.oldPath === t.path) ??
+    files.find((f) => f.path === t.path)
+  );
+}
+
+export function sortLine(t: ResolvedThread): number {
+  return t.resolution.startLine ?? t.resolution.nearLine ?? Number.MAX_SAFE_INTEGER;
+}
+
+export function groupThreads(threads: readonly ResolvedThread[], files: readonly FileEntry[], filter: ThreadFilter): FileGroup[] {
+  const order = new Map(files.map((f, i) => [f.path, i]));
+  const groups = new Map<string, FileGroup>();
+  for (const t of threads) {
+    if (!matchesFilter(t, filter)) continue;
+    const file = fileForThread(t, files);
+    const path = file?.path ?? t.path;
+    const inDiff = file != null && t.resolution.inDiff !== false;
+    const key = `${inDiff ? 'd' : 'x'}:${path}`;
+    let g = groups.get(key);
+    if (!g) groups.set(key, (g = { path, inDiff, threads: [] }));
+    g.threads.push(t);
+  }
+  for (const g of groups.values()) {
+    g.threads.sort((a, b) => sortLine(a) - sortLine(b) || Number(a.side === 'new') - Number(b.side === 'new') || a.createdAt.localeCompare(b.createdAt));
+  }
+  return [...groups.values()].sort((a, b) => {
+    if (a.inDiff !== b.inDiff) return a.inDiff ? -1 : 1;
+    if (a.inDiff) return (order.get(a.path) ?? 0) - (order.get(b.path) ?? 0);
+    return a.path.localeCompare(b.path);
+  });
+}
