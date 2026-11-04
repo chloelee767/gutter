@@ -45,6 +45,8 @@ const goplsSettings = {
   usePlaceholders: false,
   // gutter never shows diagnostics; avoid re-diagnosing on every unsaved keystroke.
   diagnosticsTrigger: 'Save',
+  // Workspace symbol search is for finding code in the repo under review; "all" floods results with stdlib matches.
+  symbolScope: 'workspace',
 };
 
 export const builtinConfigs: ServerConfig[] = [
