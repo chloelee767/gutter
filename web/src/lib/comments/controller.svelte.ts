@@ -90,6 +90,8 @@ export class CommentsController implements CommentsAttachment {
   private syncScheduled = false;
   private readonly afterSync: (() => void)[] = [];
   private hoverLine: number | null = null;
+  /** Zone that last had keyboard focus: a card can re-render (resolve collapses it) before focus returns. */
+  private lastFocusedZone: HTMLElement | null = null;
   private disposed = false;
 
   constructor(
@@ -101,7 +103,7 @@ export class CommentsController implements CommentsAttachment {
     this.hover = editor.createDecorationsCollection();
     this.pending = editor.createDecorationsCollection();
     this.composerLines = editor.createDecorationsCollection();
-    this.zoneContext = { focusEditor: () => editor.focus() };
+    this.zoneContext = { focusEditor: () => this.focusEditorFromZone() };
 
     if (!editor.getOption(monaco.editor.EditorOption.glyphMargin)) editor.updateOptions({ glyphMargin: true });
 
@@ -139,6 +141,7 @@ export class CommentsController implements CommentsAttachment {
         if (e.isFlush) this.refresh();
       }),
       this.addCommentAction(),
+      undoNativeScroll(editor.getDomNode()),
     );
   }
 
@@ -171,6 +174,20 @@ export class CommentsController implements CommentsAttachment {
     });
   }
 
+  /**
+   * Leaving a zone with the keyboard: put the cursor on the zone's line when it is off screen, so the next
+   * keystroke (and the URL's line) is about the code next to the comment, not wherever the cursor was before.
+   */
+  private focusEditorFromZone(): void {
+    const zone = [...this.zones.values()].find((z) => z.inner.contains(document.activeElement) || z.inner === this.lastFocusedZone);
+    const pos = this.editor.getPosition();
+    const visible = this.editor.getVisibleRanges();
+    if (zone && (!pos || !visible.some((r) => r.startLineNumber <= pos.lineNumber && pos.lineNumber <= r.endLineNumber))) {
+      this.editor.setPosition({ lineNumber: Math.max(1, zone.afterLine), column: 1 });
+    }
+    this.editor.focus();
+  }
+
   // ---------- contract ----------
 
   refresh(): void {
@@ -190,7 +207,7 @@ export class CommentsController implements CommentsAttachment {
     const range = { startLine: clampLine(Math.min(startLine, endLine), lineCount), endLine: clampLine(Math.max(startLine, endLine), lineCount) };
     const key = composerKey(range);
     if (this.composers.has(key)) {
-      this.zones.get(key)?.inner.querySelector('textarea')?.focus();
+      this.zones.get(key)?.inner.querySelector('textarea')?.focus({ preventScroll: true });
       return;
     }
     this.composers.set(key, { ...range, contentHash: this.opts.contentHash(), staleDraft: false, autofocus: true });
@@ -460,6 +477,7 @@ export class CommentsController implements CommentsAttachment {
     inner.style.width = `${this.cardWidth()}px`;
     dom.appendChild(inner);
     isolateEvents(dom);
+    inner.addEventListener('focusin', () => (this.lastFocusedZone = inner));
     this.measureHost.appendChild(dom);
     return { dom, inner };
   }
@@ -669,6 +687,23 @@ export class CommentsController implements CommentsAttachment {
       },
     ]);
   }
+}
+
+/**
+ * Monaco scrolls virtually and keeps its containers at native scroll 0. Focusing or selecting inside a comment
+ * zone near an edge makes the browser natively scroll those overflow:hidden containers, which shifts the code
+ * and the zones out of sync with Monaco's own scroll state; undo that immediately.
+ */
+function undoNativeScroll(root: HTMLElement | null): monaco.IDisposable {
+  if (!root) return { dispose() {} };
+  const onScroll = (e: Event) => {
+    const el = e.target;
+    if (!(el instanceof HTMLElement) || !el.matches('.overflow-guard, .monaco-scrollable-element, .lines-content')) return;
+    if (el.scrollLeft !== 0) el.scrollLeft = 0;
+    if (el.scrollTop !== 0) el.scrollTop = 0;
+  };
+  root.addEventListener('scroll', onScroll, true);
+  return { dispose: () => root.removeEventListener('scroll', onScroll, true) };
 }
 
 function clampLine(line: number, lineCount: number): number {

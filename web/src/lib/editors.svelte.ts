@@ -529,7 +529,14 @@ class EditorController {
     const s = this.shown;
     if (!s || s.loc.kind !== 'review-file' || !s.file) return;
     const entry = findEntry(s.loc.path, view);
-    if (!entry) return; // left the diff: keep showing what we have
+    if (!entry) {
+      // Left the diff (committed, reverted): the shown diff is against a stale base, so show the file as it
+      // is now, at the same line. Unsaved edits keep the current view.
+      if (s.head && isDirty(s.head)) return;
+      const line = this.activeEditor()?.getPosition()?.lineNumber;
+      await this.show({ ...s.loc, side: undefined, line });
+      return;
+    }
     if (baseChanged || entry.newHash !== s.file.new.hash || entry.status !== s.file.status) {
       await this.show(s.loc, { reload: true });
     }
@@ -679,6 +686,12 @@ class EditorController {
 
   hasEditorFocus(): boolean {
     return !!(this.diff?.getOriginalEditor().hasTextFocus() || this.diff?.getModifiedEditor().hasTextFocus() || this.code?.hasTextFocus());
+  }
+
+  /** True when keyboard focus is in one of our editors and it cannot be typed into (base side, PRs, deps). */
+  focusedEditorIsReadOnly(): boolean {
+    const focused = [this.diff?.getOriginalEditor(), this.diff?.getModifiedEditor(), this.code].find((e) => e?.hasTextFocus());
+    return !!focused?.getOption(monaco.editor.EditorOption.readOnly);
   }
 
   /** Model behind the active editor (palette @-symbols, go to line). */

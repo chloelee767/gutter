@@ -47,8 +47,6 @@
       <span class="title">{review.pr.title}</span>
       <Icon name="external" size={12} />
     </a>
-  {:else}
-    <span class="title-local muted" title={review.title}>{review.title}</span>
   {/if}
 
   {#if review.warnings.length > 0}
@@ -103,6 +101,10 @@
     color: var(--text-faint);
   }
   .repo {
+    flex-shrink: 4; /* truncate the repo name before the base/head chips */
+    min-width: 40px;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-weight: 600;
   }
   .revs {
@@ -110,6 +112,7 @@
     align-items: center;
     gap: 4px;
     min-width: 0;
+    overflow: hidden;
   }
   .rev {
     display: inline-flex;
@@ -123,6 +126,7 @@
     cursor: pointer;
     font-size: var(--fs-small);
     max-width: 220px;
+    min-width: 0;
   }
   .rev:hover {
     border-color: var(--border-strong);
@@ -132,15 +136,16 @@
     text-overflow: ellipsis;
   }
   .oid {
+    flex: none;
     color: var(--text-faint);
     font-size: 11px;
   }
   .arrow {
+    flex: none;
     color: var(--text-faint);
     font-size: 10px;
   }
-  .pr,
-  .title-local {
+  .pr {
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -151,8 +156,7 @@
   .pr .num {
     color: var(--text-muted);
   }
-  .pr .title,
-  .title-local {
+  .pr .title {
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -208,8 +212,7 @@
     }
   }
   @media (max-width: 900px) {
-    .search span,
-    .title-local {
+    .search span {
       display: none;
     }
     .search {

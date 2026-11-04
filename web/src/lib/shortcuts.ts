@@ -17,7 +17,7 @@ export function formatKeys(combo: string): string {
   return combo
     .split(' ')
     .map((chord) => {
-      const parts = chord.split('+');
+      const parts = chord.split(/\+(?=.)/); // a trailing '+' is the key itself ("Click +")
       if (!IS_MAC) return parts.map((p) => (p === 'Mod' ? 'Ctrl' : p)).join('+');
       const sym: Record<string, string> = { Mod: '⌘', Ctrl: '⌃', Alt: '⌥', Shift: '⇧', Enter: '↩', Up: '↑', Down: '↓', Left: '←', Right: '→' };
       return parts.map((p) => sym[p] ?? p).join('');
@@ -76,7 +76,7 @@ export const SHORTCUT_GROUPS: { title: string; items: ShortcutInfo[] }[] = [
     title: 'Editor',
     items: [
       { keys: ['Mod+F'], label: 'Find in file' },
-      { keys: ['Mod+G', 'Ctrl+G'], label: 'Go to line (palette)' },
+      { keys: ['Ctrl+G'], label: 'Go to line (palette)' },
       { keys: ['?'], label: 'This help' },
       { keys: ['Esc'], label: 'Close overlay / peek' },
     ],
@@ -98,11 +98,12 @@ export function isForeignTextInput(target: EventTarget | null): boolean {
   return !!target.closest('.view-zones, .overlayWidgets, .contentWidgets, .overflowingContentWidgets, .quick-input-widget');
 }
 
-/** Any place where a key types text, including Monaco (its EditContext input is a plain, non-editable div). */
+/** Any place where a key types text, including an editable Monaco (its EditContext input is a plain, non-editable div). */
 function isAnyTextInput(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  if (target.closest('.monaco-editor')) return true;
-  return target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
+  if (isForeignTextInput(target)) return true;
+  if (target.closest('.monaco-editor')) return !editors.focusedEditorIsReadOnly();
+  return false;
 }
 
 function anyOverlayOpen(): boolean {
@@ -157,7 +158,8 @@ function handle(e: KeyboardEvent, onSave: () => void): boolean {
     else back();
     return true;
   }
-  if ((mod || (IS_MAC && e.ctrlKey && !e.metaKey)) && !e.altKey && !e.shiftKey && code === 'KeyG') {
+  // Ctrl+G like VS Code; on macOS Cmd+G stays Monaco's "find next".
+  if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && code === 'KeyG') {
     openPalette(':');
     return true;
   }

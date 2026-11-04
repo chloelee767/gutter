@@ -75,7 +75,7 @@
   }
 
   export function focus() {
-    textarea?.focus();
+    textarea?.focus({ preventScroll: true });
   }
 </script>
 

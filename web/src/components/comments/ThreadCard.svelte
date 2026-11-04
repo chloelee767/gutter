@@ -118,7 +118,7 @@
     };
     window.addEventListener('mousedown', onDown, true);
     node.addEventListener('keydown', onKey);
-    node.querySelector<HTMLElement>('[role=menuitem]')?.focus();
+    node.querySelector<HTMLElement>('[role=menuitem]')?.focus({ preventScroll: true });
     return {
       destroy() {
         window.removeEventListener('mousedown', onDown, true);

@@ -2,8 +2,16 @@
   import { formatKeys, SHORTCUT_GROUPS } from '../lib/shortcuts';
   import { workspace } from '../lib/workspace.svelte';
 
+  // Take focus so keys do not reach the editor behind the overlay; give it back on close.
+  const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  let dialog = $state<HTMLElement>();
+  $effect(() => {
+    dialog?.focus();
+  });
+
   function close() {
     workspace.helpOpen = false;
+    previousFocus?.focus({ preventScroll: true });
   }
 
   function onKey(e: KeyboardEvent) {
@@ -15,10 +23,10 @@
   }
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydowncapture={onKey} />
 
 <div class="backdrop" role="presentation" onclick={close}>
-  <div class="dialog" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
+  <div class="dialog" bind:this={dialog} role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
     <div class="head">
       <h2>Keyboard shortcuts</h2>
       <span class="faint">Esc to close</span>

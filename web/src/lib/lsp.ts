@@ -411,6 +411,23 @@ async function legendFor(languageId: string): Promise<LspStatus['semanticTokensL
   return legend;
 }
 
+/** Shaped like Monaco's CancellationError so Monaco does not report it as an unexpected error. */
+function tokensUnavailable(): Error {
+  const err = new Error('Canceled');
+  err.name = 'Canceled';
+  return err;
+}
+
+async function semanticTokens(model: ITextModel, method: string, params: unknown, token: CancellationToken): Promise<monaco.languages.SemanticTokens | null> {
+  if (model.uri.scheme !== 'file') return null;
+  const languageId = model.getLanguageId();
+  const result = await call<{ data: number[]; resultId?: string }>(method, params, token, { explicit: false, languageId });
+  if (!result || !Array.isArray(result.data) || token.isCancellationRequested) return null;
+  const legend = await legendFor(languageId);
+  if (!legend) return null;
+  return { data: remapSemanticTokens(result.data, legend) };
+}
+
 // ---------- document sync ----------
 
 const pendingChanges = new Map<string, ReturnType<typeof setTimeout>>();
@@ -423,8 +440,11 @@ function sendNotification(method: string, params: unknown): void {
   });
 }
 
+/** Unsaved text above this many characters is not mirrored to the server (each sync posts the whole file). */
+const UNSAVED_SYNC_LIMIT = 5 * 1024 * 1024;
+
 function scheduleDidChange(entry: ModelEntry): void {
-  if (entry.model.uri.scheme !== 'file') return;
+  if (entry.model.uri.scheme !== 'file' || entry.model.getLanguageId() === 'plaintext') return;
   const key = entry.model.uri.toString();
   const existing = pendingChanges.get(key);
   if (existing) clearTimeout(existing);
@@ -433,6 +453,10 @@ function scheduleDidChange(entry: ModelEntry): void {
     setTimeout(() => {
       pendingChanges.delete(key);
       if (entry.model.isDisposed()) return;
+      if (entry.model.getValueLength() > UNSAVED_SYNC_LIMIT) {
+        sendNotification('gutter/didClose', { uri: key }); // language servers keep seeing the disk version
+        return;
+      }
       sendNotification('gutter/didChange', { uri: key, text: entry.model.getValue() });
     }, 300),
   );
@@ -447,7 +471,8 @@ function cancelPending(uri: string): void {
 /** After a successful save: disk now has `text`. */
 export function lspDidSave(uri: string, text: string): void {
   cancelPending(uri);
-  sendNotification('gutter/didSave', { uri, text });
+  if (text.length > UNSAVED_SYNC_LIMIT) sendNotification('gutter/didClose', { uri });
+  else sendNotification('gutter/didSave', { uri, text });
 }
 
 /** After discarding unsaved edits: the hub should go back to disk content. */
@@ -534,18 +559,26 @@ export function registerLspProviders(): void {
     getLegend: () => SEMANTIC_LEGEND,
     async provideDocumentSemanticTokens(model, _lastResultId, token) {
       if (model.uri.scheme !== 'file') return null;
-      const languageId = langOf(model);
-      const result = await call<{ data: number[]; resultId?: string }>(
-        'textDocument/semanticTokens/full',
-        { textDocument: { uri: lspUri(model) } },
-        token,
-        { explicit: false, languageId },
-      );
-      if (!result || !Array.isArray(result.data) || token.isCancellationRequested) return null;
-      const legend = await legendFor(languageId);
-      if (!legend) return null;
-      return { data: remapSemanticTokens(result.data, legend) };
+      const tokens = await semanticTokens(model, 'textDocument/semanticTokens/full', { textDocument: { uri: lspUri(model) } }, token);
+      // Monaco treats null as "complete, no tokens" and then never asks the range provider; a rejection means
+      // "not available right now" and lets the viewport (range) provider fill in.
+      if (!tokens) throw tokensUnavailable();
+      return tokens;
     },
     releaseDocumentSemanticTokens() {},
+  });
+
+  // Used for the viewport until the full request succeeds, and instead of it when the server refuses
+  // full-document tokens (gopls does for files over 100KB, e.g. large generated files).
+  monaco.languages.registerDocumentRangeSemanticTokensProvider(selector, {
+    onDidChange: semanticChange.event,
+    getLegend: () => SEMANTIC_LEGEND,
+    provideDocumentRangeSemanticTokens: (model, range, token) =>
+      semanticTokens(
+        model,
+        'textDocument/semanticTokens/range',
+        { textDocument: { uri: lspUri(model) }, range: { start: toLspPosition(range.getStartPosition()), end: toLspPosition(range.getEndPosition()) } },
+        token,
+      ),
   });
 }

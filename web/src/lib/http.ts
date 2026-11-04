@@ -16,12 +16,18 @@ export async function request<T>(method: string, path: string, body?: unknown, i
   const headers: Record<string, string> = {};
   if (method !== 'GET') headers['X-Gutter'] = '1';
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const res = await fetch(path, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: init?.signal,
-  });
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: init?.signal,
+    });
+  } catch (err) {
+    if (err instanceof TypeError) throw new ApiRequestError(0, 'OFFLINE', 'cannot reach the gutter server -- is it still running?');
+    throw err; // aborted
+  }
   const text = await res.text();
   let parsed: unknown = null;
   if (text) {
