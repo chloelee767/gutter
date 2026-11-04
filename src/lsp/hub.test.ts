@@ -133,6 +133,46 @@ describe('globToRegExp', () => {
   });
 });
 
+/** A minimal stdio LSP server: answers initialize (after `beforeInitResult` notifications), hover, shutdown. */
+function fakeServer(beforeInitResult: unknown[]): string[] {
+  const script = `
+    let buf = Buffer.alloc(0);
+    const send = (m) => { const s = JSON.stringify(m); process.stdout.write('Content-Length: ' + Buffer.byteLength(s) + '\\r\\n\\r\\n' + s); };
+    process.stdin.on('data', (d) => {
+      buf = Buffer.concat([buf, d]);
+      for (;;) {
+        const end = buf.indexOf('\\r\\n\\r\\n');
+        if (end < 0) return;
+        const len = Number(/Content-Length: (\\d+)/i.exec(buf.subarray(0, end).toString())[1]);
+        if (buf.length < end + 4 + len) return;
+        const msg = JSON.parse(buf.subarray(end + 4, end + 4 + len).toString());
+        buf = buf.subarray(end + 4 + len);
+        if (msg.method === 'initialize') {
+          for (const n of ${JSON.stringify(beforeInitResult)}) send({ jsonrpc: '2.0', ...n });
+          send({ jsonrpc: '2.0', id: msg.id, result: { capabilities: { hoverProvider: true, textDocumentSync: 1 } } });
+        } else if (msg.method === 'textDocument/hover') send({ jsonrpc: '2.0', id: msg.id, result: { contents: 'fake hover' } });
+        else if (msg.method === 'shutdown') send({ jsonrpc: '2.0', id: msg.id, result: null });
+        else if (msg.method === 'exit') process.exit(0);
+      }
+    });`;
+  return [process.execPath, '-e', script];
+}
+
+describe('LspHub with a minimal server', () => {
+  it('becomes ready when progress begins and ends before the initialize result', async () => {
+    const root = copyFixture('go-sample');
+    const progress = (value: unknown) => ({ method: '$/progress', params: { token: 'early', value } });
+    const command = fakeServer([progress({ kind: 'report', message: 'no begin' }), progress({ kind: 'begin', title: 'Early' }), progress({ kind: 'end' })]);
+    const hub = createLspHub({ home: homeWithConfig({ lsp: { go: { command } } }) });
+    try {
+      hub.warm(root, ['go']);
+      await waitForState(hub, root, 'go', 'ready', 5000);
+    } finally {
+      await hub.shutdown();
+    }
+  });
+});
+
 describe('LspHub with broken servers', () => {
   const hover = (hub: ReturnType<typeof createLspHub>, root: string) =>
     hub.request(
@@ -163,6 +203,7 @@ describe('LspHub with broken servers', () => {
       expect(res.result).toBeNull();
       expect(res.unavailable).toBeDefined();
       await waitForState(hub, root, 'go', 'error', 20_000);
+      expect(hub.status(root)[0].message).toContain('sh wrote invalid LSP output to stdout');
     } finally {
       await hub.shutdown();
     }

@@ -84,6 +84,8 @@ interface Proc {
   exited: boolean;
   stopping: boolean;
   exitPromise: Promise<void>;
+  /** Why gutter killed it (shown instead of "killed by SIGKILL"). */
+  killReason: string | null;
 }
 
 interface Doc {
@@ -194,6 +196,8 @@ export class LspServer {
     let response = await this.send(proc, method, params, deadline, opts.timeoutMs);
     if (response === ContentModified) response = await this.send(proc, method, params, deadline, opts.timeoutMs);
     if (response === ContentModified) response = { result: null, unavailable: { state: this.status.state, message: `${this.config.name}: content modified, try again` } };
+    const hint = response.unavailable && opts.doc ? this.config.errorHint?.(response.unavailable.message, this.docs.get(opts.doc.path)?.text ?? '') : null;
+    if (hint) response.unavailable!.message += ` -- ${hint}`;
     if (this.opts.log.traffic) {
       const size = JSON.stringify(response.result ?? null).length;
       this.opts.log.debug(`lsp ${this.config.name} ${method} ${(performance.now() - started).toFixed(1)}ms res=${size}B${response.unavailable ? ` unavailable: ${response.unavailable.message}` : ''}`);
@@ -441,6 +445,7 @@ export class LspServer {
       exited: false,
       stopping: false,
       exitPromise,
+      killReason: null,
     };
 
     const onGone = (description: string) => {
@@ -450,7 +455,7 @@ export class LspServer {
       this.onExit(proc, description);
     };
     child.on('error', (err) => onGone(`failed: ${err.message}`));
-    child.on('exit', (code, signal) => onGone(signal ? `killed by ${signal}` : `exited with code ${code}`));
+    child.on('exit', (code, signal) => onGone(proc.killReason ?? (signal ? `killed by ${signal}` : `exited with code ${code}`)));
     for (const stream of [child.stdin, child.stdout, child.stderr]) stream?.on('error', () => {}); // EPIPE etc.: 'exit' follows
     child.stderr?.setEncoding('utf8');
     child.stderr?.on('data', (chunk: string) => {
@@ -462,7 +467,9 @@ export class LspServer {
     conn.onError(([err]) => {
       // Malformed output or a broken pipe: the stream cannot be trusted any more; treat as a crash.
       this.opts.log.info(`lsp ${this.config.name}: connection error: ${err?.message}`);
-      if (!proc.exited && !proc.stopping) proc.child.kill('SIGKILL');
+      if (proc.exited || proc.stopping) return;
+      proc.killReason ??= `wrote invalid LSP output to stdout (${err?.message ?? 'unknown error'})`;
+      proc.child.kill('SIGKILL');
     });
     conn.onClose(() => {
       if (!proc.exited && !proc.stopping) proc.child.kill('SIGKILL'); // stream closed: process is unusable
@@ -514,7 +521,7 @@ export class LspServer {
     else {
       this.emitStatus(true); // legend
       setTimeout(() => {
-        if (this.proc === proc && this.status.state === 'starting') this.updateProgressState(proc, true);
+        if (this.proc === proc && (this.status.state === 'starting' || this.status.state === 'indexing')) this.updateProgressState(proc, true);
       }, READY_GRACE_MS).unref();
     }
   }

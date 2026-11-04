@@ -34,6 +34,21 @@ function threadSignature(file: string): string | null {
   }
 }
 
+/** HEAD oid and the repo-relative paths that differ from it (modified, deleted, untracked). */
+async function gitState(headRoot: string): Promise<{ head: string | null; dirty: string[] } | null> {
+  try {
+    const [status, head] = await Promise.all([
+      gitRaw(headRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames']),
+      gitRaw(headRoot, ['rev-parse', '--verify', '-q', 'HEAD']),
+    ]);
+    if (status.code !== 0) return null;
+    const dirty = splitNul(status.stdout.toString('utf8')).map((entry) => entry.slice(3));
+    return { head: head.code === 0 ? head.stdout.toString('utf8').trim() : null, dirty };
+  } catch {
+    return null;
+  }
+}
+
 interface Channel {
   reviewId: string;
   headRoot: string;
@@ -47,11 +62,17 @@ interface Channel {
 interface RootWatch {
   watcher: TreeWatcher;
   channels: Set<Channel>;
+  /** HEAD at the last rescan (null = unknown). */
+  head: string | null;
+  /** Paths that may differ from `head`: dirty at the last rescan, or reported changed since. */
+  touched: Set<string>;
 }
 
 export class EventHub {
   private readonly channels = new Map<string, Channel>();
   private readonly roots = new Map<string, RootWatch>();
+  /** Git state of roots nobody watches any more: changes made meanwhile are caught up when watching resumes. */
+  private readonly unwatched = new Map<string, Pick<RootWatch, 'head' | 'touched'>>();
   private readonly heartbeat: NodeJS.Timeout;
   private readonly unsubscribeLsp: () => void;
 
@@ -125,9 +146,24 @@ export class EventHub {
       const created: RootWatch = {
         channels: new Set(),
         watcher: watchTree(headRoot, (paths) => this.onFilesChanged(created, headRoot, paths), this.opts.watch),
+        head: null,
+        touched: new Set(),
       };
       root = created;
       this.roots.set(headRoot, root);
+      const previous = this.unwatched.get(headRoot);
+      if (previous) {
+        this.unwatched.delete(headRoot);
+        created.head = previous.head;
+        created.touched = previous.touched;
+        void this.rescanForLsp(created, headRoot);
+      } else {
+        void gitState(headRoot).then((state) => {
+          if (!state || created.head !== null) return;
+          created.head = state.head;
+          for (const p of state.dirty) created.touched.add(p);
+        });
+      }
     }
     root.channels.add(channel);
     return channel;
@@ -142,22 +178,37 @@ export class EventHub {
     if (root.channels.size === 0) {
       root.watcher.close();
       this.roots.delete(channel.headRoot);
+      this.unwatched.set(channel.headRoot, { head: root.head, touched: root.touched });
     }
   }
 
   private onFilesChanged(root: RootWatch, headRoot: string, paths: string[] | null): void {
-    if (paths) this.opts.hub.filesChanged(headRoot, paths.map((p) => join(headRoot, p)));
-    else void this.rescanForLsp(headRoot);
+    if (paths) {
+      for (const p of paths) root.touched.add(p);
+      this.opts.hub.filesChanged(headRoot, paths.map((p) => join(headRoot, p)));
+    } else {
+      void this.rescanForLsp(root, headRoot);
+    }
     for (const channel of root.channels) this.send(channel, { type: 'files', paths: paths ?? [] });
   }
 
-  /** Unknown change set (HEAD moved, index rewritten, watcher overflow): tell the LSP hub about every dirty file. */
-  private async rescanForLsp(headRoot: string): Promise<void> {
+  /**
+   * Unknown change set (HEAD moved, index rewritten, watcher overflow; the watcher drops the paths it saw):
+   * tell the LSP hub about every file that may have changed -- files a checkout/reset made clean included,
+   * since language servers do not watch unopened files themselves.
+   */
+  private async rescanForLsp(root: RootWatch, headRoot: string): Promise<void> {
     try {
-      const status = await gitRaw(headRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames']);
-      if (status.code !== 0) return;
-      const paths = splitNul(status.stdout.toString('utf8')).map((entry) => join(headRoot, entry.slice(3)));
-      if (paths.length > 0) this.opts.hub.filesChanged(headRoot, paths);
+      const state = await gitState(headRoot);
+      if (!state) return;
+      const paths = new Set([...root.touched, ...state.dirty]);
+      if (root.head && state.head && root.head !== state.head) {
+        const diff = await gitRaw(headRoot, ['diff', '--name-only', '--no-renames', '-z', root.head, state.head]);
+        if (diff.code === 0) for (const p of splitNul(diff.stdout.toString('utf8'))) paths.add(p);
+      }
+      root.head = state.head;
+      root.touched = new Set(state.dirty);
+      if (paths.size > 0) this.opts.hub.filesChanged(headRoot, [...paths].map((p) => join(headRoot, p)));
     } catch (err) {
       console.error('gutter: rescanning changed files failed:', err);
     }

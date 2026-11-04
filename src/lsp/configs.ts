@@ -23,6 +23,8 @@ export interface ServerConfig {
   installHint?: string;
   /** After opening a document, wait up to this long for the server's progress (project load) to begin, then for it to end. */
   settleAfterOpenMs?: number;
+  /** Advice appended to an error the server returned for a request on a document, or null. */
+  errorHint?: (message: string, documentText: string) => string | null;
 }
 
 interface UserServerConfig {
@@ -56,6 +58,10 @@ export const builtinConfigs: ServerConfig[] = [
     initializationOptions: goplsSettings,
     settings: { gopls: goplsSettings },
     installHint: 'go install golang.org/x/tools/gopls@latest',
+    errorHint: (message, text) =>
+      message.includes('no package metadata') && /^\/\/go:build /m.test(text)
+        ? 'this file is probably excluded by its //go:build constraint; to navigate it, add the tags to gopls buildFlags in ~/.gutter/config.json: { "lsp": { "go": { "settings": { "gopls": { "buildFlags": ["-tags=integration"] } } } } }'
+        : null,
   },
   {
     id: 'typescript',
@@ -152,6 +158,7 @@ export function mergeConfigs(builtins: ServerConfig[], user: Record<string, User
       settings: u.settings ?? base?.settings,
       installHint: Array.isArray(u.command) ? undefined : base?.installHint,
       settleAfterOpenMs: base?.settleAfterOpenMs,
+      errorHint: base?.errorHint,
     };
     byId.set(id, merged);
   }

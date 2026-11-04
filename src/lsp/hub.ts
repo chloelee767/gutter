@@ -8,7 +8,7 @@ import type { LspRequest, LspResponse, LspStatus } from '../shared/types.js';
 import { Allowlist } from './allowlist.js';
 import { loadConfigs, matchLanguage, type ServerConfig } from './configs.js';
 import { LspServer, type HubLogger } from './server.js';
-import { isUnder, pathToUri, uriToPath, visitUris } from './uris.js';
+import { isUnder, pathToUri, realpathOfNearest, uriToPath, visitUris } from './uris.js';
 
 export interface LspHubOptions {
   home: string;
@@ -172,7 +172,8 @@ class Hub implements LspHub {
     if (!absPath) throw new GutterError('INVALID', `Not a file URI: ${uri}`);
     const realRoot = this.realRoot(root);
     if (realRoot !== root && isUnder(realRoot, absPath) && !isUnder(root, absPath)) absPath = path.join(root, path.relative(realRoot, absPath));
-    if (isUnder(root, absPath)) return absPath;
+    // A symlink under the root may point anywhere: the server would read (and answer about) its target.
+    if (isUnder(root, absPath) && isUnder(realRoot, realpathOfNearest(absPath))) return absPath;
     if (this.allowlist.has(ctx.reviewId, absPath) || ctx.allowRead(absPath)) return absPath;
     throw new GutterError('INVALID', `${absPath} is outside the review's head root`);
   }
@@ -194,10 +195,10 @@ class Hub implements LspHub {
     if (real === undefined) {
       try {
         real = realpathSync(root);
+        this.realRoots.set(root, real);
       } catch {
-        real = root;
+        return root; // not created yet (managed worktree)
       }
-      this.realRoots.set(root, real);
     }
     return real;
   }

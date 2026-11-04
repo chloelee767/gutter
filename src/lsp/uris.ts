@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -19,6 +20,19 @@ export function isUnder(root: string, absPath: string): boolean {
   if (absPath === root) return true;
   const prefix = root.endsWith(path.sep) ? root : root + path.sep;
   return absPath.startsWith(prefix);
+}
+
+/** realpath of `absPath`, or of its nearest existing ancestor joined with the missing rest (unsaved new files). */
+export function realpathOfNearest(absPath: string): string {
+  const missing: string[] = [];
+  for (let current = absPath; ; current = path.dirname(current)) {
+    try {
+      return path.join(realpathSync(current), ...missing.reverse());
+    } catch {
+      if (path.dirname(current) === current) return absPath;
+      missing.push(path.basename(current));
+    }
+  }
 }
 
 /**

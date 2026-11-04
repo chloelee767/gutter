@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { LspHub } from '../core/contracts.js';
@@ -200,6 +200,41 @@ describe.skipIf(!goplsFound)('LspHub with gopls', () => {
       { method: 'textDocument/documentSymbol', params: { textDocument: { uri: uri(path.join(goroot, 'src', 'strings', 'strings.go')) } } },
     );
     expect((allowed.result as { name: string }[]).some((s) => s.name === 'ToUpper')).toBe(true);
+  });
+
+  it('explains why a file excluded by build tags cannot be navigated', async () => {
+    const tagged = path.join(root, 'shapes', 'extra_integration.go');
+    writeFileSync(tagged, '//go:build integration\n\npackage shapes\n\nfunc extra() Shape { return Rect{} }\n');
+    try {
+      const res = await hub.request(ctx(), {
+        method: 'textDocument/definition',
+        params: { textDocument: { uri: uri(tagged) }, position: positionOf(tagged, 'Rect{}') },
+      });
+      expect(res.unavailable?.message).toContain('no package metadata');
+      expect(res.unavailable?.message).toContain('"buildFlags": ["-tags=integration"]');
+    } finally {
+      unlinkSync(tagged);
+      hub.filesChanged(root, [tagged]);
+    }
+  });
+
+  it('rejects a symlink under the root that points outside it', async () => {
+    const outside = copyFixture('go-sample');
+    writeFileSync(path.join(outside, 'secret.go'), 'package main\n\nfunc SecretName() {}\n');
+    const link = path.join(root, 'greet', 'leak.go');
+    symlinkSync(path.join(outside, 'secret.go'), link);
+    try {
+      await expect(hub.request(ctx(), { method: 'textDocument/documentSymbol', params: { textDocument: { uri: uri(link) } } })).rejects.toMatchObject({
+        code: 'INVALID',
+      });
+      const allowed = await hub.request(
+        { ...ctx(), allowRead: (p) => p === link },
+        { method: 'textDocument/documentSymbol', params: { textDocument: { uri: uri(link) } } },
+      );
+      expect((allowed.result as { name: string }[]).map((s) => s.name)).toEqual(['SecretName']);
+    } finally {
+      unlinkSync(link);
+    }
   });
 
   it('stops after the idle timeout and restarts transparently', async () => {
