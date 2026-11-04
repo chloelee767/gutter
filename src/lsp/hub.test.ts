@@ -23,7 +23,8 @@ describe('LspHub without a working server', () => {
         { method: 'textDocument/hover', params: { textDocument: { uri: uri(path.join(root, 'main.go')) }, position: { line: 0, character: 0 } } },
       );
       expect(res.result).toBeNull();
-      expect(res.unavailable).toEqual({ state: 'unavailable', message: 'gutter-no-such-gopls not found' });
+      expect(res.unavailable?.state).toBe('unavailable');
+      expect(res.unavailable?.message).toBe('gutter-no-such-gopls not found -- install it, or set "lsp.go.command" in ~/.gutter/config.json');
       expect(hub.status(root)).toMatchObject([{ languageId: 'go', serverName: 'gutter-no-such-gopls', state: 'unavailable' }]);
     } finally {
       await hub.shutdown();
@@ -44,7 +45,7 @@ describe('LspHub without a working server', () => {
         { method: 'textDocument/hover', params: { textDocument: { uri: uri(javaFile) }, position: { line: 0, character: 0 } } },
       );
       expect(res.unavailable?.state).toBe('unavailable');
-      expect(res.unavailable?.message).toBe(`jdtls not found: ${config.installHint}`);
+      expect(res.unavailable?.message).toBe(`jdtls not found: ${config.installHint}, or set "lsp.java.command" in ~/.gutter/config.json`);
     } finally {
       process.env.PATH = savedPath;
       await hub.shutdown();

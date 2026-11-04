@@ -204,7 +204,8 @@ export async function resolveCommand(config: ServerConfig, cwd: string): Promise
     if (found) return { ok: true, command: found, args };
   }
   const tried = config.commands.map((c) => c[0]).filter(Boolean).join(', ');
-  const hint = config.installHint ? `: ${config.installHint}` : '';
+  const configHint = `set "lsp.${config.id}.command" in ~/.gutter/config.json`;
+  const hint = config.installHint ? `: ${config.installHint}, or ${configHint}` : ` -- install it, or ${configHint}`;
   return { ok: false, message: `${tried || config.name} not found${hint}` };
 }
 

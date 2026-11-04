@@ -11,7 +11,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "pnpm build:web && pnpm build:node",
+    "build": "vite build && tsc -p tsconfig.node.json",
     "build:web": "vite build",
     "build:node": "tsc -p tsconfig.node.json",
     "dev": "vite",
