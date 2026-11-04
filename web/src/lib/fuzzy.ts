@@ -154,3 +154,21 @@ export function highlightSegments(text: string, positions: readonly number[], of
   }
   return segments;
 }
+
+/** 0 = exact name, 1 = name prefix, 2 = other; compares the whole name and its last dotted segment ("pkg.Type.Method"). */
+export function symbolTier(name: string, query: string): number {
+  const q = query.trim().toLowerCase();
+  if (!q) return 2;
+  const full = name.toLowerCase();
+  const tail = full.slice(full.lastIndexOf('.') + 1);
+  if (full === q || tail === q) return 0;
+  if (full.startsWith(q) || tail.startsWith(q)) return 1;
+  return 2;
+}
+
+/** fuzzyFilter for symbol names, with exact and prefix matches first. */
+export function rankSymbols<T>(items: readonly T[], query: string, name: (item: T) => string, limit = Infinity): Ranked<T>[] {
+  const ranked = fuzzyFilter(items, query, name);
+  const tiers = new Map(ranked.map((r) => [r, symbolTier(name(r.item), query)]));
+  return ranked.sort((a, b) => tiers.get(a)! - tiers.get(b)!).slice(0, limit); // sort is stable: score order within a tier
+}

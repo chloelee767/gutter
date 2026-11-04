@@ -65,6 +65,23 @@ export class NavigationHistory<T> {
     return this.entries[i];
   }
 
+  /** Plain data for sessionStorage (survives reloads together with the browser's own history entries). */
+  toJSON(): { entries: HistoryEntry<T>[]; index: number; nextId: number } {
+    return { entries: this.entries.map((e) => ({ ...e })), index: this.index, nextId: this.nextId };
+  }
+
+  static fromJSON<T>(data: unknown, max = 500): NavigationHistory<T> | null {
+    const d = data as { entries?: unknown; index?: unknown; nextId?: unknown } | null;
+    if (!d || !Array.isArray(d.entries) || typeof d.index !== 'number' || typeof d.nextId !== 'number') return null;
+    if (d.index < -1 || d.index >= d.entries.length) return null;
+    const h = new NavigationHistory<T>(max);
+    h.entries = (d.entries as HistoryEntry<T>[]).filter((e) => typeof e?.id === 'number');
+    if (h.entries.length !== d.entries.length) return null;
+    h.index = d.index;
+    h.nextId = d.nextId;
+    return h;
+  }
+
   /** Relative offset from the current entry to `id`, or null if unknown. */
   offsetOf(id: number): number | null {
     const i = this.entries.findIndex((e) => e.id === id);

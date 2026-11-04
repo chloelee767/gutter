@@ -15,31 +15,63 @@ interface Entry {
   viewState?: unknown;
 }
 
-const SESSION = Math.random().toString(36).slice(2);
-const history = new NavigationHistory<Entry>();
+// Our history survives reloads (sessionStorage), so browser entries from before a reload still map to entries.
+const STORAGE_KEY = `gutter.nav.${window.location.pathname}`;
+let SESSION = Math.random().toString(36).slice(2);
+let history = new NavigationHistory<Entry>();
 let lastPopAt = 0;
+
+function persist(): void {
+  try {
+    const data = history.toJSON();
+    // View states are large and only useful within this page load.
+    data.entries = data.entries.map((e) => ({ id: e.id, value: { loc: e.value.loc } }));
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ session: SESSION, data }));
+  } catch {
+    // storage unavailable: history is per page load
+  }
+}
+
+function restorePersisted(): boolean {
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEY);
+    const stored = raw ? (JSON.parse(raw) as { session?: string; data?: unknown }) : null;
+    const state = window.history.state as { gutterNav?: number; session?: string } | null;
+    if (!stored?.session || state?.session !== stored.session || !state.gutterNav) return false;
+    const restored = NavigationHistory.fromJSON<Entry>(stored.data);
+    if (!restored || !restored.goTo(state.gutterNav)) return false;
+    history = restored;
+    SESSION = stored.session;
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function syncFlags(): void {
   workspace.canBack = history.canBack;
   workspace.canForward = history.canForward;
+  persist();
 }
 
 function url(loc: Location): string {
   return window.location.pathname + formatHash(loc);
 }
 
+/** Save the cursor/scroll of the entry being left -- only if the editor really shows that entry's file. */
 function rememberCurrent(): void {
-  const captured: Captured | null = editors.capture();
-  if (captured && history.current) history.updateCurrent({ loc: captured.loc, viewState: captured.viewState });
+  const current = history.current;
+  if (!current) return;
+  const captured: Captured | null = editors.capture(current.value.loc);
+  if (captured) history.updateCurrent({ loc: captured.loc, viewState: captured.viewState });
 }
 
 /** Hash for the current position (kept in sync on cursor moves, without adding history entries). */
 export function replaceHashWithCurrent(): void {
-  const captured = editors.capture();
   const cur = history.current;
+  const captured = cur ? editors.capture(cur.value.loc) : null;
   if (!captured || !cur) return;
-  const loc = { ...captured.loc };
-  window.history.replaceState({ gutterNav: cur.id, session: SESSION }, '', url(loc));
+  window.history.replaceState({ gutterNav: cur.id, session: SESSION }, '', url(captured.loc));
 }
 
 function sameFile(a: Location, b: Location): boolean {
@@ -61,8 +93,8 @@ export function navigate(loc: Location): void {
   void editors.show(loc);
 }
 
-/** Replace the current entry (initial load, fallback after popstate of an unknown entry). */
-function replace(loc: Location): void {
+/** A location we have no entry for (first load, hand-edited hash): add it and label the browser entry with it. */
+function adopt(loc: Location): void {
   const entry = history.push({ loc });
   window.history.replaceState({ gutterNav: entry.id, session: SESSION }, '', url(loc));
   syncFlags();
@@ -87,9 +119,8 @@ function onPopState(e: PopStateEvent): void {
     void editors.show(entry.value.loc, { viewState: entry.value.viewState });
     return;
   }
-  // An entry from before a reload, or a hand-edited hash.
   const loc = parseHash(window.location.hash);
-  if (loc) replace(loc);
+  if (loc) adopt(loc);
 }
 
 /** Mouse back/forward buttons: browsers that don't navigate natively get it from us (no double jump). */
@@ -157,11 +188,17 @@ export function initNavigation(): () => void {
   installed = true;
 
   const initial = parseHash(window.location.hash);
-  if (initial && (initial.kind === 'file' || findEntry(initial.path))) {
-    replace(initial);
+  if (restorePersisted()) {
+    // Reload: keep the history; the hash holds the latest position of the current entry.
+    const current = history.current!;
+    const loc = initial && sameFile(initial, current.value.loc) ? initial : current.value.loc;
+    syncFlags();
+    void editors.show(loc);
+  } else if (initial && (initial.kind === 'file' || findEntry(initial.path))) {
+    adopt(initial);
   } else {
     const first = firstFile();
-    if (first) replace({ kind: 'review-file', path: first.path });
+    if (first) adopt({ kind: 'review-file', path: first.path });
   }
 
   return () => {
@@ -171,3 +208,6 @@ export function initNavigation(): () => void {
     installed = false;
   };
 }
+
+// Debug/automation handle (see editors.svelte.ts).
+Object.assign((window as unknown as { gutter: object }).gutter, { navigate, back, forward });

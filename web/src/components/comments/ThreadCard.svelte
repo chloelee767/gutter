@@ -291,7 +291,7 @@
 <style>
   .gc-card {
     box-sizing: border-box;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-soft);
     border-radius: var(--radius);
     background: var(--bg-elev);
     padding: 6px 10px 8px;

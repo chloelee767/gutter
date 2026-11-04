@@ -1,15 +1,14 @@
 <script lang="ts" module>
-  let allFilesFetchedAt = 0;
 </script>
 
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import type { FileEntry } from '../../../src/shared/types';
   import { api } from '../lib/api';
   import { commands, type Command } from '../lib/commands';
   import { editors } from '../lib/editors.svelte';
   import { statusLetter } from '../lib/format';
-  import { fuzzyFilter, highlightSegments } from '../lib/fuzzy';
+  import { fuzzyFilter, highlightSegments, rankSymbols } from '../lib/fuzzy';
   import { documentSymbols, workspaceSymbols, type WorkspaceSymbol } from '../lib/lsp';
   import { getEntry } from '../lib/models';
   import { monaco } from '../lib/monaco';
@@ -17,7 +16,7 @@
   import { formatPathLabel, labelPath } from '../lib/paths';
   import { formatKeys } from '../lib/shortcuts';
   import { app } from '../lib/state.svelte';
-  import { workspace } from '../lib/workspace.svelte';
+  import { allFiles, workspace } from '../lib/workspace.svelte';
 
   type Item =
     | { kind: 'file'; path: string; entry: FileEntry | null; positions: number[] }
@@ -104,15 +103,24 @@
   async function ensureAllFiles() {
     const review = app.review;
     if (!review) return;
-    if (workspace.allFiles && Date.now() - allFilesFetchedAt < 60_000) return;
+    if (allFiles.paths && Date.now() - allFiles.fetchedAt < 60_000) return;
     try {
       const { paths } = await api.allFiles(review.id);
-      workspace.allFiles = paths;
-      allFilesFetchedAt = Date.now();
+      allFiles.paths = paths;
+      allFiles.fetchedAt = Date.now();
     } catch {
       // review files still work
     }
   }
+
+  // Built once per file list, not per keystroke.
+  const fileCandidates = $derived.by(() => {
+    const files = app.review?.files ?? [];
+    const reviewPaths = new Set(files.map((f) => f.path));
+    const out: { path: string; entry: FileEntry | null }[] = files.map((f) => ({ path: f.path, entry: f }));
+    for (const p of allFiles.paths ?? []) if (!reviewPaths.has(p)) out.push({ path: p, entry: null });
+    return out;
+  });
 
   const items: Item[] = $derived.by(() => {
     const review = app.review;
@@ -128,21 +136,18 @@
     if (mode === 'symbol') {
       if (docSymbolsState === 'loading' || docSymbolsState === 'idle') return [{ kind: 'message' as const, text: 'Loading symbols…' }];
       if (docSymbolsState === 'none') return [{ kind: 'message' as const, text: 'No symbols (language server unavailable for this file?)' }];
-      const ranked = fuzzyFilter(docSymbols ?? [], term, (s) => s.name, MAX_ITEMS);
+      const ranked = rankSymbols(docSymbols ?? [], term, (s) => s.name, MAX_ITEMS);
       if (ranked.length === 0) return [{ kind: 'message' as const, text: 'No matching symbols' }];
       return ranked.map((r) => ({ kind: 'symbol' as const, ...r.item, positions: r.match.positions }));
     }
     if (mode === 'wsymbol') {
       if (!term) return [{ kind: 'message' as const, text: 'Type to search workspace symbols' }];
       if (wsResults === null) return [{ kind: 'message' as const, text: 'Searching…' }];
-      const ranked = fuzzyFilter(wsResults, term, (s) => s.name, MAX_ITEMS);
+      const ranked = rankSymbols(wsResults, term, (s) => s.name, MAX_ITEMS);
       if (ranked.length === 0) return [{ kind: 'message' as const, text: wsLoading ? 'Searching…' : 'No matching symbols' }];
       return ranked.map((r) => ({ kind: 'wsymbol' as const, sym: r.item, positions: r.match.positions }));
     }
-    const reviewPaths = new Set(review.files.map((f) => f.path));
-    const candidates: { path: string; entry: FileEntry | null }[] = review.files.map((f) => ({ path: f.path, entry: f }));
-    for (const p of workspace.allFiles ?? []) if (!reviewPaths.has(p)) candidates.push({ path: p, entry: null });
-    const ranked = fuzzyFilter(candidates, term, (c) => c.path, MAX_ITEMS);
+    const ranked = fuzzyFilter(fileCandidates, term, (c) => c.path, MAX_ITEMS);
     // Review files first when the query is empty or scores tie closely.
     return ranked.map((r) => ({ kind: 'file' as const, path: r.item.path, entry: r.item.entry, positions: r.match.positions }));
   });
@@ -232,6 +237,11 @@
     mode === 'command' ? 'Run a command' : mode === 'line' ? 'Go to line' : mode === 'symbol' ? 'Go to symbol in file' : mode === 'wsymbol' ? 'Search workspace symbols' : 'Go to file  ( > commands   @ symbols   # workspace symbols   : line )',
   );
 
+  onDestroy(() => {
+    if (wsTimer) clearTimeout(wsTimer);
+    wsAbort?.abort();
+  });
+
   onMount(() => {
     inputEl?.focus();
     inputEl?.setSelectionRange(query.length, query.length);
@@ -299,7 +309,7 @@
     </div>
     <div class="foot faint">
       <span><kbd>↑↓</kbd> select</span><span><kbd>↩</kbd> open</span><span><kbd>esc</kbd> close</span>
-      {#if mode === 'file' && !workspace.allFiles}<span class="spacer"></span><span>loading all files…</span>{/if}
+      {#if mode === 'file' && !allFiles.paths}<span class="spacer"></span><span>loading all files…</span>{/if}
     </div>
   </div>
 </div>

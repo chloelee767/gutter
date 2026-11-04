@@ -36,5 +36,12 @@ export const workspace = $state({
   saving: false,
   canBack: false,
   canForward: false,
-  allFiles: null as string[] | null,
 });
+
+/** All files at head (palette). Raw state: tens of thousands of paths must not become per-item signals. */
+class AllFiles {
+  paths = $state.raw<string[] | null>(null);
+  fetchedAt = 0;
+}
+
+export const allFiles = new AllFiles();

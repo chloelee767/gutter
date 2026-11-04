@@ -1,7 +1,7 @@
 // Review file list helpers: display order (same as the sidebar tree), next/prev, viewed state.
 import type { FileEntry, ReviewView } from '../../../src/shared/types';
 import { api } from './api';
-import { app, notify } from './state.svelte';
+import { app, notify, onReviewChanged, refreshReview } from './state.svelte';
 import { buildFileTree, type FileTree } from './tree';
 
 let memo: { files: FileEntry[]; tree: FileTree } | null = null;
@@ -43,6 +43,18 @@ export function firstFile(): FileEntry | null {
   return order.find((f) => !f.generated) ?? order[0] ?? null;
 }
 
+// Viewed toggles not yet confirmed: a review GET that started before the POST must not undo them.
+const pendingViewed = new Map<string, boolean>();
+
+onReviewChanged(() => {
+  const files = app.review?.files;
+  if (!files || pendingViewed.size === 0) return;
+  for (const f of files) {
+    const v = pendingViewed.get(f.path);
+    if (v !== undefined && f.viewed !== v) f.viewed = v;
+  }
+});
+
 export async function setViewed(entry: FileEntry, viewed: boolean): Promise<void> {
   const review = app.review;
   if (!review) return;
@@ -50,12 +62,17 @@ export async function setViewed(entry: FileEntry, viewed: boolean): Promise<void
   if (!live) return;
   const before = live.viewed;
   live.viewed = viewed;
+  pendingViewed.set(live.path, viewed);
   try {
     await api.setViewed(review.id, live.path, viewed, live.newHash ?? '');
   } catch (err) {
     live.viewed = before;
     notify(`Could not update viewed state: ${(err as Error).message}`, 'error');
+  } finally {
+    if (pendingViewed.get(live.path) === viewed) pendingViewed.delete(live.path);
   }
+  // There is no SSE event for viewed state; refetch so a GET that raced with the POST is superseded.
+  void refreshReview().catch(() => {});
 }
 
 export function viewedProgress(review: ReviewView | null = app.review): { viewed: number; total: number } {

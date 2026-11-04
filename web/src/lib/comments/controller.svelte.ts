@@ -190,9 +190,9 @@ export class CommentsController implements CommentsAttachment {
 
   // ---------- contract ----------
 
-  refresh(): void {
+  refresh(opts?: { force?: boolean }): void {
     if (this.disposed) return;
-    this.forceNext = true;
+    this.forceNext = opts?.force ?? true;
     this.apply(untrack(() => this.computePlacement()));
   }
 

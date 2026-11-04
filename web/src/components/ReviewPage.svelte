@@ -26,16 +26,20 @@
 
   let refetchTimer: ReturnType<typeof setTimeout> | null = null;
   const changedPaths = new Set<string>();
+  let unknownChanges = false;
 
-  function scheduleRefetch(paths: string[] = []) {
-    for (const p of paths) changedPaths.add(p);
+  /** `paths`: files changed on disk; null = unknown which (HEAD moved, missed events): recheck every open file. */
+  function scheduleRefetch(paths: string[] | null = []) {
+    if (paths === null) unknownChanges = true;
+    else for (const p of paths) changedPaths.add(p);
     if (refetchTimer) clearTimeout(refetchTimer);
     refetchTimer = setTimeout(() => {
       refetchTimer = null;
-      const paths = [...changedPaths];
+      const paths = unknownChanges ? null : [...changedPaths];
       changedPaths.clear();
+      unknownChanges = false;
       void refreshReview().catch(() => {});
-      if (paths.length > 0) void editors.onFilesChanged(paths);
+      if (paths === null || paths.length > 0) void editors.onFilesChanged(paths);
     }, 300);
   }
 
@@ -59,12 +63,12 @@
     cleanups.push(
       connectEvents(id, {
         onEvent(event) {
-          if (event.type === 'files') scheduleRefetch(event.paths);
+          if (event.type === 'files') scheduleRefetch(event.paths.length > 0 ? event.paths : null);
           else if (event.type === 'threads') scheduleRefetch();
           else if (event.type === 'lsp') updateLspStatus(event.status);
         },
         onReconnect() {
-          scheduleRefetch();
+          scheduleRefetch(null);
           void fetchLspStatus();
         },
         onConnectionChange(connected) {

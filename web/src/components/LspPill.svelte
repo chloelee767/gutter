@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { LspStatus } from '../../../src/shared/types';
-  import { fetchLspStatus } from '../lib/lsp';
+  import { fetchLspStatus, serverLanguageFor } from '../lib/lsp';
+  import { languageFor } from '../lib/models';
   import { clickOutside } from '../lib/outside';
+  import { app } from '../lib/state.svelte';
   import { workspace } from '../lib/workspace.svelte';
 
   let { compact = false }: { compact?: boolean } = $props();
@@ -16,6 +18,23 @@
     stopped: 'stopped',
   };
 
+  const ACTIVE: ReadonlySet<LspStatus['state']> = new Set(['ready', 'indexing', 'starting']);
+
+  // Languages this review touches (plus the file on screen): a server that failed for a language nobody looks at
+  // any more (e.g. its only file was deleted) is not worth a red pill.
+  const relevantLanguages = $derived.by(() => {
+    const out = new Set<string>();
+    for (const f of app.review?.files ?? []) {
+      if (f.status === 'deleted') continue;
+      const lang = serverLanguageFor(languageFor(f.path));
+      if (lang) out.add(lang);
+    }
+    const current = serverLanguageFor(workspace.languageId);
+    if (current) out.add(current);
+    return out;
+  });
+  const statuses = $derived(workspace.lsp.filter((s) => ACTIVE.has(s.state) || relevantLanguages.has(s.languageId)));
+
   function toggle() {
     open = !open;
     if (open) void fetchLspStatus();
@@ -23,11 +42,17 @@
 </script>
 
 <div class="wrap">
-  <button class="pill" class:compact onclick={toggle} title="Language servers">
-    {#if workspace.lsp.length === 0}
+  <button
+    class="pill"
+    class:compact
+    class:offline={!workspace.connected}
+    onclick={toggle}
+    title={workspace.connected ? 'Language servers' : 'Disconnected from the gutter server: language server state unknown'}
+  >
+    {#if statuses.length === 0}
       <span class="dot idle"></span><span class="faint">LSP</span>
     {:else}
-      {#each workspace.lsp as s (s.languageId + s.root)}
+      {#each statuses as s (s.languageId + s.root)}
         <span class="item">
           <span class="dot {s.state}"></span>
           <span class="name">{s.serverName}</span>
@@ -38,10 +63,13 @@
   </button>
   {#if open}
     <div class="popover menu" use:clickOutside={() => (open = false)}>
-      {#if workspace.lsp.length === 0}
+      {#if !workspace.connected}
+        <div class="empty">Disconnected from the gutter server; the states below may be out of date.</div>
+      {/if}
+      {#if statuses.length === 0}
         <div class="empty">No language server started yet. One starts on the first hover or jump in a supported file.</div>
       {/if}
-      {#each workspace.lsp as s (s.languageId + s.root)}
+      {#each statuses as s (s.languageId + s.root)}
         <div class="server">
           <div class="line">
             <span class="dot {s.state}"></span>
@@ -83,6 +111,13 @@
     padding: 0 6px;
     border-radius: 3px;
     font-size: 11px;
+  }
+  .pill.offline .dot {
+    background: var(--text-faint);
+    animation: none;
+  }
+  .pill.offline .item {
+    opacity: 0.6;
   }
   .item {
     display: inline-flex;

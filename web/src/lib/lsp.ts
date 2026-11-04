@@ -230,6 +230,9 @@ async function call<T>(method: string, params: unknown, token: CancellationToken
   const controller = new AbortController();
   const sub = token?.onCancellationRequested(() => controller.abort());
   try {
+    const uri = (params as { textDocument?: { uri?: string } } | null)?.textDocument?.uri;
+    if (uri) await flushSync(uri);
+    if (controller.signal.aborted) return null;
     const res = await api.lsp(reviewId, { method, params }, { signal: controller.signal });
     if (res.unavailable) {
       if (res.unavailable.state === 'unavailable' || res.unavailable.state === 'error') {
@@ -257,9 +260,11 @@ function positionParams(t: Target) {
 
 const MAX_PREFETCH = 50;
 const PREFETCH_CONCURRENCY = 8;
+const PREFETCH_MAX_FILE_CHARS = 2 * 1024 * 1024; // bigger files open fine on click, just without a peek preview
+const PREFETCH_MAX_TOTAL_CHARS = 20 * 1024 * 1024;
 
 /** Create models for result URIs so peek widgets can render them. Failures are ignored (best effort). */
-export async function ensureModels(uris: monaco.Uri[]): Promise<void> {
+export async function ensureModels(uris: monaco.Uri[], token: CancellationToken | null = null): Promise<void> {
   const reviewId = app.review?.id;
   if (!reviewId) return;
   const seen = new Set<string>();
@@ -271,26 +276,34 @@ export async function ensureModels(uris: monaco.Uri[]): Promise<void> {
     if (!monaco.editor.getModel(uri)) missing.push(uri);
     if (missing.length >= MAX_PREFETCH) break;
   }
+  const controller = new AbortController();
+  const sub = token?.onCancellationRequested(() => controller.abort());
   let next = 0;
+  let totalChars = 0;
   const worker = async () => {
-    while (next < missing.length) {
+    while (next < missing.length && !controller.signal.aborted && totalChars < PREFETCH_MAX_TOTAL_CHARS) {
       const uri = missing[next++];
       try {
-        const file = await api.openFs(reviewId, uri.fsPath);
-        if (file.tooLarge || monaco.editor.getModel(uri)) continue;
+        const file = await api.openFs(reviewId, uri.fsPath, { signal: controller.signal });
+        totalChars += file.content.length;
+        if (file.tooLarge || file.content.length > PREFETCH_MAX_FILE_CHARS || monaco.editor.getModel(uri)) continue;
         // Create at the result's URI (not file.absPath) so it matches what Monaco looks up.
         ensureHeadModel(uri.fsPath, file.content, file.hash, languageFor(uri.fsPath, file.languageId), file.editable);
       } catch {
-        // not readable: the peek shows the location without a preview
+        // not readable (or cancelled): the peek shows the location without a preview
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(PREFETCH_CONCURRENCY, missing.length) }, worker));
+  try {
+    await Promise.all(Array.from({ length: Math.min(PREFETCH_CONCURRENCY, missing.length) }, worker));
+  } finally {
+    sub?.dispose();
+  }
 }
 
 type MonacoDefinition = monaco.languages.Location[] | monaco.languages.LocationLink[];
 
-async function toMonacoLocations(result: unknown, t: Target): Promise<MonacoDefinition | null> {
+async function toMonacoLocations(result: unknown, t: Target, token: CancellationToken): Promise<MonacoDefinition | null> {
   if (!result) return null;
   const items = (Array.isArray(result) ? result : [result]) as (LspLocation | LspLocationLink)[];
   if (items.length === 0) return [];
@@ -309,7 +322,7 @@ async function toMonacoLocations(result: unknown, t: Target): Promise<MonacoDefi
   } else {
     out = (items as LspLocation[]).map((l) => ({ uri: normalizeUri(l.uri), range: toRange(l.range) }));
   }
-  await ensureModels(out.map((l) => l.uri));
+  await ensureModels(out.map((l) => l.uri), token);
   return out;
 }
 
@@ -379,6 +392,11 @@ export interface WorkspaceSymbol {
 
 const SERVER_LANGUAGES: Record<string, string> = { go: 'go', typescript: 'typescript', javascript: 'typescript', python: 'python', rust: 'rust', c: 'cpp', cpp: 'cpp', java: 'java' };
 
+/** Built-in LSP config key (LspStatus.languageId) for a Monaco language id, if any. */
+export function serverLanguageFor(monacoLanguageId: string | null): string | null {
+  return (monacoLanguageId && SERVER_LANGUAGES[monacoLanguageId]) || null;
+}
+
 /** Workspace symbols; `languageId` (Monaco id of the current file) also starts that server if needed. */
 export async function workspaceSymbols(query: string, languageId: string | null, signal: AbortSignal): Promise<WorkspaceSymbol[] | null> {
   const reviewId = app.review?.id;
@@ -430,55 +448,75 @@ async function semanticTokens(model: ITextModel, method: string, params: unknown
 
 // ---------- document sync ----------
 
-const pendingChanges = new Map<string, ReturnType<typeof setTimeout>>();
+// Per URI: a debounced didChange not sent yet, and the last sync request in flight. Requests about a URI wait for
+// both (flushSync), so the server never answers against text older than what the user sees.
+const pendingChanges = new Map<string, { timer: ReturnType<typeof setTimeout>; send: () => Promise<void> }>();
+const inflightSync = new Map<string, Promise<void>>();
 
-function sendNotification(method: string, params: unknown): void {
+function sendSync(uri: string, method: string, params: unknown): Promise<void> {
   const reviewId = app.review?.id;
-  if (!reviewId) return;
-  api.lsp(reviewId, { method, params }).catch(() => {
-    // Sync is best effort: the hub falls back to disk content.
+  if (!reviewId) return Promise.resolve();
+  const previous = inflightSync.get(uri) ?? Promise.resolve();
+  const request = previous
+    .then(() => api.lsp(reviewId, { method, params }))
+    .then(
+      () => {},
+      () => {}, // best effort: the hub falls back to disk content
+    );
+  inflightSync.set(uri, request);
+  void request.then(() => {
+    if (inflightSync.get(uri) === request) inflightSync.delete(uri);
   });
+  return request;
 }
 
 /** Unsaved text above this many characters is not mirrored to the server (each sync posts the whole file). */
 const UNSAVED_SYNC_LIMIT = 5 * 1024 * 1024;
 
-function scheduleDidChange(entry: ModelEntry): void {
+/** Debounced mirror of unsaved edits to the language server (also used after a save that raced with typing). */
+export function scheduleDidChange(entry: ModelEntry): void {
   if (entry.model.uri.scheme !== 'file' || entry.model.getLanguageId() === 'plaintext') return;
   const key = entry.model.uri.toString();
   const existing = pendingChanges.get(key);
-  if (existing) clearTimeout(existing);
-  pendingChanges.set(
-    key,
-    setTimeout(() => {
-      pendingChanges.delete(key);
-      if (entry.model.isDisposed()) return;
-      if (entry.model.getValueLength() > UNSAVED_SYNC_LIMIT) {
-        sendNotification('gutter/didClose', { uri: key }); // language servers keep seeing the disk version
-        return;
-      }
-      sendNotification('gutter/didChange', { uri: key, text: entry.model.getValue() });
-    }, 300),
-  );
+  if (existing) clearTimeout(existing.timer);
+  const send = () => {
+    pendingChanges.delete(key);
+    if (entry.model.isDisposed()) return Promise.resolve();
+    if (entry.model.getValueLength() > UNSAVED_SYNC_LIMIT) {
+      return sendSync(key, 'gutter/didClose', { uri: key }); // language servers keep seeing the disk version
+    }
+    return sendSync(key, 'gutter/didChange', { uri: key, text: entry.model.getValue() });
+  };
+  pendingChanges.set(key, { timer: setTimeout(send, 300), send });
+}
+
+/** Send a debounced change now and wait for sync requests about `uri` (before an LSP request on it). */
+function flushSync(uri: string): Promise<void> {
+  const pending = pendingChanges.get(uri);
+  if (pending) {
+    clearTimeout(pending.timer);
+    return pending.send();
+  }
+  return inflightSync.get(uri) ?? Promise.resolve();
 }
 
 function cancelPending(uri: string): void {
-  const t = pendingChanges.get(uri);
-  if (t) clearTimeout(t);
+  const pending = pendingChanges.get(uri);
+  if (pending) clearTimeout(pending.timer);
   pendingChanges.delete(uri);
 }
 
 /** After a successful save: disk now has `text`. */
 export function lspDidSave(uri: string, text: string): void {
   cancelPending(uri);
-  if (text.length > UNSAVED_SYNC_LIMIT) sendNotification('gutter/didClose', { uri });
-  else sendNotification('gutter/didSave', { uri, text });
+  if (text.length > UNSAVED_SYNC_LIMIT) void sendSync(uri, 'gutter/didClose', { uri });
+  else void sendSync(uri, 'gutter/didSave', { uri, text });
 }
 
 /** After discarding unsaved edits: the hub should go back to disk content. */
 export function lspDidClose(uri: string): void {
   cancelPending(uri);
-  sendNotification('gutter/didClose', { uri });
+  void sendSync(uri, 'gutter/didClose', { uri });
 }
 
 // ---------- registration ----------
@@ -511,7 +549,7 @@ export function registerLspProviders(): void {
       const t = resolveTarget(model, position, true);
       if (!t) return null;
       const result = await call<unknown>(method, { ...positionParams(t), ...extra }, token, { explicit: true, languageId: langOf(model) });
-      return toMonacoLocations(result, t);
+      return toMonacoLocations(result, t, token);
     },
   });
 

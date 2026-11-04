@@ -8,6 +8,7 @@
   --bg-active: #e1e7f5;
   --border: #e4e4e8;
   --border-strong: #cfd0d6;
+  --border-soft: #e4e4e8;
   --text: #1f2328;
   --text-muted: #59606a;
   --text-faint: #8b9099;
@@ -48,6 +49,7 @@
     --bg-active: #2c3547;
     --border: #2d2f35;
     --border-strong: #3c3f47;
+    --border-soft: #26282d;
     --text: #e2e4e8;
     --text-muted: #a0a5ae;
     --text-faint: #6d727b;

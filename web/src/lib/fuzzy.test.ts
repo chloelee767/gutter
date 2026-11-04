@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fuzzyFilter, fuzzyMatch, highlightSegments } from './fuzzy';
+import { fuzzyFilter, fuzzyMatch, highlightSegments, rankSymbols, symbolTier } from './fuzzy';
 
 describe('fuzzyMatch', () => {
   it('matches subsequences case-insensitively', () => {
@@ -63,5 +63,19 @@ describe('highlightSegments', () => {
       { text: 'a', hit: false },
       { text: 'b', hit: true },
     ]);
+  });
+});
+
+describe('symbol ranking', () => {
+  it('classifies exact, prefix and other matches on the name or its last segment', () => {
+    expect(symbolTier('lsp.Client.Hover', 'hover')).toBe(0);
+    expect(symbolTier('Hover', 'Hover')).toBe(0);
+    expect(symbolTier('lsp.Client.HoverInfo', 'hover')).toBe(1);
+    expect(symbolTier('GetHoverInfo', 'hover')).toBe(2);
+  });
+
+  it('puts exact and prefix matches before better-scoring fuzzy ones', () => {
+    const names = ['tools.GetHoverInfo', 'protocol.HoverParams', 'lsp.Client.Hover'];
+    expect(rankSymbols(names, 'hover', (s) => s).map((r) => r.item)).toEqual(['lsp.Client.Hover', 'protocol.HoverParams', 'tools.GetHoverInfo']);
   });
 });

@@ -190,6 +190,20 @@ export function dropIfIdle(uri: monaco.Uri): boolean {
   return true;
 }
 
+// Every editor showing one of our models follows the model's editability -- including Monaco's peek
+// previews, which would otherwise let you type into GOROOT or a read-only PR checkout.
+monaco.editor.onDidCreateEditor((editor) => {
+  const sync = () => {
+    const model = editor.getModel();
+    if (!model) return;
+    const entry = getEntry(model.uri);
+    if (entry) editor.updateOptions({ readOnly: !entry.editable });
+    else if (model.uri.scheme === 'gutter-empty') editor.updateOptions({ readOnly: true });
+  };
+  editor.onDidChangeModel(sync);
+  sync();
+});
+
 export function allEntries(): ModelEntry[] {
   return [...entries.values()];
 }

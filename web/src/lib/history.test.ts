@@ -63,4 +63,22 @@ describe('NavigationHistory', () => {
     expect(h.back()?.value).toBe(2);
     expect(h.back()).toBeNull();
   });
+
+  it('round-trips through JSON, keeping ids and the cursor', () => {
+    const h = new NavigationHistory<string>();
+    h.push('a');
+    const b = h.push('b');
+    h.push('c');
+    h.back();
+    const restored = NavigationHistory.fromJSON<string>(JSON.parse(JSON.stringify(h.toJSON())))!;
+    expect(restored.current?.id).toBe(b.id);
+    expect(restored.canForward).toBe(true);
+    expect(restored.push('d').id).toBeGreaterThan(b.id + 1);
+  });
+
+  it('rejects malformed persisted data', () => {
+    expect(NavigationHistory.fromJSON(null)).toBeNull();
+    expect(NavigationHistory.fromJSON({ entries: [], index: 3, nextId: 1 })).toBeNull();
+    expect(NavigationHistory.fromJSON({ entries: [{ value: 'x' }], index: 0, nextId: 2 })).toBeNull();
+  });
 });

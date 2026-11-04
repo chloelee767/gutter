@@ -5,9 +5,11 @@ import type { FileDiff, FileEntry, OpenedFile, ReviewView } from '../../../src/s
 import { api, ApiRequestError } from './api';
 import { attachComments, type AttachOptions, type CommentsAttachment } from './comments';
 import { findEntry } from './files';
-import { linkBaseModel, lspDidClose, lspDidSave } from './lsp';
+import { linkBaseModel, lspDidClose, lspDidSave, scheduleDidChange } from './lsp';
 import { oldLineToModifiedAnchor } from './linemap';
 import {
+  allEntries,
+  baseUri,
   dropIfIdle,
   ensureBaseModel,
   ensureHeadModel,
@@ -22,7 +24,7 @@ import {
 import { baseEditorOptions, diffEditorOptions, DIFF_SIZE_LIMIT, liveEditorOptions, monaco } from './monaco';
 import { settings } from './settings.svelte';
 import { app, notify, refreshReview, type Location } from './state.svelte';
-import { workspace } from './workspace.svelte';
+import { workspace, type MainView } from './workspace.svelte';
 
 type ICodeEditor = monaco.editor.ICodeEditor;
 
@@ -66,6 +68,14 @@ function relativeToHead(review: ReviewView | null, absPath: string): string | nu
   return absPath.startsWith(root) ? absPath.slice(root.length) : null;
 }
 
+/** FileDiff without file contents (contents live in the models; '' marks a present side). */
+function stripContent(file: FileDiff): FileDiff {
+  const strip = (side: FileDiff['old']) => ({ ...side, content: side.content === null ? null : '' });
+  return { ...file, old: strip(file.old), new: strip(file.new) };
+}
+
+const FILE_CACHE_MAX = 1000;
+
 let warnedComments = false;
 
 class EditorController {
@@ -77,9 +87,12 @@ class EditorController {
   private attachments: CommentsAttachment[] = [];
   private perFile: monaco.IDisposable[] = [];
   private viewStates = new Map<string, unknown>();
-  private fileCache = new Map<string, { file: FileDiff; baseOid: string | null }>();
+  private fileCache = new Map<string, { file: FileDiff; baseOid: string | null }>(); // metadata only
   private shown: Shown | null = null;
+  private shownView: MainView | null = null; // workspace.view for `shown` (restored when a load is cancelled)
   private seq = 0;
+  private loading: { token: number; loc: Location } | null = null;
+  private saveChains = new Map<ModelEntry, Promise<void>>();
   private resizeObserver: ResizeObserver | null = null;
   private hostWidth = 0;
 
@@ -139,7 +152,8 @@ class EditorController {
     this.trackEditor(this.diff.getOriginalEditor());
     this.trackEditor(this.diff.getModifiedEditor());
     this.diff.onDidUpdateDiff(() => {
-      if (workspace.inline) for (const a of this.attachments) a.refresh();
+      // Only the old->new mapping changed: keep threads where unsaved edits moved them.
+      if (workspace.inline) for (const a of this.attachments) a.refresh({ force: false });
     });
     return this.diff;
   }
@@ -204,9 +218,14 @@ class EditorController {
     if (state) this.viewStates.set(s.key, state);
   }
 
-  capture(): Captured | null {
+  /**
+   * Current file + position. `expected`: the location history thinks is shown; returns null while another file
+   * is loading or when the editor shows something else (so a history entry never gets another file's position).
+   */
+  capture(expected?: Location): Captured | null {
     const s = this.shown;
-    if (!s) return null;
+    if (!s || this.loading) return null;
+    if (expected && this.keyOf(this.resolve(expected).loc) !== s.key) return null;
     const editor = this.activeEditor();
     const pos = editor?.getPosition();
     const viewState = s.layout === 'diff' ? this.diff?.saveViewState() : this.code?.saveViewState();
@@ -292,36 +311,71 @@ class EditorController {
     }
   }
 
-  private async loadFileDiff(entry: FileEntry, force: boolean): Promise<FileDiff> {
+  /** Cached metadata is only usable while the models still hold exactly that content. */
+  private cachedFileDiff(entry: FileEntry): FileDiff | null {
     const review = app.review!;
     const cached = this.fileCache.get(entry.path);
-    if (!force && cached && cached.baseOid === review.base.oid && cached.file.new.hash === entry.newHash) return cached.file;
-    const file = await api.getFile(review.id, entry.path);
-    this.fileCache.set(entry.path, { file, baseOid: review.base.oid });
+    if (!cached || cached.baseOid !== review.base.oid || cached.file.new.hash !== entry.newHash) return null;
+    const file = cached.file;
+    if (file.new.content !== null && getEntry(headUri(file.absPath))?.diskHash !== file.new.hash) return null;
+    if (file.old.content !== null && getEntry(baseUri(review.id, file.oldPath ?? file.path))?.diskHash !== file.old.hash) return null;
     return file;
   }
 
-  /** Show a location; resolves when the editor displays it (or a newer show superseded it). */
-  async show(loc: Location, opts: ShowOptions = {}): Promise<void> {
+  private cacheFileDiff(file: FileDiff, baseOid: string | null): void {
+    this.fileCache.delete(file.path);
+    this.fileCache.set(file.path, { file: stripContent(file), baseOid });
+    if (this.fileCache.size > FILE_CACHE_MAX) this.fileCache.delete(this.fileCache.keys().next().value!);
+  }
+
+  private async loadFileDiff(entry: FileEntry, force: boolean): Promise<FileDiff> {
+    const review = app.review!;
+    const cached = force ? null : this.cachedFileDiff(entry);
+    if (cached) return cached;
+    const file = await api.getFile(review.id, entry.path);
+    this.cacheFileDiff(file, review.base.oid);
+    return file;
+  }
+
+  /** Redirects: a review path not in the diff opens from disk; an on-disk file that is in the diff opens as its diff. */
+  private resolve(loc: Location, opts: ShowOptions = {}): { loc: Location; opts: ShowOptions } {
     const review = app.review;
-    if (!review) return;
+    if (!review) return { loc, opts };
     if (loc.kind === 'review-file' && !findEntry(loc.path, review)) {
-      // Not part of the diff (e.g. a comment on a file that left the diff): show it from disk.
-      return this.show(
-        { kind: 'file', absPath: joinPath(review.headRoot, loc.path), line: loc.line, column: loc.column },
-        { ...opts, threadId: loc.threadId ?? opts.threadId },
-      );
+      return {
+        loc: { kind: 'file', absPath: joinPath(review.headRoot, loc.path), line: loc.line, column: loc.column },
+        opts: { ...opts, threadId: loc.threadId ?? opts.threadId },
+      };
     }
     if (loc.kind === 'file') {
       const rel = relativeToHead(review, loc.absPath);
       const entry = rel ? findEntry(rel, review) : null;
       if (entry && entry.status !== 'deleted' && entry.path === rel) {
-        return this.show({ kind: 'review-file', path: rel!, line: loc.line, column: loc.column }, opts);
+        return { loc: { kind: 'review-file', path: rel!, line: loc.line, column: loc.column }, opts };
       }
     }
+    return { loc, opts };
+  }
 
-    const key = loc.kind === 'review-file' ? `r:${loc.path}` : `a:${loc.absPath}`;
+  private keyOf(loc: Location): string {
+    return loc.kind === 'review-file' ? `r:${loc.path}` : `a:${loc.absPath}`;
+  }
+
+  /** Show a location; resolves when the editor displays it (or a newer show superseded it). */
+  async show(requested: Location, requestedOpts: ShowOptions = {}): Promise<void> {
+    if (!app.review) return;
+    const { loc, opts } = this.resolve(requested, requestedOpts);
+    const key = this.keyOf(loc);
+    workspace.currentPath = loc.kind === 'review-file' ? loc.path : null;
+
     if (!opts.reload && this.shown?.key === key && workspace.view.kind !== 'error') {
+      // Back to the file on screen: cancel any load started meanwhile (it would win otherwise).
+      const interrupted = this.loading !== null || workspace.view.kind === 'loading';
+      this.seq++;
+      this.loading = null;
+      // The cancelled load may already have switched the view (loading, or the other file's header).
+      if (interrupted && this.shownView) workspace.view = this.shownView;
+      workspace.currentHeadUri = this.shown.head?.model.uri.toString() ?? null;
       this.shown.loc = loc;
       const threadId = loc.kind === 'review-file' ? loc.threadId : opts.threadId;
       if (loc.line || opts.viewState || threadId) this.reveal(loc, opts, key);
@@ -329,10 +383,14 @@ class EditorController {
     }
 
     const token = ++this.seq;
+    this.loading = { token, loc };
     this.saveViewState();
-    const loadingTimer = setTimeout(() => {
-      if (token === this.seq) workspace.view = { kind: 'loading', loc };
-    }, 150);
+    // Background reloads keep the editor on screen (no loading overlay).
+    const loadingTimer = opts.reload
+      ? undefined
+      : setTimeout(() => {
+          if (token === this.seq) workspace.view = { kind: 'loading', loc };
+        }, 150);
     try {
       if (loc.kind === 'review-file') await this.showReviewFile(loc, token, opts);
       else await this.showFsFile(loc, token, opts);
@@ -340,21 +398,43 @@ class EditorController {
       if (token !== this.seq) return;
       const notFound = err instanceof ApiRequestError && (err.code === 'NOT_FOUND' || err.code === 'FILE_MISSING');
       workspace.view = { kind: 'error', loc, message: notFound ? `File not found: ${err.message}` : (err as Error).message };
+      this.detach();
       this.shown = null;
+      this.shownView = null;
       workspace.currentHeadUri = null;
     } finally {
       clearTimeout(loadingTimer);
+      if (this.loading?.token === token) this.loading = null;
+    }
+  }
+
+  /** Install `shown` after the editor host is visible; keeps comment zones when only content was reloaded. */
+  private commit(next: Shown, view: MainView, reload: boolean): void {
+    const prev = this.shown;
+    this.shown = next;
+    this.shownView = view;
+    workspace.currentHeadUri = next.head?.model.uri.toString() ?? null;
+    const sameModels = reload && prev && prev.key === next.key && prev.layout === next.layout && prev.head === next.head && prev.base === next.base && prev.side === next.side;
+    if (sameModels) {
+      // Background reload (disk change): keep zones, open composers and focus.
+      prev.file = next.file;
+      prev.opened = next.opened;
+      prev.loc = next.loc;
+      this.shown = prev;
+      for (const a of this.attachments) a.refresh();
+    } else {
+      this.attachForShown();
     }
   }
 
   private async showReviewFile(loc: Extract<Location, { kind: 'review-file' }>, token: number, opts: ShowOptions): Promise<void> {
     const review = app.review!;
     const entry = findEntry(loc.path, review)!;
-    const file = await this.loadFileDiff(entry, !!opts.reload);
+    const fetched = await this.loadFileDiff(entry, !!opts.reload);
     if (token !== this.seq) return;
     const key = `r:${loc.path}`;
-    const language = languageFor(file.path, file.languageId);
-    workspace.currentPath = entry.path;
+    const language = languageFor(fetched.path, fetched.languageId);
+    const file = stripContent(fetched);
 
     if (file.binary || file.tooLarge) {
       const size = Math.max(file.old.size, file.new.size);
@@ -366,19 +446,28 @@ class EditorController {
         detail: file.binary ? 'Binary files are not shown.' : `${formatSize(size)} -- over the display limit.`,
       };
       this.clearShown(key, loc, file);
+      this.shownView = workspace.view;
       return;
     }
 
     const hasOld = file.old.content !== null;
-    const hasNew = file.new.content !== null;
-    const head = hasNew ? ensureHeadModel(file.absPath, file.new.content!, file.new.hash, language, review.editable) : null;
-    const base = hasOld ? ensureBaseModel(review.id, file.oldPath ?? file.path, file.old.content!, file.old.hash, language) : null;
+    let hasNew = file.new.content !== null;
+    let notice: string | null = null;
+    let head = hasNew ? ensureHeadModel(fetched.absPath, fetched.new.content!, fetched.new.hash, language, review.editable) : null;
+    const base = hasOld ? ensureBaseModel(review.id, file.oldPath ?? file.path, fetched.old.content!, fetched.old.hash, language) : null;
+    const orphan = !hasNew ? getEntry(headUri(file.absPath)) : undefined;
+    if (orphan && isDirty(orphan)) {
+      // Deleted on disk while edited here: keep the edits reachable (saving recreates the file).
+      head = orphan;
+      hasNew = true;
+      workspace.diskChanged[orphan.model.uri.toString()] = true;
+      notice = 'This file was deleted on disk. Your unsaved edits are kept; saving recreates the file.';
+    }
     const tooBigToDiff = file.old.size > DIFF_SIZE_LIMIT || file.new.size > DIFF_SIZE_LIMIT;
 
-    if (hasOld && hasNew && !tooBigToDiff) {
-      workspace.view = { kind: 'diff', loc, file, notice: null };
-      this.shown = { key, loc, layout: 'diff', side: 'new', file, opened: null, head, base };
-      workspace.currentHeadUri = head!.model.uri.toString();
+    if (hasOld && hasNew && !tooBigToDiff && !orphan) {
+      const view: MainView = { kind: 'diff', loc, file, notice: null };
+      workspace.view = view;
       await tick();
       if (token !== this.seq) return;
       const diff = this.ensureDiff();
@@ -389,29 +478,23 @@ class EditorController {
       }
       diff.getModifiedEditor().updateOptions({ readOnly: !head!.editable });
       this.perFile.push(linkBaseModel(base!.model, { modified: () => head!.model, lineChanges: () => diff.getLineChanges() }));
-      this.attachForShown();
+      this.commit({ key, loc, layout: 'diff', side: 'new', file, opened: null, head, base }, view, !!opts.reload);
       this.reveal(loc, opts, key);
       return;
     }
 
-    let side: 'old' | 'new' = hasNew ? 'new' : 'old';
-    if (loc.side === 'old' && hasOld && !hasNew) side = 'old';
-    const notice = !hasOld
-      ? null
-      : !hasNew
-        ? null
-        : `Diff skipped: file larger than ${formatSize(DIFF_SIZE_LIMIT)}. Showing the new version only.`;
+    const side: 'old' | 'new' = hasNew ? 'new' : 'old';
+    if (!notice && hasOld && hasNew) notice = `Diff skipped: file larger than ${formatSize(DIFF_SIZE_LIMIT)}. Showing the new version only.`;
     const entryShown = side === 'new' ? head! : base!;
-    workspace.view = { kind: 'single', loc, file, opened: null, side, notice };
-    this.shown = { key, loc, layout: 'single', side, file, opened: null, head: side === 'new' ? head : null, base: side === 'old' ? base : null };
-    workspace.currentHeadUri = side === 'new' ? head!.model.uri.toString() : null;
+    const view: MainView = { kind: 'single', loc, file, opened: null, side, notice };
+    workspace.view = view;
     await tick();
     if (token !== this.seq) return;
     const code = this.ensureCode();
     this.disposePerFile();
     if (code.getModel() !== entryShown.model) code.setModel(entryShown.model);
     code.updateOptions({ readOnly: !entryShown.editable });
-    this.attachForShown();
+    this.commit({ key, loc, layout: 'single', side, file, opened: null, head: side === 'new' ? head : null, base: side === 'old' ? base : null }, view, !!opts.reload);
     this.reveal(loc, opts, key);
   }
 
@@ -420,7 +503,8 @@ class EditorController {
     const existing = getEntry(headUri(loc.absPath));
     let opened: OpenedFile;
     let entry: ModelEntry;
-    if (existing && !opts.reload && !existing.model.isDisposed()) {
+    const reused = !!existing && !opts.reload && !existing.model.isDisposed();
+    if (existing && reused) {
       // Model prefetched for a peek widget (or visited before): reuse it, but fetch metadata for the breadcrumb.
       entry = existing;
       opened = {
@@ -439,24 +523,25 @@ class EditorController {
       if (opened.tooLarge) {
         workspace.view = { kind: 'placeholder', loc, file: null, title: 'File too large to display', detail: loc.absPath };
         this.clearShown(`a:${loc.absPath}`, loc, null);
+        this.shownView = workspace.view;
         return;
       }
       entry = ensureHeadModel(loc.absPath, opened.content, opened.hash, languageFor(loc.absPath, opened.languageId), opened.editable);
       opened = { ...opened, content: '' }; // don't keep a second copy of big files in state
     }
     const key = `a:${loc.absPath}`;
-    workspace.currentPath = null;
-    workspace.view = { kind: 'single', loc, file: null, opened, side: 'new', notice: null };
-    this.shown = { key, loc, layout: 'single', side: 'new', file: null, opened, head: entry, base: null };
-    workspace.currentHeadUri = entry.model.uri.toString();
+    const view: MainView = { kind: 'single', loc, file: null, opened, side: 'new', notice: null };
+    workspace.view = view;
     await tick();
     if (token !== this.seq) return;
     const code = this.ensureCode();
     this.disposePerFile();
     if (code.getModel() !== entry.model) code.setModel(entry.model);
     code.updateOptions({ readOnly: !entry.editable });
-    this.attachForShown();
+    this.commit({ key, loc, layout: 'single', side: 'new', file: null, opened, head: entry, base: null }, view, !!opts.reload);
     this.reveal(loc, opts, key);
+    // A reused model may predate a disk change we were not told about (e.g. a checkout): check it.
+    if (reused) void this.revalidate(entry);
   }
 
   private clearShown(key: string, loc: Location, file: FileDiff | null): void {
@@ -486,14 +571,26 @@ class EditorController {
       else this.code?.restoreViewState(state as monaco.editor.ICodeEditorViewState);
     };
     const remembered = this.viewStates.get(key);
+    let line = loc.line;
+    if (line && s.layout === 'diff' && this.diff && workspace.inline && loc.kind === 'review-file' && loc.side === 'old') {
+      // Inline mode shows old lines inside the modified editor: go to where that old line is displayed.
+      const changes = this.diff.getLineChanges();
+      if (!changes) {
+        const once = this.diff.onDidUpdateDiff(() => {
+          once.dispose();
+          if (this.shown === s) this.reveal(loc, opts, key);
+        });
+        return;
+      }
+      line = oldLineToModifiedAnchor(line, changes);
+    }
     if (opts.viewState) {
       restore(opts.viewState);
     } else if (opts.reload) {
       // keep the current view
-    } else if (loc.line) {
+    } else if (line) {
       const model = editor.getModel();
-      const line = Math.min(loc.line, model?.getLineCount() ?? loc.line);
-      const pos = { lineNumber: line, column: loc.column ?? 1 };
+      const pos = { lineNumber: Math.min(line, model?.getLineCount() ?? line), column: loc.column ?? 1 };
       editor.setPosition(pos);
       editor.revealPositionInCenterIfOutsideViewport(pos, monaco.editor.ScrollType.Immediate);
     } else if (remembered) {
@@ -512,7 +609,7 @@ class EditorController {
         if (attempt < 10) setTimeout(() => tryReveal(attempt + 1), 50);
       };
       tryReveal(0);
-    } else if (!document.activeElement || document.activeElement === document.body || editor.getContainerDomNode().contains(document.activeElement)) {
+    } else if (!opts.reload && (!document.activeElement || document.activeElement === document.body || editor.getContainerDomNode().contains(document.activeElement))) {
       editor.focus();
     }
   }
@@ -527,7 +624,11 @@ class EditorController {
       if (!entry || baseChanged || cached.file.new.hash !== entry.newHash) this.fileCache.delete(path);
     }
     const s = this.shown;
-    if (!s || s.loc.kind !== 'review-file' || !s.file) return;
+    // A load in flight fetches fresh data anyway; reloading the old file here would cancel it.
+    if (!s || this.loading || s.loc.kind !== 'review-file' || !s.file) return;
+    // Our own save may still be in flight: its result decides whether the disk version is "ours".
+    if (s.head) await this.saveChains.get(s.head);
+    if (this.loading || this.shown !== s) return;
     const entry = findEntry(s.loc.path, view);
     if (!entry) {
       // Left the diff (committed, reverted): the shown diff is against a stale base, so show the file as it
@@ -542,33 +643,45 @@ class EditorController {
     }
   }
 
-  /** Disk changes reported by SSE for files outside the diff (paths relative to the head root). */
-  async onFilesChanged(paths: string[]): Promise<void> {
+  /**
+   * Disk changes reported by SSE (paths relative to the head root); null = unknown which (HEAD moved, events
+   * missed while disconnected): every on-disk model is checked. The file shown as a diff is left to the review
+   * refetch; diff membership is not used otherwise, since it may be about to change (checkout, commit).
+   */
+  async onFilesChanged(paths: string[] | null): Promise<void> {
     const review = app.review;
     if (!review) return;
-    for (const rel of paths) {
-      const uri = headUri(joinPath(review.headRoot, rel));
-      const entry = getEntry(uri);
-      if (!entry) continue;
-      const isShownFs = this.shown?.loc.kind === 'file' && this.shown.head === entry;
-      if (isShownFs) {
-        if (isDirty(entry)) {
-          workspace.diskChanged[uri.toString()] = true;
-          continue;
-        }
-        try {
-          const opened = await api.openFs(review.id, entry.absPath!);
-          if (opened.hash !== entry.diskHash) {
-            replaceContent(entry, opened.content, opened.hash);
-            for (const a of this.attachments) a.refresh();
-          }
-        } catch {
-          // deleted or unreadable: keep the last content
-        }
-      } else if (!findEntry(rel, review)) {
-        dropIfIdle(uri);
-      }
+    const entries =
+      paths === null
+        ? allEntries().filter((e) => e.role === 'head' && e.absPath)
+        : paths.map((rel) => getEntry(headUri(joinPath(review.headRoot, rel)))).filter((e): e is ModelEntry => !!e);
+    for (const entry of entries) {
+      const shown = this.shown?.head === entry;
+      if (shown && this.shown?.loc.kind === 'review-file') continue;
+      if (shown || isDirty(entry)) void this.revalidate(entry);
+      else dropIfIdle(entry.model.uri);
     }
+  }
+
+  /** Compare an on-disk model with the disk; reload it if clean, flag "changed on disk" if it has edits. */
+  private async revalidate(entry: ModelEntry): Promise<void> {
+    const review = app.review;
+    if (!review || !entry.absPath) return;
+    await this.saveChains.get(entry); // an SSE event caused by our own save is not a foreign change
+    let disk: OpenedFile;
+    try {
+      disk = await api.openFs(review.id, entry.absPath);
+    } catch {
+      return; // deleted or unreadable: keep the last content
+    }
+    if (entry.model.isDisposed() || disk.hash === entry.diskHash || this.saveChains.has(entry)) return;
+    const uri = entry.model.uri.toString();
+    if (isDirty(entry)) {
+      workspace.diskChanged[uri] = true; // checked after the fetch: typing meanwhile must not be overwritten
+      return;
+    }
+    replaceContent(entry, disk.content, disk.hash);
+    if (this.shown?.head === entry) for (const a of this.attachments) a.refresh();
   }
 
   // ---------- saving ----------
@@ -597,9 +710,20 @@ class EditorController {
       notify('Only files under the working tree can be saved', 'error');
       return;
     }
-    await this.writeFile(entry, path, entry.diskHash ?? '');
+    // Serialized per file: a second save waits for the first and uses the hash it produced.
+    await this.enqueueSave(entry, () => (isDirty(entry) ? this.writeFile(entry, path, entry.diskHash ?? '') : Promise.resolve()));
   }
 
+  private enqueueSave(entry: ModelEntry, run: () => Promise<void>): Promise<void> {
+    const next = (this.saveChains.get(entry) ?? Promise.resolve()).then(run);
+    this.saveChains.set(entry, next);
+    void next.finally(() => {
+      if (this.saveChains.get(entry) === next) this.saveChains.delete(entry);
+    });
+    return next;
+  }
+
+  /** Never rejects (errors become a conflict dialog or a toast), so save chains keep going. */
   private async writeFile(entry: ModelEntry, path: string, baseHash: string): Promise<void> {
     const review = app.review!;
     const version = entry.model.getAlternativeVersionId();
@@ -610,9 +734,10 @@ class EditorController {
       markSaved(entry, hash, version);
       this.fileCache.delete(path);
       if (this.shown?.file && this.shown.head === entry) {
-        this.shown.file = { ...this.shown.file, new: { content: null, hash, size: content.length } };
+        this.shown.file = { ...this.shown.file, new: { content: '', hash, size: content.length } };
       }
       lspDidSave(entry.model.uri.toString(), content);
+      if (isDirty(entry)) scheduleDidChange(entry); // typed while saving: the server must see those edits too
       for (const a of this.attachments) a.refresh();
       void refreshReview().catch(() => {});
     } catch (err) {
@@ -630,7 +755,7 @@ class EditorController {
     const review = app.review!;
     if (findEntry(path, review)) {
       const file = await api.getFile(review.id, path);
-      this.fileCache.set(path, { file, baseOid: review.base.oid });
+      this.cacheFileDiff(file, review.base.oid);
       return { content: file.new.content, hash: file.new.hash };
     }
     const opened = await api.openFs(review.id, entry.absPath!);
@@ -663,12 +788,14 @@ class EditorController {
     if (!entry) return;
     const path = this.relPathOf(entry);
     if (!path) return;
-    try {
-      const disk = await this.fetchDisk(path, entry);
-      await this.writeFile(entry, path, disk.hash ?? '');
-    } catch (err) {
-      notify(`Save failed: ${(err as Error).message}`, 'error');
-    }
+    await this.enqueueSave(entry, async () => {
+      try {
+        const disk = await this.fetchDisk(path, entry);
+        await this.writeFile(entry, path, disk.hash ?? '');
+      } catch (err) {
+        notify(`Save failed: ${(err as Error).message}`, 'error');
+      }
+    });
   }
 
   /** Keep the user's edits after a disk change (the next save will report a conflict). */

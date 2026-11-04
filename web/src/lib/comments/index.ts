@@ -6,8 +6,11 @@ import type { Side } from '../../../../src/shared/types';
 import { CommentsController } from './controller.svelte';
 
 export interface CommentsAttachment {
-  /** Re-read threads from app.review and re-render zones (call after content/model changes). */
-  refresh(): void;
+  /**
+   * Re-read threads from app.review and re-render zones (call after content/model changes). `force: false` keeps
+   * thread lines tracked through unsaved edits (use when only the diff mapping changed).
+   */
+  refresh(opts?: { force?: boolean }): void;
   /** Open the composer for lines [startLine, endLine] (1-based, inclusive) on this attachment's side. */
   startComment(startLine: number, endLine: number): void;
   /** Scroll to and highlight a thread if it is rendered in this editor; returns false if not here. */

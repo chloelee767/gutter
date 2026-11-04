@@ -16,6 +16,8 @@
 
   function startResize(e: PointerEvent) {
     e.preventDefault();
+    const handle = e.currentTarget as HTMLElement;
+    handle.setPointerCapture(e.pointerId); // keep the drag when the pointer crosses the editor or leaves the window
     const startX = e.clientX;
     const startW = settings.sidebarWidth;
     dragging = true;
@@ -25,11 +27,13 @@
     const up = () => {
       dragging = false;
       saveSettings();
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', up);
+      handle.removeEventListener('pointercancel', up);
     };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up);
+    handle.addEventListener('pointercancel', up);
   }
 
   function selectTab(id: SidebarTab) {

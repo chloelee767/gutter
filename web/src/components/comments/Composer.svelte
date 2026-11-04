@@ -60,6 +60,7 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
+    if (e.isComposing) return; // IME: Enter/Esc belong to the composition
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       submit();
