@@ -87,6 +87,8 @@ export interface ReviewService {
 export interface CommentService {
   /** Resolve every thread of the review against current content; persists updated `current` anchors. */
   resolveAll(ctx: ReviewContext): Promise<ResolvedThread[]>;
+  /** Resolve one thread of `ctx`'s review (read fresh from the store); NOT_FOUND if it is gone. */
+  resolveThread(ctx: ReviewContext, threadId: string): Promise<ResolvedThread>;
   createThread(
     ctx: ReviewContext,
     input: { path: string; side: Side; startLine: number; endLine: number; contentHash: string; body: string; author: string },
