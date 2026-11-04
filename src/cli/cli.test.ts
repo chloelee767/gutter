@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { initRepo, isolateGitConfig, tempDir, writeFiles } from '../core/test-repo.js';
+import { gitSync, initRepo, isolateGitConfig, tempDir, writeFiles } from '../core/test-repo.js';
 import type { RunningServer } from '../server/index.js';
 import type { ResolvedThread, ReviewSummary } from '../shared/types.js';
 import type { AgentReview } from './agent-view.js';
@@ -144,6 +144,12 @@ describe('comments', () => {
     expect(stdout).toContain('OLD side: the base version');
   });
 
+  it('comments on the old side of a renamed file by its new path', async () => {
+    gitSync(repo, 'mv', 'pkg/util.go', 'pkg/helpers.go');
+    const thread = await gutterJson<ResolvedThread>(['add', 'pkg/helpers.go:3', '--side', 'old', '-m', 'old name']);
+    expect(thread).toMatchObject({ path: 'pkg/util.go', side: 'old', resolution: { state: 'anchored', text: 'func Util() {}\n' } });
+  });
+
   it('gives JSON for agents', async () => {
     await gutter(['add', 'main.go:9-11', '-m', 'Unused']);
     const view = await gutterJson<AgentReview>(['comments']);
@@ -236,6 +242,14 @@ describe('other commands', () => {
     const { code, stdout } = await gutter(['guide']);
     expect(code).toBe(0);
     expect(stdout).toContain('gutter comments');
+  });
+
+  it('deletes a review by id prefix', async () => {
+    await gutter(['add', 'main.go:6', '-m', 'x']);
+    const [review] = await gutterJson<ReviewSummary[]>(['reviews']);
+    expect(await gutter(['reviews', 'rm', review!.id.slice(0, 6)])).toMatchObject({ code: 0, stdout: `Deleted review ${review!.id} (Local changes vs HEAD)` });
+    expect(await gutterJson<ReviewSummary[]>(['reviews'])).toEqual([]);
+    expect((await gutter(['reviews', 'rm', review!.id])).code).toBe(2);
   });
 
   it('lists and prunes worktrees', async () => {

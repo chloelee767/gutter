@@ -11,10 +11,12 @@ export interface CoreServices {
   reviews: GutterReviewService;
 }
 
-export function createCoreServices(opts: { home?: string; refreshPrOnFirstLoad?: boolean } = {}): CoreServices {
+export function createCoreServices(
+  opts: { home?: string; refreshPrOnFirstLoad?: boolean; notice?: (message: string) => void } = {},
+): CoreServices {
   const home = opts.home ?? gutterHome();
   const store = createStore({ home });
   const comments = createCommentService(store);
-  const reviews = createReviewService({ store, comments, refreshPrOnFirstLoad: opts.refreshPrOnFirstLoad });
+  const reviews = createReviewService({ store, comments, refreshPrOnFirstLoad: opts.refreshPrOnFirstLoad, notice: opts.notice });
   return { home, store, comments, reviews };
 }

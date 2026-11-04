@@ -91,6 +91,7 @@ Authors: `--author`, else `$GUTTER_AUTHOR`, else `git config user.name`, else `$
 | GET | `/api/reviews` | | `ReviewSummary[]` (known reviews, newest first) |
 | POST | `/api/reviews` | `{ repoRoot, target }` | `{ id }` -- register (CLI uses this) |
 | GET | `/api/reviews/:id` | | `ReviewView` (re-resolves base/head, file list, all threads) |
+| DELETE | `/api/reviews/:id` | | `{ ok }` -- deletes the record and its managed worktree (snapshots are left to GC) |
 | POST | `/api/reviews/:id/refresh` | | `ReviewView` (PR: re-fetch + update worktree) |
 | GET | `/api/reviews/:id/file` | `?path=` | `FileDiff` (both sides' content; snapshots served versions) |
 | PUT | `/api/reviews/:id/file` | `{ path, content, baseHash }` (body limit 200MB) | `{ hash }`; 409 if disk hash != baseHash; 400 if head not editable |
@@ -164,6 +165,7 @@ gutter [target] [--no-open] [--port N]   open the UI for a review (starts the se
        target: (none) | <rev> | <a>..<b> | <a>...<b> | pr <n|url> | <github PR url>
 gutter serve [--port 4488]
 gutter reviews [--json]                  known reviews
+gutter reviews rm <id>                   delete a review and its managed worktree
 gutter comments [target] [--all] [--json]   threads with file:line and code context (agent view)
 gutter add <path>:<line>[-<line>] -m <body> [--side old] [target]
 gutter reply <thread-id> -m <body>       (-m - reads stdin)

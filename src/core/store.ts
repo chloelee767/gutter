@@ -156,6 +156,14 @@ export class FileReviewStore implements ReviewStore {
     });
   }
 
+  async remove(reviewId: string): Promise<void> {
+    const file = this.reviewFile(reviewId);
+    await withLock(this.lockFile(reviewId), () => {
+      if (!existsSync(file)) throw new GutterError('NOT_FOUND', `review ${reviewId} not found`);
+      rmSync(file);
+    });
+  }
+
   async list(): Promise<ReviewRecord[]> {
     const records: ReviewRecord[] = [];
     for (const name of readDirOrEmpty(this.reviewsDir)) {

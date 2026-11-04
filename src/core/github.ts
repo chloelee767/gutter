@@ -36,6 +36,36 @@ export function parseGithubRemote(url: string): RepoRef | null {
   return null;
 }
 
+const sshHostnames = new Map<string, Promise<string | null>>();
+
+/** The host an ssh alias (`Host github-work` in ~/.ssh/config) connects to, via `ssh -G`; cached per process. */
+function sshHostname(alias: string): Promise<string | null> {
+  let hostname = sshHostnames.get(alias);
+  if (!hostname) {
+    hostname = runProcess('ssh', ['-G', alias], { timeoutMs: 5_000 })
+      .then((r) => (r.code === 0 ? (/^hostname (\S+)$/m.exec(r.stdout.toString('utf8'))?.[1] ?? null) : null))
+      .catch(() => null);
+    sshHostnames.set(alias, hostname);
+  }
+  return hostname;
+}
+
+/** A remote URL whose ssh host is an alias of github.com, rewritten to name github.com; others unchanged. */
+async function canonicalRemoteUrl(url: string): Promise<string> {
+  const scp = /^(?:([^@/:]+)@)?([^@/:]+):(?!\/\/)(.+)$/.exec(url);
+  const ssh = /^ssh:\/\/(?:([^@/]+)@)?([^@/:]+)(?::\d+)?\/(.+)$/i.exec(url);
+  const match = ssh ?? scp;
+  if (!match || match[2]!.toLowerCase() === 'github.com') return url;
+  if ((await sshHostname(match[2]!))?.toLowerCase() !== 'github.com') return url;
+  return `git@github.com:${match[3]!.replace(/^\//, '')}`;
+}
+
+/** Remote name -> url, with ssh host aliases of github.com resolved (so `pickRemote` recognizes them). */
+export async function githubRemoteUrls(remotes: Map<string, string>): Promise<Map<string, string>> {
+  const entries = await Promise.all([...remotes].map(async ([name, url]) => [name, await canonicalRemoteUrl(url)] as const));
+  return new Map(entries);
+}
+
 /** https://github.com/<owner>/<repo>/pull/<n>[/...][?...][#...] */
 export function parsePullRequestUrl(value: string): (RepoRef & { number: number }) | null {
   const match = new RegExp(`^(?:https?://)?(?:www\\.)?github\\.com/(${NAME})/(${NAME})/pulls?/(\\d+)(?:[/?#].*)?$`, 'i').exec(value.trim());

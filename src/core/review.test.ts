@@ -15,7 +15,7 @@ let repo: string;
 let home: string;
 let service: LocalReviewService;
 
-function newService(opts: { refreshPrOnFirstLoad?: boolean } = {}) {
+function newService(opts: { refreshPrOnFirstLoad?: boolean; notice?: (message: string) => void } = {}) {
   const store = createStore({ home });
   return createReviewService({ store, comments: createCommentService(store), ...opts });
 }
@@ -257,6 +257,14 @@ describe('local changes', () => {
     expect(policy.isReadable(join(repo, 'sneaky.txt'))).toBe(false);
   });
 
+  it('does not open files inside .git', async () => {
+    const id = await register();
+    symlinkSync('.git', join(repo, 'gitlink'));
+    for (const path of [join(repo, '.git', 'config'), join(repo, '.GIT', 'config'), join(repo, 'gitlink', 'config')]) {
+      expect((await rejection(service.openFile(id, path, () => true))).message).toMatch(/inside \.git/);
+    }
+  });
+
   it('marks opened files that are part of the diff', async () => {
     writeFiles(repo, { 'main.go': 'package main // v2\n' });
     const id = await register();
@@ -340,6 +348,25 @@ describe('ranges', () => {
     expect(after.head.oid).toBe(third);
     expect(gitSync(after.headRoot, 'rev-parse', 'HEAD')).toBe(third);
     expect(after.files.map((f) => f.path)).toEqual(['a.txt', 'b.txt', 'c.txt']);
+  });
+
+  it('deletes a review with its managed worktree', async () => {
+    const id = await register(['main..topic']);
+    const { headRoot } = await service.view(id);
+    await service.deleteReview(id);
+    expect(await createStore({ home }).read(id)).toBeNull();
+    expect(existsSync(headRoot)).toBe(false);
+    expect(gitSync(repo, 'worktree', 'list')).not.toContain(headRoot);
+    expect((await rejection(service.view(id))).code).toBe('NOT_FOUND');
+    expect((await rejection(service.deleteReview(id))).code).toBe('NOT_FOUND');
+  });
+
+  it('deletes a local review without touching the working tree', async () => {
+    const id = await register();
+    await service.view(id);
+    await service.deleteReview(id);
+    expect(await createStore({ home }).read(id)).toBeNull();
+    expect(existsSync(join(repo, 'a.txt'))).toBe(true);
   });
 
   it('lists and prunes managed worktrees of deleted reviews', async () => {
@@ -524,8 +551,11 @@ esac
   it('clones the repo for a PR URL when the cwd is not a clone', async () => {
     const elsewhere = join(dir, 'elsewhere');
     mkdirSync(elsewhere);
+    const notices: string[] = [];
+    service = newService({ notice: (message) => notices.push(message) });
     const { repoRoot, target } = await service.parseTarget(elsewhere, ['https://github.com/acme/widget/pull/7']);
     expect(repoRoot).toBe(join(home, 'clones', 'acme', 'widget'));
+    expect(notices).toEqual([`cloning acme/widget into ${repoRoot} (blobless), this may take a while`]);
     const id = await service.register(repoRoot, target);
     const view = await service.view(id);
     expect(view.files.map((f) => f.path)).toEqual(['b.txt']);
@@ -549,6 +579,15 @@ esac
     expect(repoRoot).toBe(workTree);
     const view = await service.view(await service.register(repoRoot, target));
     expect(view.files.map((f) => f.path)).toEqual(['b.txt']);
+  });
+
+  it('recognizes a remote that uses an ssh host alias of github.com', async () => {
+    writeExecutable(binDir, 'ssh', '#!/bin/sh\nif [ "$2" = "gh-alias" ]; then echo "hostname github.com"; else echo "hostname $2"; fi\n');
+    gitSync(repo, 'remote', 'set-url', 'origin', 'git@gh-alias:acme/widget.git');
+    gitSync(repo, 'config', `url.${bare}.insteadOf`, 'git@gh-alias:acme/widget.git');
+    const { repoRoot, target } = await service.parseTarget(repo, ['pr', '7']);
+    expect({ repoRoot, target }).toEqual({ repoRoot: repo, target: { kind: 'pr', owner: 'acme', repo: 'widget', number: 7 } });
+    expect((await service.view(await service.register(repoRoot, target))).files.map((f) => f.path)).toEqual(['b.txt']);
   });
 
   it('needs a GitHub remote for `pr <n>`', async () => {

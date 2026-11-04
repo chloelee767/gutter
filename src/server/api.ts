@@ -89,6 +89,14 @@ const routes: Route[] = [
     handler: async ({ params, ctx }) => warm(ctx, await ctx.reviews.view(params[0]!)),
   },
   {
+    method: 'DELETE',
+    pattern: new RegExp(`^/api/reviews/${ID}$`),
+    handler: async ({ params, ctx }) => {
+      await ctx.reviews.deleteReview(params[0]!);
+      return { ok: true };
+    },
+  },
+  {
     method: 'POST',
     pattern: new RegExp(`^/api/reviews/${ID}/refresh$`),
     handler: async ({ params, ctx }) => warm(ctx, await ctx.reviews.view(params[0]!, { refresh: true })),

@@ -62,7 +62,8 @@ export function buildProgram(io: CliIO): Command {
   const author = (explicit?: string) => defaultAuthor(explicit, io.env);
   const print = (lines: string | string[]) => io.stdout(Array.isArray(lines) ? lines.join('\n') : lines);
   const printJson = (value: unknown) => io.stdout(JSON.stringify(value, null, 2));
-  const services = (refreshPrOnFirstLoad = false): CoreServices => createCoreServices({ home, refreshPrOnFirstLoad });
+  const services = (refreshPrOnFirstLoad = false): CoreServices =>
+    createCoreServices({ home, refreshPrOnFirstLoad, notice: (message) => io.stderr(`gutter: ${message}`) });
   const body = (option: string | undefined, required = true) => resolveBody(option, io.readStdin, required);
 
   /** Review id from --review (id prefix) or from the target args relative to cwd. Does not register. */
@@ -165,9 +166,9 @@ export function buildProgram(io: CliIO): Command {
       await serveForeground(services(true), parsePort(opts.port), io);
     });
 
-  program
+  const reviews = program
     .command('reviews')
-    .description('list known reviews, newest first')
+    .description('list known reviews, newest first (`reviews rm <id>` deletes one)')
     .addOption(jsonOption())
     .action(async (opts: { json?: boolean }) => {
       const list = await services().reviews.list();
@@ -176,6 +177,19 @@ export function buildProgram(io: CliIO): Command {
       print(
         list.map((r) => `${r.id}  ${r.title}  [${r.repoName}: ${describeTarget(r.target)}]  ${r.openThreads} open, ${r.resolvedThreads} resolved  · ${relativeTime(r.updatedAt)}`),
       );
+    });
+
+  reviews
+    .command('rm')
+    .description('delete a review: its comment threads and its managed worktree (if any)')
+    .argument('<review-id>', 'review id or unique prefix (see `gutter reviews`)')
+    .addOption(jsonOption())
+    .action(async (reviewId: string, opts: { json?: boolean }) => {
+      const core = services();
+      const found = await findReview(core, [], reviewId);
+      await core.reviews.deleteReview(found.id);
+      if (opts.json) return printJson({ deleted: found.id });
+      print(`Deleted review ${found.id} (${found.label})`);
     });
 
   program
@@ -226,7 +240,9 @@ export function buildProgram(io: CliIO): Command {
       const text = (await body(opts.body))!;
       const id = await registerReview(core, target, opts.review);
       const ctx = await core.reviews.context(id);
-      const path = repoRelativePath(loc.path, [ctx.headRoot, ctx.repoRoot]);
+      const given = repoRelativePath(loc.path, [ctx.headRoot, ctx.repoRoot]);
+      // Old-side threads live on the old path; agents naturally give the current (new) one.
+      const path = opts.side === 'old' ? (core.reviews.oldPathOf(id, given) ?? given) : given;
       const content = await ctx.getContent(path, opts.side);
       if (content === null) throw new GutterError('FILE_MISSING', `${path} does not exist on the ${opts.side} side (or is binary/too large)`);
       const thread = await core.comments.createThread(ctx, {

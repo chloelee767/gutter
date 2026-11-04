@@ -83,6 +83,13 @@ describe('FileReviewStore', () => {
     expect(mode(join(home, 'snapshots', `${sha256Hex('hello')}.txt`))).toBe(0o600);
   });
 
+  it('removes a record, throwing NOT_FOUND when it is already gone', async () => {
+    await store.ensure(record('r1'));
+    await store.remove('r1');
+    expect(await store.read('r1')).toBeNull();
+    await expect(store.remove('r1')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
   it('update throws NOT_FOUND for a missing record', async () => {
     await expect(store.update('missing', () => undefined)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });

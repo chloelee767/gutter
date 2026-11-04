@@ -45,7 +45,7 @@ import {
   tryResolveCommit,
   untrackedFiles,
 } from './git.js';
-import { cloneRepo, pickRemote, viewPullRequest, type PullRequestDetails, type RepoRef } from './github.js';
+import { cloneRepo, githubRemoteUrls, pickRemote, viewPullRequest, type PullRequestDetails, type RepoRef } from './github.js';
 import { clonesDir, isValidRelPath, validateRelPath, worktreesDir } from './paths.js';
 import { defaultTitle, parseTargetArgs, reviewIdFor, validateTarget } from './targets.js';
 import { ensureWorktree, listManagedWorktrees, realpathOrSelf, removeWorktree, withDirLock, worktreePath } from './worktrees.js';
@@ -123,6 +123,8 @@ export interface GutterReviewService extends ReviewService {
   headRootOf(reviewId: string): Promise<string>;
   /** Paths of the last computed file list (for `OpenedFile.inReview`). */
   cachedPaths(reviewId: string): Set<string> | null;
+  /** Old path of a renamed/copied file in the last computed file list (by its new path), else null. */
+  oldPathOf(reviewId: string, path: string): string | null;
   /** `context()` plus the resolved revision labels and warnings (for the CLI). */
   describe(reviewId: string, opts?: { refresh?: boolean }): Promise<ReviewDescription>;
 }
@@ -140,6 +142,8 @@ export interface ReviewServiceOptions {
   comments: CommentService;
   /** Re-fetch a PR from GitHub on its first load in this process (default true). False: use the cached PR when there is one. */
   refreshPrOnFirstLoad?: boolean;
+  /** Progress notes for slow, silent work (e.g. cloning a PR's repo); the CLI prints them to stderr. */
+  notice?: (message: string) => void;
 }
 
 function shortOid(oid: string | null): string | null {
@@ -239,6 +243,7 @@ export class LocalReviewService implements GutterReviewService {
   private readonly store: ReviewStore;
   private readonly comments: CommentService;
   private readonly refreshPrOnFirstLoad: boolean;
+  private readonly notice: (message: string) => void;
   private readonly prLoaded = new Set<string>();
   private readonly entryCache = new Map<string, { key: string; at: number; entries: DiffEntry[] }>();
   private readonly recordShapes = new Map<string, { repoRoot: string; target: Target }>();
@@ -250,6 +255,7 @@ export class LocalReviewService implements GutterReviewService {
     this.comments = opts.comments;
     this.home = opts.store.home;
     this.refreshPrOnFirstLoad = opts.refreshPrOnFirstLoad ?? true;
+    this.notice = opts.notice ?? (() => {});
   }
 
   // ------------------------------------------------------------ targets & registration
@@ -277,7 +283,7 @@ export class LocalReviewService implements GutterReviewService {
       .then((root) => mainRepoRoot(root))
       .then(realpathOrSelf)
       .catch(() => null);
-    const remotes = cwdRepo ? await remoteUrls(cwdRepo) : new Map<string, string>();
+    const remotes = cwdRepo ? await githubRemoteUrls(await remoteUrls(cwdRepo)) : new Map<string, string>();
     let ref: RepoRef;
     if (spec.owner && spec.repo) {
       ref = { owner: spec.owner, repo: spec.repo };
@@ -294,6 +300,7 @@ export class LocalReviewService implements GutterReviewService {
     await withDirLock(this.home, `clone-${ref.owner.toLowerCase()}-${ref.repo.toLowerCase()}`, async () => {
       if (existsSync(join(clone, '.git'))) return;
       await rm(clone, { recursive: true, force: true });
+      this.notice(`cloning ${ref.owner}/${ref.repo} into ${clone} (blobless), this may take a while`);
       try {
         await cloneRepo(ref, clone);
       } catch (err) {
@@ -427,7 +434,7 @@ export class LocalReviewService implements GutterReviewService {
   }
 
   private async fetchPrRefs(repo: string, ref: RepoRef, pr: PullRequestDetails): Promise<void> {
-    const remotes = await remoteUrls(repo);
+    const remotes = await githubRemoteUrls(await remoteUrls(repo));
     const remote = pickRemote(remotes, ref)?.name ?? (remotes.has('origin') ? 'origin' : `https://github.com/${ref.owner}/${ref.repo}.git`);
     const fetch = (refspecs: string[]) => gitRaw(repo, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--recurse-submodules=no', remote, ...refspecs]);
     const headSpec = `+refs/pull/${pr.number}/head:refs/gutter/pr/${pr.number}/head`;
@@ -561,6 +568,10 @@ export class LocalReviewService implements GutterReviewService {
       (resolved.headOid !== null || Date.now() - cached.at < LOCAL_ENTRIES_TTL_MS) &&
       cached.entries.some((e) => e.path === path);
     return usable ? cached.entries : this.computeEntries(resolved);
+  }
+
+  oldPathOf(reviewId: string, path: string): string | null {
+    return this.entryCache.get(reviewId)?.entries.find((e) => e.path === path)?.oldPath ?? null;
   }
 
   cachedPaths(reviewId: string): Set<string> | null {
@@ -816,6 +827,22 @@ export class LocalReviewService implements GutterReviewService {
     });
   }
 
+  async deleteReview(reviewId: string): Promise<void> {
+    await this.serialized(reviewId, async () => {
+      const record = await this.readRecord(reviewId);
+      if (record.target.kind !== 'local') {
+        const path = worktreePath(this.home, record.repoRoot, reviewId);
+        if (existsSync(path)) {
+          await withDirLock(this.home, path, () => removeWorktree(this.home, { path, reviewId, repoRoot: record.repoRoot }));
+        }
+      }
+      await this.store.remove(reviewId);
+      this.entryCache.delete(reviewId);
+      this.recordShapes.delete(reviewId);
+      this.prLoaded.delete(reviewId);
+    });
+  }
+
   // ------------------------------------------------------------ reading other files
 
   private async shape(reviewId: string): Promise<{ repoRoot: string; target: Target; headRoot: string; editable: boolean }> {
@@ -872,6 +899,8 @@ export class LocalReviewService implements GutterReviewService {
     } catch {
       throw new GutterError('FILE_MISSING', `file not found: ${absPath}`);
     }
+    // git internals (config may hold credentials in remote URLs) are never part of a review.
+    if (isGitDirPath(real)) throw new GutterError('INVALID', `reading ${absPath} is not allowed (inside .git)`);
     const allowed = policy.isReadable(real) || extraAllowed(resolve(absPath)) || extraAllowed(real);
     if (!allowed) throw new GutterError('INVALID', `reading ${absPath} is not allowed (outside the review's files and dependencies)`);
     const info = await stat(real);

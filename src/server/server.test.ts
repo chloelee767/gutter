@@ -165,6 +165,12 @@ describe('reviews API', () => {
     expect(bad.status).toBe(400);
   });
 
+  it('deletes reviews', async () => {
+    expect((await api(`/api/reviews/${reviewId}`, { method: 'DELETE' })).status).toBe(200);
+    expect(await json<ReviewSummary[]>('/api/reviews')).toEqual([]);
+    expect((await api(`/api/reviews/${reviewId}`, { method: 'DELETE' })).status).toBe(404);
+  });
+
   it('returns the review view, file diffs and all files', async () => {
     const view = await json<ReviewView>(`/api/reviews/${reviewId}`);
     expect(view.files.map((f) => f.path)).toEqual(['main.go']);

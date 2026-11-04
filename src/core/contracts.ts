@@ -56,6 +56,8 @@ export interface ReviewStore {
   /** Create if missing (locked); returns the existing record otherwise. */
   ensure(record: ReviewRecord): Promise<ReviewRecord>;
   list(): Promise<ReviewRecord[]>;
+  /** Deletes the record (locked); throws NOT_FOUND if missing. Snapshots are left to GC. */
+  remove(reviewId: string): Promise<void>;
   writeSnapshot(content: string): Promise<string /* sha256 hex */>;
   readSnapshot(hash: string): Promise<string | null>;
   /** Snapshot GC (unreferenced and older than 7 days), at most daily. */
@@ -79,6 +81,8 @@ export interface ReviewService {
   /** Read any allowed file (see DESIGN §2 Security). `extraAllowed` = LSP-returned paths. */
   openFile(reviewId: string, absPath: string, extraAllowed: (absPath: string) => boolean): Promise<OpenedFile>;
   setViewed(reviewId: string, path: string, viewed: boolean, hash: string): Promise<void>;
+  /** Deletes the review record and its managed worktree (if any); NOT_FOUND if missing. */
+  deleteReview(reviewId: string): Promise<void>;
   /** Managed worktrees (for `gutter worktrees`). */
   listWorktrees(): Promise<{ path: string; reviewId: string | null; repoRoot: string | null }[]>;
   pruneWorktrees(): Promise<string[]>;
