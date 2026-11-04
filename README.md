@@ -40,6 +40,7 @@ gutter reopen <thread-id>
 gutter edit <comment-id> -m "..."
 gutter rm <thread-id|comment-id>
 gutter reviews [--json]                        # known reviews
+gutter reviews rm <review-id>                  # forget a review (and remove its managed worktree)
 gutter worktrees [--prune]                     # managed worktrees; --prune removes ones whose review is gone
 gutter guide                                   # guide for AI agents (docs/AGENT_GUIDE.md)
 ```
@@ -57,6 +58,22 @@ To have an agent address review feedback, tell it: *"Run `gutter guide`, then ad
 | `~/.gutter/config.json` | language server overrides: `{ "lsp": { "<languageId>": { "command": [...], "extensions": [...], "initializationOptions": {}, "settings": {} } } }` |
 | `GUTTER_LOG_REQUESTS=1` | log HTTP requests |
 | `GUTTER_LSP_LOG=1` | log language server activity to stderr |
+
+### Example: Go build tags, go.work
+
+gopls only navigates files included by the current build configuration. For files behind build tags (e.g. `//go:build integration`), gutter shows a hint; add the tags in `~/.gutter/config.json`:
+
+```json
+{ "lsp": { "go": { "settings": { "gopls": { "buildFlags": ["-tags=integration"] } } } } }
+```
+
+Multi-module repos: gopls navigates within each module out of the box; cross-module references need a `go.work` at the repo root. Note that PR / range reviews run in a managed worktree, which does not contain an untracked (gitignored) `go.work`.
+
+## Troubleshooting
+
+- **LSP pill says "unavailable"**: the language server binary was not found on the server's PATH. Install it, or point `lsp.<id>.command` in `~/.gutter/config.json` at it. Start `gutter` from a shell that has your usual PATH.
+- **Navigation does nothing on the left (old) side**: old-side navigation works on unchanged lines only (they are mapped to the new side).
+- **Stale UI after upgrading gutter**: stop the running server (Ctrl-C in its terminal, or `kill $(jq .pid ~/.gutter/server.json)`) and run `gutter` again.
 
 ## Development
 
