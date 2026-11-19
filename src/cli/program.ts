@@ -81,6 +81,7 @@ export function buildProgram(io: CliIO): Command {
     root?: string,
   ): Promise<{ id: string; exists: boolean; label: string; repoRoot?: string; filesPath?: string }> {
     if (reviewOpt) {
+      if (root !== undefined) throw new GutterError('INVALID', '--root and --review cannot be used together; --review already names the review');
       const matches = (await core.reviews.list()).filter((r) => r.id.startsWith(reviewOpt));
       if (matches.length === 0) throw new GutterError('NOT_FOUND', `no review matches "${reviewOpt}" (see \`gutter reviews\`)`);
       if (matches.length > 1) throw new GutterError('AMBIGUOUS', `"${reviewOpt}" matches several reviews: ${matches.map((r) => r.id).join(', ')}`);
@@ -106,7 +107,7 @@ export function buildProgram(io: CliIO): Command {
     target: string[],
     opts: { review?: string; root?: string; side?: Side } = {},
   ): Promise<{ id: string; path: string | null }> {
-    if (opts.review) return { id: (await findReview(core, [], opts.review)).id, path: null };
+    if (opts.review) return { id: (await findReview(core, [], opts.review, opts.root)).id, path: null };
     const { repoRoot, target: parsed, path } = await parseTarget(core, target, opts.root);
     if (parsed.kind === 'files' && opts.side === 'old') throw oldSideInFilesReview();
     return { id: await core.reviews.register(repoRoot, parsed), path };

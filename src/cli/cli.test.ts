@@ -10,6 +10,7 @@ import type { RunningServer } from '../server/index.js';
 import type { ResolvedThread, ReviewSummary } from '../shared/types.js';
 import type { AgentReview } from './agent-view.js';
 import { parseLocation, runCli } from './program.js';
+import { filesLocationHash } from './serve.js';
 
 beforeAll(() => isolateGitConfig());
 
@@ -314,12 +315,30 @@ describe('files reviews', () => {
     expect(stderr).toBe(`gutter: files review: ${notes}`);
     expect(stdout).toContain(`${notes} -- files review`);
     expect(stdout).not.toContain('base:');
-    expect(stdout).not.toContain('diff');
+    expect(stdout).not.toContain('no longer part of the diff');
+    expect(stdout).not.toContain('new side:');
     expect(stdout).toContain('  > 3 │ Ship it.');
   });
 
   it('refuses the old side', async () => {
     expect((await gutter(['add', 'plan.md:1', '-m', 'x', '--side', 'old', '.'], { cwd: notes })).code).toBe(1);
+  });
+
+  it('does not match a sibling folder sharing the filter as a prefix', async () => {
+    writeFiles(notes, { 'subway/x.md': 'y\n' });
+    await gutter(['add', 'subway/x.md:1', '-m', 'x', '.'], { cwd: notes });
+    expect((await gutterJson<AgentReview>(['comments', 'sub'], { cwd: notes })).threads).toHaveLength(0);
+    expect((await gutterJson<AgentReview>(['comments', 'subway'], { cwd: notes })).threads).toHaveLength(1);
+  });
+
+  it('refuses --root together with --review', async () => {
+    await gutter(['add', 'plan.md:1', '-m', 'x', '.'], { cwd: notes });
+    const [review] = await gutterJson<ReviewSummary[]>(['reviews']);
+    expect(await gutter(['comments', '--review', review!.id, '--root', '.'], { cwd: notes })).toMatchObject({
+      code: 1,
+      stderr: 'gutter: --root and --review cannot be used together; --review already names the review',
+    });
+    expect((await gutter(['add', 'plan.md:1', '-m', 'x', '--review', review!.id, '--root', '.'], { cwd: notes })).code).toBe(1);
   });
 
   it('takes --root', async () => {
@@ -329,6 +348,14 @@ describe('files reviews', () => {
     const view = await gutterJson<AgentReview>(['comments', '--root', 'notes', 'notes/sub'], { cwd: dir });
     expect(view.threads.map((t) => t.path)).toEqual(['sub/x.md']);
     expect((await gutter(['--root', 'notes', 'notes/sub/x.md', '--no-open'], { cwd: dir })).stdout).toMatch(/#f=sub\/x\.md$/);
+  });
+
+  it('encodes unicode paths in the hash like the web UI', async () => {
+    writeFiles(notes, { '日本語 plan.md': 'x\n' });
+    const { stdout } = await gutter(['notes/日本語 plan.md', '--no-open'], { cwd: dir });
+    expect(stdout.split('\n').at(-1)).toMatch(/#f=%E6%97%A5%E6%9C%AC%E8%AA%9E%20plan\.md$/);
+    expect(filesLocationHash('a b/@x/日.md', false)).toBe('#f=a%20b/@x/%E6%97%A5.md');
+    expect(filesLocationHash('a b', true)).toBe('#d=a%20b');
   });
 
   it('handles paths with spaces', async () => {
