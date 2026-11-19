@@ -236,6 +236,15 @@ export async function allWorkTreeFiles(root: string): Promise<string[]> {
   return [...new Set(splitNul(out).filter((p) => !p.endsWith('/')))];
 }
 
+/** Subset of `paths` (relative to `root`) that git ignores. Tracked files are never ignored. */
+export async function checkIgnored(root: string, paths: string[]): Promise<Set<string>> {
+  if (paths.length === 0) return new Set();
+  const result = await gitRaw(root, ['check-ignore', '--stdin', '-z'], paths.join('\0') + '\0');
+  // Exit 1 means none of the paths is ignored.
+  if (result.code !== 0 && result.code !== 1) throw new CommandError('git', ['check-ignore'], result.code, result.stderr);
+  return new Set(splitNul(result.stdout.toString('utf8')));
+}
+
 /** Value of one attribute for many paths ('set' | 'unset' | 'unspecified' | value). */
 export async function checkAttr(root: string, attr: string, paths: string[]): Promise<Map<string, string>> {
   const values = new Map<string, string>();

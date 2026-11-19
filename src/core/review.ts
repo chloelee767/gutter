@@ -20,6 +20,7 @@ import type {
   RevInfo,
   Side,
   Target,
+  TreeListing,
 } from '../shared/types.js';
 import { languageIdForPath } from '../shared/languages.js';
 import { GutterError, type CommentService, type ReviewContext, type ReviewService, type ReviewStore } from './contracts.js';
@@ -46,6 +47,7 @@ import {
   untrackedFiles,
 } from './git.js';
 import { cloneRepo, githubRemoteUrls, pickRemote, viewPullRequest, type PullRequestDetails, type RepoRef } from './github.js';
+import { listDirectory, walkFiles } from './tree.js';
 import { clonesDir, isValidRelPath, validateRelPath } from './paths.js';
 import { assertAllowedFilesRoot, findFilesRoot, gitRepoRoot, isUnder, mainRepoRoot } from './roots.js';
 import { defaultTitle, forcesPath, parseTargetArgs, reviewIdFor, validateTarget } from './targets.js';
@@ -1001,6 +1003,7 @@ export class LocalReviewService implements GutterReviewService {
 
   async allFiles(reviewId: string): Promise<string[]> {
     const resolved = await this.resolve(reviewId, false);
+    if (!resolved.git) return (await walkFiles(resolved.headRoot)).sort();
     const files = await allWorkTreeFiles(resolved.headRoot);
     if (resolved.headOid !== null) return files.sort();
     // Deleted-but-tracked files are still in the index.
@@ -1013,6 +1016,12 @@ export class LocalReviewService implements GutterReviewService {
       }
     });
     return files.filter((_, i) => present[i]).sort();
+  }
+
+  async listTree(reviewId: string, dir: string): Promise<TreeListing> {
+    if (dir !== '') validateRelPath(dir);
+    const resolved = await this.resolve(reviewId, false);
+    return listDirectory(resolved.headRoot, dir, resolved.git);
   }
 
   // ------------------------------------------------------------ managed worktrees
