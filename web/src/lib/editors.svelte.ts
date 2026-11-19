@@ -132,6 +132,11 @@ class EditorController {
   mount(diffHost: HTMLElement, codeHost: HTMLElement): void {
     this.diffHost = diffHost;
     this.codeHost = codeHost;
+    // With fixedOverflowWidgets, Monaco mounts the context menu in a shadow root inside the host element, outside
+    // .monaco-editor. The theme stylesheet does not reach into that shadow root, so the menu relies on inheriting
+    // the --vscode-* color variables, which Monaco only defines on .monaco-editor/.monaco-component.
+    diffHost.classList.add('monaco-component');
+    codeHost.classList.add('monaco-component');
     this.resizeObserver = new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect.width ?? 0;
       if (width > 0) {

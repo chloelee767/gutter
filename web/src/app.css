@@ -40,6 +40,18 @@
   --topbar-h: 40px;
   --statusbar-h: 24px;
   --row-h: 24px;
+
+  /* Monaco's CSS uses these VS Code tokens but the standalone build never defines them, so every border, outline,
+     radius and shadow that references them is dropped (eg. menus have no border, the find widget has no shadow). */
+  --vscode-shadow-md: var(--shadow-pop);
+  --vscode-shadow-lg: var(--shadow-pop);
+  --vscode-shadow-xl: var(--shadow-pop);
+  --vscode-strokeThickness: 1px;
+  --vscode-cornerRadius-small: var(--radius-sm);
+  --vscode-cornerRadius-medium: var(--radius);
+  --vscode-cornerRadius-large: 8px;
+  --vscode-cornerRadius-xLarge: 12px;
+  --vscode-cornerRadius-circle: 9999px;
 }
 
 @media (prefers-color-scheme: dark) {
