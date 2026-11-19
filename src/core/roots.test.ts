@@ -111,6 +111,24 @@ describe('git repositories', () => {
     expect(await service.parseTarget(repo, ['pkg/a.go'])).toEqual({ repoRoot: repo, target: { kind: 'files' }, path: 'pkg/a.go' });
   });
 
+  it('does not let a review of a folder above the repo take paths in the repo', async () => {
+    const outer = join(dir, 'outer');
+    const inner = join(outer, 'repo');
+    writeFiles(outer, { 'x.txt': 'x\n' });
+    mkdirSync(inner);
+    initRepo(inner, { 'pkg/a.go': 'package pkg\n' });
+    expect((await service.parseTarget(outer, ['x.txt'])).repoRoot).toBe(outer);
+    await service.register(outer, { kind: 'files' });
+
+    expect(await service.parseTarget(join(inner, 'pkg'), ['.'])).toEqual({ repoRoot: inner, target: { kind: 'files' }, path: 'pkg' });
+  });
+
+  it('reuses the nearest files review at or below the toplevel', async () => {
+    await service.register(join(repo, 'pkg'), { kind: 'files' });
+    expect(await service.parseTarget(repo, ['pkg/a.go'])).toEqual({ repoRoot: join(repo, 'pkg'), target: { kind: 'files' }, path: 'a.go' });
+    expect(await service.parseTarget(repo, ['README.md'])).toEqual({ repoRoot: repo, target: { kind: 'files' }, path: 'README.md' });
+  });
+
   it('rejects a word that is both a revision and a path', async () => {
     mkdirSync(join(repo, 'main'));
     await expect(service.parseTarget(repo, ['main'])).rejects.toMatchObject({

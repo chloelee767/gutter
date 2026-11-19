@@ -27,7 +27,7 @@ gutter docs/plan.md       # files review: a file or folder as it is, no diff (gi
 gutter . --root ~/notes   # files review rooted at ~/notes instead of the default root
 ```
 
-A path opens a **files review** rooted at an existing files review covering it, else its git repo, else its folder (`/`, your home directory and folders containing it are refused). `gutter` prints the root on stderr. A lazy folder tree replaces the diff file list (git-ignored files are hidden in git roots; hidden and junk folders such as `node_modules` in plain folders). Markdown files open in a rendered view with a comment rail: select text and comment on that exact range. `Mod+Shift+V` toggles rendered / source (rendered is the default in files reviews, source in diff reviews).
+A path opens a **files review** rooted at its git repo (or an existing files review of a folder inside the repo); outside git, at an existing files review covering it, else its folder (`/`, your home directory and folders containing it are refused). `gutter` prints the root on stderr. A lazy folder tree replaces the diff file list (git-ignored files are hidden in git roots; hidden and junk folders such as `node_modules` in plain folders). Markdown files open in a rendered view with a comment rail: select text and comment on that exact range. `Mod+Shift+V` toggles rendered / source (rendered is the default in files reviews, source in diff reviews).
 
 `gutter` registers the review, reuses a running server or starts one in the foreground (port 4488, or the next free one), and opens `http://127.0.0.1:<port>/r/<review-id>`. `--no-open` only prints the URL; `--port` picks the port; `gutter serve` just runs the server. Ctrl-C stops the server and its language servers.
 

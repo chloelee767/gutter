@@ -1,7 +1,7 @@
 // Which folder a files review is rooted at, and which git repository a work tree belongs to.
 
 import { statSync } from 'node:fs';
-import { basename, dirname, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { GutterError } from './contracts.js';
 import { commonDir, toplevel } from './git.js';
 import { worktreesDir } from './paths.js';
@@ -48,8 +48,9 @@ function toRelPath(from: string, to: string): string {
 
 /**
  * Root of the files review for an existing path (design 4.2), and the path relative to it ('' for the root):
- * `explicitRoot` (must contain the path), else the nearest existing files review root containing it,
- * else its git repository, else its folder (a file's parent folder).
+ * `explicitRoot` (must contain the path); else, in a git work tree, the nearest existing files review root
+ * containing it at or below the repo's toplevel, else the toplevel; outside git, the nearest existing files review
+ * root containing it, else its folder (a file's parent folder).
  */
 export async function findFilesRoot(
   absPath: string,
@@ -75,14 +76,19 @@ async function pickRoot(
     return { root, path: toRelPath(root, real) };
   }
 
-  const nearest = opts.existingRoots
-    .map(realpathOrSelf)
-    .filter((root) => isUnder(real, root))
-    .sort((a, b) => b.length - a.length)[0];
-  if (nearest !== undefined) return { root: nearest, path: toRelPath(nearest, real) };
-
   const git = await gitRepoRoot(dir, opts.gutterHome).catch(() => null);
-  // In a managed worktree the path maps to the same relative path in the main repo.
-  if (git) return { root: git.repoRoot, path: toRelPath(git.workTree, real) };
-  return { root: dir, path: toRelPath(dir, real) };
+  if (git) {
+    // A review of a folder above the repo would file the repo's comments under long paths in an unrelated review.
+    // In a managed worktree the path maps to the same relative path in the main repo.
+    const inRepo = join(git.repoRoot, relative(git.workTree, real));
+    const nearest = nearestRoot(inRepo, opts.existingRoots.map(realpathOrSelf).filter((root) => isUnder(root, git.repoRoot)));
+    const root = nearest ?? git.repoRoot;
+    return { root, path: toRelPath(root, inRepo) };
+  }
+  const root = nearestRoot(real, opts.existingRoots.map(realpathOrSelf)) ?? dir;
+  return { root, path: toRelPath(root, real) };
+}
+
+function nearestRoot(path: string, roots: string[]): string | undefined {
+  return roots.filter((root) => isUnder(path, root)).sort((a, b) => b.length - a.length)[0];
 }
