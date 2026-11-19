@@ -8,6 +8,11 @@ import type { VimCommand } from './vim/keymap';
 const MARKDOWN_EXT = /\.(md|markdown|mdx)$/i;
 const EXTERNAL_URL = /^[a-z][a-z0-9+.-]*:|^\/\//i;
 
+/** A URL with a scheme (`https:`, `mailto:`) or protocol-relative: the browser follows it. */
+export function isExternalHref(href: string): boolean {
+  return EXTERNAL_URL.test(href);
+}
+
 export function isMarkdownPath(path: string): boolean {
   return MARKDOWN_EXT.test(path);
 }
@@ -54,14 +59,14 @@ export function lineToOffset(source: string, line: number): number {
   return offset;
 }
 
-export type LinkTarget = { kind: 'review-file'; path: string } | { kind: 'external' };
+export type LinkTarget = { kind: 'review-file'; path: string } | { kind: 'review-dir'; path: string } | { kind: 'external' };
 
 /**
- * Where a link written in the document at `docRelPath` points: a file under the review root (`/x` is
- * root-relative), an external URL, or null (a fragment only, the root itself, or a path escaping the root).
+ * Where a link written in the document at `docRelPath` points: a file or (ending in `/`) a folder under the review
+ * root (`/x` is root-relative), an external URL, or null (a fragment only, the root itself, or a path escaping the root).
  */
 export function linkTarget(headRoot: string, docRelPath: string, href: string): LinkTarget | null {
-  if (EXTERNAL_URL.test(href)) return { kind: 'external' };
+  if (isExternalHref(href)) return { kind: 'external' };
   const pathPart = href.replace(/[?#][\s\S]*$/, '');
   if (!pathPart) return null;
   const root = headRoot.replace(/\/+$/, '');
@@ -76,7 +81,8 @@ export function linkTarget(headRoot: string, docRelPath: string, href: string): 
   const rel = abs.startsWith(`${root}/`) ? abs.slice(root.length + 1).replace(/\/+$/, '') : '';
   // URL resolution leaves encoded `/` and `\` alone and decodes them only afterwards: `x%2F..` would escape the root.
   const unsafe = rel.split('/').some((seg) => seg === '' || seg === '.' || seg === '..' || seg.includes('\0') || seg.includes('\\'));
-  return rel && !unsafe ? { kind: 'review-file', path: rel } : null;
+  if (!rel || unsafe) return null;
+  return pathPart.endsWith('/') ? { kind: 'review-dir', path: rel } : { kind: 'review-file', path: rel };
 }
 
 /** Keys that move the rendered view (vim NORMAL keys, which move the cursor in Monaco). */

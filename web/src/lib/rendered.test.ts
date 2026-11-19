@@ -94,6 +94,18 @@ describe('linkTarget', () => {
   it('refuses links to the root itself or to nothing', () => {
     expect(linkTarget('/notes', 'a.md', '#top')).toBeNull();
     expect(linkTarget('/notes', 'docs/a.md', '..')).toBeNull();
+    expect(linkTarget('/notes', 'docs/a.md', '../')).toBeNull();
+  });
+
+  it('resolves a link ending in / to a folder', () => {
+    expect(linkTarget('/notes', 'a.md', 'docs/')).toEqual({ kind: 'review-dir', path: 'docs' });
+    expect(linkTarget('/notes', 'docs/a.md', '../img/#x')).toEqual({ kind: 'review-dir', path: 'img' });
+  });
+
+  it('resolves against a document folder or root containing # or ?', () => {
+    expect(linkTarget('/notes', 'C#/a.md', 'b.md')).toEqual({ kind: 'review-file', path: 'C#/b.md' });
+    expect(linkTarget('/my#notes', 'a.md', 'b.md')).toEqual({ kind: 'review-file', path: 'b.md' });
+    expect(linkTarget('/notes', 'why?/a.md', 'b.md')).toEqual({ kind: 'review-file', path: 'why?/b.md' });
   });
 });
 

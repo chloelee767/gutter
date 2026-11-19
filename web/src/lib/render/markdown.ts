@@ -16,6 +16,10 @@ type Handler = NonNullable<NonNullable<RemarkRehypeOptions['handlers']>['root']>
 export const SRC_START_ATTR = 'data-src-start';
 export const SRC_END_ATTR = 'data-src-end';
 
+/**
+ * Applied after sanitizing: the returned href and attrs reach the DOM as they are. Return only URLs and attribute
+ * values the caller built itself (never the input href), and no event-handler or style attributes.
+ */
 export type RewriteUrl = (
   kind: 'img' | 'link',
   href: string,
@@ -73,7 +77,9 @@ const EXTERNAL_RE = /^[a-z][a-z0-9+.-]*:|^\/\//i;
 
 /** Resolves a relative URL path against an absolute directory. Returns the decoded absolute path. */
 export function resolveRelativePath(dir: string, rel: string): string {
-  const url = new URL(rel, `file://${encodeURI(dir.endsWith('/') ? dir : dir + '/')}`);
+  // Per segment: encodeURI keeps `#` and `?`, which would end the base path.
+  const base = (dir.endsWith('/') ? dir : dir + '/').split('/').map(encodeURIComponent).join('/');
+  const url = new URL(rel, `file://${base}`);
   return decodeURIComponent(url.pathname);
 }
 

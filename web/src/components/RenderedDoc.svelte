@@ -10,11 +10,12 @@
   import { ZONE_CONTEXT, type ZoneContext } from '../lib/comments/context';
   import { commentsFilter } from '../lib/comments/filter.svelte';
   import { drafts } from '../lib/comments/drafts';
+  import { hasDiff } from '../lib/features';
   import { plural } from '../lib/comments/format';
   import { shownInDocument } from '../lib/comments/panel';
   import { addCommentKeys, threadUi } from '../lib/comments/ui.svelte';
   import { editors } from '../lib/editors.svelte';
-  import { replaceHashWithCurrent } from '../lib/navigation';
+  import { replaceHashWithCurrent, revealDir } from '../lib/navigation';
   import { layoutRail, railHeight, type RailItem } from '../lib/rail';
   import { renderMarkdown, type RewriteUrl } from '../lib/render/markdown';
   import {
@@ -29,7 +30,7 @@
     selectionToSource,
     type HighlightRange,
   } from '../lib/render/sourcemap';
-  import { commentableSelection, highlightsFor, lineToOffset, linkTarget, type RenderedDocHandle, type RenderedScroll } from '../lib/rendered';
+  import { commentableSelection, highlightsFor, isExternalHref, lineToOffset, linkTarget, type RenderedDocHandle, type RenderedScroll } from '../lib/rendered';
   import { app, notify, openLocation } from '../lib/state.svelte';
   import type { TextOffsets } from '../lib/textoffsets';
   import { formatHash } from '../lib/urlstate';
@@ -140,11 +141,14 @@
 
   // ---------- rendering ----------
 
-  const rewriteUrl: RewriteUrl = (kind, href) => {
+  const rewriteUrl: RewriteUrl = (kind, href): ReturnType<RewriteUrl> => {
     const review = app.review;
     const target = review ? linkTarget(review.headRoot, path, href) : null;
-    if (!review || target?.kind !== 'review-file') return null;
+    if (!review || !target || target.kind === 'external') return null;
     // Only hrefs built from the resolved path: this output is not sanitized.
+    if (target.kind === 'review-dir') {
+      return kind === 'link' ? { href: formatHash({ kind: 'dir', path: target.path }), attrs: { 'data-gutter-dir': target.path } } : null;
+    }
     if (kind === 'img') return { href: api.assetUrl(review.id, target.path) };
     return { href: formatHash({ kind: 'review-file', path: target.path }), attrs: { 'data-gutter-path': target.path } };
   };
@@ -513,15 +517,22 @@
     const link = target.closest('a');
     if (link && body.contains(link)) {
       const docPath = link.getAttribute('data-gutter-path');
+      const dirPath = link.getAttribute('data-gutter-dir');
       const href = link.getAttribute('href') ?? '';
-      if (docPath) {
+      if (docPath || dirPath) {
         // Modified clicks keep the browser's behaviour (the in-app href opens the file in a new tab).
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
-        openLocation({ kind: 'review-file', path: docPath });
+        if (docPath) openLocation({ kind: 'review-file', path: docPath });
+        else if (hasDiff(app.review)) notify('Folders are listed in the Files tab of a files review, not in a diff review');
+        else revealDir(dirPath!);
       } else if (href.startsWith('#')) {
         e.preventDefault();
         scrollToFragment(href.slice(1));
+      } else if (!isExternalHref(href)) {
+        // Left as written, it would navigate the tab away from the review.
+        e.preventDefault();
+        notify('This link does not point to a file in the review');
       }
       return;
     }

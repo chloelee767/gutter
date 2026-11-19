@@ -106,4 +106,6 @@ test('resolveRelativePath', () => {
   expect(resolveRelativePath('/a/b', './c/d.md')).toBe('/a/b/c/d.md');
   expect(resolveRelativePath('/a/b/', '../x y.md')).toBe('/a/x y.md');
   expect(resolveRelativePath('/a b', 'c%20d.md')).toBe('/a b/c d.md');
+  expect(resolveRelativePath('/notes/C#', 'b.md')).toBe('/notes/C#/b.md');
+  expect(resolveRelativePath('/my?notes/50%', '../x.md')).toBe('/my?notes/x.md');
 });
