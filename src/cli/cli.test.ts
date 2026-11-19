@@ -344,6 +344,40 @@ describe('files reviews', () => {
     expect(added.stderr).toBe(`gutter: files review: ${notes}`);
   });
 
+  describe('a git repo inside a files review', () => {
+    let proj: string;
+
+    beforeEach(async () => {
+      proj = join(notes, 'proj');
+      mkdirSync(proj);
+      initRepo(proj, { 'plan.md': 'step 1\nstep 2\n', 'other.md': 'x\n' });
+      expect((await gutter(['add', 'proj/plan.md:1', '-m', 'hi', '.'], { cwd: notes })).stderr).toBe(`gutter: files review: ${notes}`);
+    });
+
+    it('points comments at the outer review that has its threads', async () => {
+      expect(await gutter(['comments', 'plan.md'], { cwd: proj })).toMatchObject({
+        code: 2,
+        stderr: [
+          `gutter: files review: ${proj}`,
+          `gutter: No files review covers plan.md in ${proj}; ${notes} (files review) also covers it, with 1 open thread under proj/plan.md: gutter comments --root ${notes} plan.md`,
+        ].join('\n'),
+      });
+      expect((await gutter(['comments', 'other.md'], { cwd: proj })).stderr).toContain('with 0 open threads under proj/other.md');
+    });
+
+    it('warns when add creates a review inside the outer one', async () => {
+      const added = await gutter(['add', 'plan.md:2', '-m', 'x', '.'], { cwd: proj });
+      expect(added.code, added.stderr).toBe(0);
+      expect(added.stderr).toBe(
+        [
+          `gutter: files review: ${proj}`,
+          `gutter: warning: this comment starts a new files review at ${proj}, but ${notes} (files review) also covers it, with 1 open thread under proj; to comment there instead, pass --root ${notes}`,
+        ].join('\n'),
+      );
+      expect((await gutter(['add', 'plan.md:2', '-m', 'x', '.'], { cwd: proj })).stderr).toBe(`gutter: files review: ${proj}`);
+    });
+  });
+
   it('refuses the old side', async () => {
     expect((await gutter(['add', 'plan.md:1', '-m', 'x', '--side', 'old', '.'], { cwd: notes })).code).toBe(1);
   });

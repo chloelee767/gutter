@@ -111,14 +111,35 @@ export function buildProgram(io: CliIO): Command {
     core: CoreServices,
     target: string[],
     opts: { review?: string; root?: string; side?: Side; commentedPath?: string } = {},
-  ): Promise<{ id: string; path: string | null; created: boolean }> {
-    if (opts.review) return { id: (await findReview(core, [], opts.review, opts.root)).id, path: null, created: false };
+  ): Promise<{ id: string; path: string | null; created: boolean; filesRoot: string | null }> {
+    if (opts.review) return { id: (await findReview(core, [], opts.review, opts.root)).id, path: null, created: false, filesRoot: null };
     const { repoRoot, target: parsed, path } = await (opts.commentedPath === undefined
       ? parseTarget(core, target, opts.root)
       : parseAddTarget(core, target, opts.commentedPath, opts.root));
     if (parsed.kind === 'files' && opts.side === 'old') throw oldSideInFilesReview();
     const created = (await core.store.read(reviewIdFor(repoRoot, parsed))) === null;
-    return { id: await core.reviews.register(repoRoot, parsed), path, created };
+    return { id: await core.reviews.register(repoRoot, parsed), path, created, filesRoot: parsed.kind === 'files' ? repoRoot : null };
+  }
+
+  /**
+   * The nearest files review above `root`, with its open threads under `path` (relative to `root`). The root rule never
+   * picks a review above a git repo for the repo's paths, yet that review's UI shows the repo's files and takes comments
+   * on them, so the CLI points at it rather than letting those comments go unseen.
+   */
+  async function outerFilesReview(core: CoreServices, root: string, path: string): Promise<{ root: string; path: string; openThreads: number } | null> {
+    const realRoot = realpathOrSelf(root);
+    const outer = (await core.store.list())
+      .filter((r) => r.target.kind === 'files' && realpathOrSelf(r.repoRoot) !== realRoot && isUnder(realRoot, realpathOrSelf(r.repoRoot)))
+      .sort((a, b) => b.repoRoot.length - a.repoRoot.length)[0];
+    if (!outer) return null;
+    const outerPath = relative(realpathOrSelf(outer.repoRoot), join(realRoot, path)).split(sep).join('/');
+    const openThreads = outer.threads.filter((t) => t.status === 'open' && (t.path === outerPath || t.path.startsWith(outerPath + '/'))).length;
+    return { root: outer.repoRoot, path: outerPath, openThreads };
+  }
+
+  function describeOuter(outer: { root: string; path: string; openThreads: number }): string {
+    const threads = `${outer.openThreads} open thread${outer.openThreads === 1 ? '' : 's'}`;
+    return `${outer.root} (files review) also covers it, with ${threads} under ${outer.path}`;
   }
 
   /**
@@ -261,6 +282,13 @@ export function buildProgram(io: CliIO): Command {
       const found = await findReview(core, target, opts.review, opts.root);
       if (!found.exists && found.filesPath !== undefined) {
         const word = shellWord(target.join(' ').trim());
+        const outer = opts.root === undefined ? await outerFilesReview(core, found.repoRoot!, found.filesPath) : null;
+        if (outer) {
+          throw new GutterError(
+            'NOT_FOUND',
+            `No files review covers ${word} in ${found.repoRoot}; ${describeOuter(outer)}: gutter comments --root ${shellWord(outer.root)} ${word}`,
+          );
+        }
         throw new GutterError('NOT_FOUND', `No files review covers ${word}; open one with \`gutter ${word}\``);
       }
       if (!found.exists) {
@@ -302,7 +330,9 @@ export function buildProgram(io: CliIO): Command {
       const core = services();
       const loc = parseLocation(location);
       const text = (await body(opts.body))!;
-      const { id, created } = await registerReview(core, target, { review: opts.review, root: opts.root, side: opts.side, commentedPath: loc.path });
+      const { id, created, filesRoot } = await registerReview(core, target, { review: opts.review, root: opts.root, side: opts.side, commentedPath: loc.path });
+      const outer = created && filesRoot !== null && opts.root === undefined ? await outerFilesReview(core, filesRoot, '') : null;
+      if (outer) warn([`this comment starts a new files review at ${filesRoot}, but ${describeOuter(outer)}; to comment there instead, pass --root ${shellWord(outer.root)}`]);
       // A refused add leaves no trace: the review needs to exist to be resolved, so one made here is removed again,
       // unless someone commented on it meanwhile (e.g. in the browser while a PR was being fetched).
       const thread = await addThread(core, id, location, loc, text, opts).catch(async (err: unknown) => {
