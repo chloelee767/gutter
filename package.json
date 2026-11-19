@@ -2,6 +2,7 @@
   "name": "gutter",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Review git diffs and PRs locally with comments and LSP-powered code navigation",
   "type": "module",
   "bin": {
