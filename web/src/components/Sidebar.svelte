@@ -1,13 +1,13 @@
 <script lang="ts">
   import { saveSettings, settings, type SidebarTab } from '../lib/settings.svelte';
   import { app } from '../lib/state.svelte';
-  import { hasDiff } from '../lib/features';
+  import { hasDiff, openThreadCount } from '../lib/features';
   import CommentsPanel from './comments/CommentsPanel.svelte';
   import FileTree from './FileTree.svelte';
   import FolderTree from './FolderTree.svelte';
   import Overview from './Overview.svelte';
 
-  const openThreads = $derived(app.review?.threads.filter((t) => t.status === 'open').length ?? 0);
+  const openThreads = $derived(openThreadCount(app.review));
   const tabs: { id: SidebarTab; label: string }[] = [
     { id: 'files', label: 'Files' },
     { id: 'comments', label: 'Comments' },

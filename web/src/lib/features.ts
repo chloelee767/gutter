@@ -12,6 +12,10 @@ export function viewedEnabled(review: ReviewView | null): boolean {
   return review?.features.viewed ?? true;
 }
 
+export function openThreadCount(review: ReviewView | null): number {
+  return review?.threads.filter((t) => t.status === 'open').length ?? 0;
+}
+
 /** Paths with open threads, each once, in code-unit order (the order Alt+J/K and `]f` step through). */
 export function commentedFiles(review: ReviewView | null): string[] {
   const paths = new Set<string>();

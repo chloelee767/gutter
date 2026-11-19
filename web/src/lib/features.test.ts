@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ReviewView, TreeEntry } from '../../../src/shared/types';
 import { thread } from './comments/testdata';
-import { adjacentCommentedFile, commentedFiles, hasDiff, readmeOf, viewedEnabled } from './features';
+import { adjacentCommentedFile, commentedFiles, hasDiff, openThreadCount, readmeOf, viewedEnabled } from './features';
 
 function review(over: Partial<ReviewView>): ReviewView {
   return {
@@ -53,6 +53,17 @@ describe('commentedFiles', () => {
       thread('t5', { path: 'my notes/plan v2.md' }),
     ];
     expect(commentedFiles(review({ threads }))).toEqual(['docs/plan.md', 'my notes/plan v2.md', 'zeta.md']);
+  });
+});
+
+describe('openThreadCount', () => {
+  it('counts open threads only', () => {
+    const threads = [thread('t1'), thread('t2', { status: 'resolved' }), thread('t3', { path: 'b.md' })];
+    expect(openThreadCount(review({ threads }))).toBe(2);
+  });
+
+  it('is 0 before the review loads', () => {
+    expect(openThreadCount(null)).toBe(0);
   });
 });
 

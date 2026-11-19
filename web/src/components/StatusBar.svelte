@@ -1,6 +1,6 @@
 <script lang="ts">
   import { plural } from '../lib/comments/format';
-  import { viewedEnabled } from '../lib/features';
+  import { openThreadCount, viewedEnabled } from '../lib/features';
   import { viewedProgress } from '../lib/files';
   import { statusForLanguage } from '../lib/lsp';
   import { monaco } from '../lib/monaco';
@@ -12,7 +12,7 @@
   const MODE_LABELS: Record<VimMode, string> = { normal: 'NORMAL', insert: 'INSERT', visual: 'VISUAL', 'visual-line': 'V-LINE' };
 
   const progress = $derived(viewedProgress(app.review));
-  const openThreads = $derived(app.review?.threads.filter((t) => t.status === 'open').length ?? 0);
+  const openThreads = $derived(openThreadCount(app.review));
   const lsp = $derived(statusForLanguage(workspace.languageId));
   const languageName = $derived.by(() => {
     const id = workspace.languageId;

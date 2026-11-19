@@ -1,4 +1,5 @@
 // Global keyboard shortcuts (capture phase, so they work while Monaco has focus) and the help listing.
+import type { ReviewView } from '../../../src/shared/types';
 import {
   back,
   forward,
@@ -8,6 +9,7 @@ import {
   toggleViewedAndAdvance,
 } from './actions';
 import { editors } from './editors.svelte';
+import { hasDiff } from './features';
 import { handleVimKey, handleVimSearchKey, handleVimTreeFilterKey, installVim } from './vim/dispatch';
 import { workspace } from './workspace.svelte';
 
@@ -126,6 +128,26 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     ],
   },
 ];
+
+const DIFF_ONLY = ' (diff reviews only)';
+
+/** Help labels that differ in a files review: file steps go through commented files; diff keys only show a notice. */
+const FILES_REVIEW_LABELS: Record<string, string> = {
+  'Next / previous file': 'Next / previous file with open comments',
+  'Toggle viewed (and go to next unviewed file)': 'Toggle viewed' + DIFF_ONLY,
+  'Next / previous change': 'Next / previous change' + DIFF_ONLY,
+  'Show / hide unchanged regions': 'Show / hide unchanged regions' + DIFF_ONLY,
+  'Next / previous change (crosses files)': 'Next / previous change' + DIFF_ONLY,
+  'Next / previous unviewed file': 'Next / previous unviewed file' + DIFF_ONLY,
+  'Mark viewed and go to the next unviewed file (never un-views)': 'Mark viewed' + DIFF_ONLY,
+  'Mark unviewed': 'Mark unviewed' + DIFF_ONLY,
+};
+
+/** The help listing for a review (labels follow its features). */
+export function shortcutGroups(review: ReviewView | null): ShortcutGroup[] {
+  if (hasDiff(review)) return SHORTCUT_GROUPS;
+  return SHORTCUT_GROUPS.map((g) => ({ ...g, items: g.items.map((item) => ({ ...item, label: FILES_REVIEW_LABELS[item.label] ?? item.label })) }));
+}
 
 function isModifier(e: KeyboardEvent): boolean {
   return IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;

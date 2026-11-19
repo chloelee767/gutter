@@ -1,6 +1,6 @@
 <script lang="ts">
   import { renderMarkdown } from '../lib/comments/markdown';
-  import { hasDiff } from '../lib/features';
+  import { hasDiff, openThreadCount } from '../lib/features';
   import { viewedProgress } from '../lib/files';
   import { targetLabel } from '../lib/format';
   import { formatKeys } from '../lib/shortcuts';
@@ -20,7 +20,7 @@
     return { add, del, generated };
   });
   const threadCounts = $derived.by(() => {
-    const open = review.threads.filter((t) => t.status === 'open').length;
+    const open = openThreadCount(review);
     return { open, resolved: review.threads.length - open };
   });
   const body = $derived(review.pr?.body?.trim() ? renderMarkdown(review.pr.body) : null);
