@@ -28,7 +28,8 @@
   const diskChanged = $derived(!!(workspace.currentHeadUri && workspace.diskChanged[workspace.currentHeadUri]));
   const opened = $derived(view.kind === 'single' || view.kind === 'rendered' ? view.opened : null);
   const markdownToggle = $derived(
-    !diffReview && (view.kind === 'rendered' || (view.kind === 'single' && view.loc.kind === 'review-file' && isMarkdownPath(view.loc.path))),
+    view.kind === 'rendered' ||
+      ((view.kind === 'diff' || (view.kind === 'single' && view.side === 'new')) && view.loc.kind === 'review-file' && isMarkdownPath(view.loc.path)),
   );
   const fsLabel = $derived(opened ? labelPath(opened.absPath, { headRoot: app.review?.headRoot, repoRoot: app.review?.repoRoot }) : null);
   const readOnly = $derived(
@@ -97,7 +98,7 @@
       {#if markdownToggle}
         <div class="seg" role="group" aria-label="Markdown view" title={`Toggle rendered markdown (${formatKeys('Mod+Shift+V')})`}>
           <button class:active={view.kind === 'rendered'} aria-pressed={view.kind === 'rendered'} onclick={() => view.kind !== 'rendered' && editors.toggleMarkdownView()}>Rendered</button>
-          <button class:active={view.kind === 'single'} aria-pressed={view.kind === 'single'} onclick={() => view.kind !== 'single' && editors.toggleMarkdownView()}>Source</button>
+          <button class:active={view.kind !== 'rendered'} aria-pressed={view.kind !== 'rendered'} onclick={() => view.kind === 'rendered' && editors.toggleMarkdownView()}>Source</button>
         </div>
       {/if}
 

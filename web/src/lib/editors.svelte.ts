@@ -74,6 +74,7 @@ export interface ShowOptions {
   viewState?: unknown; // restore exactly (history back/forward)
   reload?: boolean; // refetch content even if this file is already shown
   threadId?: string; // reveal this comment thread once shown (carried across redirects)
+  switchView?: boolean; // show again even if this file is already shown (rendered <-> diff)
 }
 
 function formatSize(bytes: number): string {
@@ -501,7 +502,8 @@ class EditorController {
     const key = this.keyOf(loc);
     workspace.currentPath = loc.kind === 'review-file' ? loc.path : null;
 
-    if (!opts.reload && this.shown?.key === key && workspace.view.kind !== 'error') {
+    const leaveRendered = !!this.shown?.rendered && loc.kind === 'review-file' && this.targetsOldSide(loc, opts);
+    if (!opts.reload && !opts.switchView && !leaveRendered && this.shown?.key === key && workspace.view.kind !== 'error') {
       // Back to the file on screen: cancel any load started meanwhile (it would win otherwise).
       const interrupted = this.loading !== null || workspace.view.kind === 'loading';
       this.seq++;
@@ -612,6 +614,22 @@ class EditorController {
       notice = 'This file was deleted on disk. Your unsaved edits are kept; saving recreates the file.';
     }
     const tooBigToDiff = file.old.size > DIFF_SIZE_LIMIT || file.new.size > DIFF_SIZE_LIMIT;
+
+    if (head && this.canRender(loc) && this.markdownView() === 'rendered' && !this.targetsOldSide(loc, opts)) {
+      const view: MainView = { kind: 'rendered', loc, opened: null, notice };
+      this.renderedSource = this.sourceOf(head);
+      workspace.view = view;
+      await tick();
+      if (token !== this.seq) return;
+      const code = this.ensureCode();
+      this.disposePerFile();
+      this.followRenderedSource(head);
+      if (code.getModel() !== head.model) code.setModel(head.model);
+      applyEditability(code);
+      this.commit({ key, loc, layout: 'single', side: 'new', rendered: true, file, opened: null, head, base: null }, view, !!opts.reload);
+      this.reveal(loc, opts, key);
+      return;
+    }
 
     if (hasOld && hasNew && !tooBigToDiff && !orphan) {
       const view: MainView = { kind: 'diff', loc, file, notice: null };
@@ -794,9 +812,15 @@ class EditorController {
 
   // ---------- rendered markdown ----------
 
-  /** Rendered view for this location (files reviews; diff reviews come later). */
+  /** Rendered view for this location (a diff review renders the file's new side). */
   private canRender(loc: Location): loc is Extract<Location, { kind: 'review-file' }> {
-    return loc.kind === 'review-file' && !hasDiff(app.review) && isMarkdownPath(loc.path);
+    return loc.kind === 'review-file' && isMarkdownPath(loc.path);
+  }
+
+  /** The rendered view shows only the new side: an old-side line or thread opens the diff instead. */
+  private targetsOldSide(loc: Extract<Location, { kind: 'review-file' }>, opts: ShowOptions): boolean {
+    const threadId = loc.threadId ?? opts.threadId;
+    return loc.side === 'old' || (!!threadId && app.review?.threads.find((t) => t.id === threadId)?.side === 'old');
   }
 
   private markdownView(): 'rendered' | 'source' {
@@ -858,20 +882,30 @@ class EditorController {
 
   /** A markdown file is shown that can switch between rendered and source. */
   canToggleMarkdownView(): boolean {
+    const s = this.shown;
     const kind = workspace.view.kind;
-    return !!this.shown && (kind === 'single' || kind === 'rendered') && this.canRender(this.shown.loc);
+    const viewOk = kind === 'single' || kind === 'rendered' || kind === 'diff';
+    return !!s?.head && viewOk && this.canRender(s.loc) && (hasDiff(app.review) || !!s.opened);
   }
 
   /** `Rendered | Source` (header, Mod+Shift+V, palette): remembered per review kind; keeps the place in the file. */
   async toggleMarkdownView(): Promise<void> {
     const s = this.shown;
-    const kind = workspace.view.kind;
-    if (!s || this.loading || !s.head || !s.opened || (kind !== 'single' && kind !== 'rendered') || !this.canRender(s.loc)) {
-      notify(hasDiff(app.review) ? 'Rendered markdown is only available in files reviews' : 'Not a markdown file');
+    if (!s || this.loading) return;
+    if (!this.canToggleMarkdownView() || !this.canRender(s.loc)) {
+      notify(this.canRender(s.loc) ? 'This file has no new version to render' : 'Not a markdown file');
       return;
     }
     const rendered = !s.rendered;
-    updateSettings(hasDiff(app.review) ? { markdownViewDiff: rendered ? 'rendered' : 'source' } : { markdownViewFiles: rendered ? 'rendered' : 'source' });
+    if (hasDiff(app.review)) {
+      updateSettings({ markdownViewDiff: rendered ? 'rendered' : 'source' });
+      const source = s.layout === 'diff' ? this.diff?.getModifiedEditor() : this.code;
+      const line = s.rendered ? this.renderedDoc?.topLine() : source?.getVisibleRanges()[0]?.startLineNumber;
+      await this.show({ kind: 'review-file', path: s.loc.path, line }, { switchView: true });
+      return;
+    }
+    if (!s.head || !s.opened) return;
+    updateSettings({ markdownViewFiles: rendered ? 'rendered' : 'source' });
     const code = this.ensureCode();
     const line = s.rendered ? this.renderedDoc?.topLine() : code.getVisibleRanges()[0]?.startLineNumber;
     this.saveViewState();

@@ -34,8 +34,6 @@ const onOff = (v: boolean) => (v ? 'on' : 'off');
 
 /** Hidden in files reviews (no diff, no viewed state). */
 const DIFF_ONLY = new Set(['diff-mode', 'whitespace', 'unchanged', 'viewed', 'next-unviewed', 'next-change', 'prev-change']);
-/** Hidden in diff reviews until they can render markdown. */
-const FILES_ONLY = new Set(['markdown-view']);
 
 export function commands(): Command[] {
   const list: Command[] = [
@@ -74,7 +72,7 @@ export function commands(): Command[] {
     const url = app.review.pr.url;
     list.push({ id: 'github', label: 'Open PR on GitHub', run: () => window.open(url, '_blank', 'noopener') });
   }
-  return list.filter((c) => !(hasDiff(app.review) ? FILES_ONLY : DIFF_ONLY).has(c.id));
+  return hasDiff(app.review) ? list : list.filter((c) => !DIFF_ONLY.has(c.id));
 }
 
 function runEditorAction(id: string): void {
