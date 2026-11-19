@@ -1,7 +1,8 @@
 // ReviewService: targets -> base/head revisions, file lists, file contents, viewed state.
 
 import { randomBytes } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { chmod, lstat, mkdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type {
@@ -89,10 +90,11 @@ interface Resolved {
   repoRoot: string;
   headRoot: string;
   editable: boolean;
-  baseOid: string;
+  baseOid: string | null;
   headOid: string | null;
-  base: RevInfo;
+  base: RevInfo | null;
   head: RevInfo;
+  git: boolean;
   pr?: PullRequestInfo;
   warnings: string[];
 }
@@ -131,7 +133,7 @@ export interface GutterReviewService extends ReviewService {
 
 export interface ReviewDescription {
   ctx: ReviewContext;
-  base: RevInfo;
+  base: RevInfo | null;
   head: RevInfo;
   pr?: PullRequestInfo;
   warnings: string[];
@@ -144,6 +146,8 @@ export interface ReviewServiceOptions {
   refreshPrOnFirstLoad?: boolean;
   /** Progress notes for slow, silent work (e.g. cloning a PR's repo); the CLI prints them to stderr. */
   notice?: (message: string) => void;
+  /** The user's home directory, refused as a files review root (default `os.homedir()`). */
+  userHome?: string;
 }
 
 function shortOid(oid: string | null): string | null {
@@ -157,6 +161,15 @@ function isUnder(path: string, root: string): boolean {
 function errorMessage(err: unknown): string {
   if (err instanceof CommandError) return err.stderr.trim().split('\n').at(-1) || err.message;
   return err instanceof Error ? err.message : String(err);
+}
+
+/** Refuses files review roots that would expose everything below them: `/` and the user's home itself. */
+export function assertAllowedFilesRoot(root: string, home: string): void {
+  const abs = resolve(root);
+  const what = dirname(abs) === abs ? 'the filesystem root' : abs === resolve(home) ? 'your home directory' : null;
+  if (what) {
+    throw new GutterError('INVALID', `refusing to open ${root} (${what}) as a files review root; move the file into a folder, or pass --root <subfolder>`);
+  }
 }
 
 function isGitDirPath(relPath: string): boolean {
@@ -244,6 +257,7 @@ export class LocalReviewService implements GutterReviewService {
   private readonly comments: CommentService;
   private readonly refreshPrOnFirstLoad: boolean;
   private readonly notice: (message: string) => void;
+  private readonly userHome: string;
   private readonly prLoaded = new Set<string>();
   private readonly entryCache = new Map<string, { key: string; at: number; entries: DiffEntry[] }>();
   private readonly recordShapes = new Map<string, { repoRoot: string; target: Target }>();
@@ -256,6 +270,7 @@ export class LocalReviewService implements GutterReviewService {
     this.home = opts.store.home;
     this.refreshPrOnFirstLoad = opts.refreshPrOnFirstLoad ?? true;
     this.notice = opts.notice ?? (() => {});
+    this.userHome = opts.userHome ?? homedir();
   }
 
   // ------------------------------------------------------------ targets & registration
@@ -316,8 +331,13 @@ export class LocalReviewService implements GutterReviewService {
     const valid = validateTarget(target);
     if (!isAbsolute(repoRoot)) throw new GutterError('INVALID', `repoRoot must be absolute: ${repoRoot}`);
     const root = realpathOrSelf(repoRoot);
-    const top = await toplevel(root).then(realpathOrSelf);
-    if (top !== root) throw new GutterError('INVALID', `not the root of a git work tree: ${repoRoot} (root is ${top})`);
+    if (valid.kind === 'files') {
+      if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new GutterError('INVALID', `not a directory: ${repoRoot}`);
+      assertAllowedFilesRoot(root, realpathOrSelf(this.userHome));
+    } else {
+      const top = await toplevel(root).then(realpathOrSelf);
+      if (top !== root) throw new GutterError('INVALID', `not the root of a git work tree: ${repoRoot} (root is ${top})`);
+    }
     const id = reviewIdFor(root, valid);
     const now = new Date().toISOString();
     await this.store.ensure({
@@ -375,7 +395,9 @@ export class LocalReviewService implements GutterReviewService {
     return this.serialized(reviewId, async () => {
       const record = await this.readRecord(reviewId);
       const { target } = record;
-      if (!existsSync(record.repoRoot)) throw new GutterError('NOT_FOUND', `repository ${record.repoRoot} no longer exists`);
+      if (!existsSync(record.repoRoot)) {
+        throw new GutterError('NOT_FOUND', `${target.kind === 'files' ? 'folder' : 'repository'} ${record.repoRoot} no longer exists`);
+      }
       switch (target.kind) {
         case 'local':
           return this.resolveLocal(record, target);
@@ -384,9 +406,29 @@ export class LocalReviewService implements GutterReviewService {
         case 'pr':
           return this.resolvePr(record, target, refresh);
         case 'files':
-          throw new GutterError('INVALID', 'files reviews are not supported yet');
+          return this.resolveFiles(record);
       }
     });
+  }
+
+  private async resolveFiles(record: ReviewRecord): Promise<Resolved> {
+    const root = record.repoRoot;
+    const git = await toplevel(root).then(
+      () => true,
+      () => false,
+    );
+    return {
+      record,
+      repoRoot: root,
+      headRoot: root,
+      editable: true,
+      baseOid: null,
+      headOid: null,
+      base: null,
+      head: { label: git ? 'working tree' : 'folder', oid: null, shortOid: null },
+      git,
+      warnings: [],
+    };
   }
 
   private async resolveLocal(record: ReviewRecord, target: Extract<Target, { kind: 'local' }>): Promise<Resolved> {
@@ -409,6 +451,7 @@ export class LocalReviewService implements GutterReviewService {
       headOid: null,
       base: { label, oid: baseOid === EMPTY_TREE ? null : baseOid, shortOid: baseOid === EMPTY_TREE ? null : shortOid(baseOid) },
       head: { label: 'working tree', oid: null, shortOid: null },
+      git: true,
       warnings: [],
     };
   }
@@ -431,6 +474,7 @@ export class LocalReviewService implements GutterReviewService {
       headOid,
       base: { label: target.base, oid: baseOid, shortOid: shortOid(baseOid) },
       head: { label: target.head, oid: headOid, shortOid: shortOid(headOid) },
+      git: true,
       warnings: [],
     };
   }
@@ -507,6 +551,7 @@ export class LocalReviewService implements GutterReviewService {
       headOid,
       base: { label: cached.baseRef, oid: baseOid, shortOid: shortOid(baseOid) },
       head: { label: cached.headRef || `#${target.number} head`, oid: headOid, shortOid: shortOid(headOid) },
+      git: true,
       pr,
       warnings,
     };
@@ -516,6 +561,7 @@ export class LocalReviewService implements GutterReviewService {
 
   private async computeEntries(resolved: Resolved): Promise<DiffEntry[]> {
     const { repoRoot, baseOid, headOid } = resolved;
+    if (baseOid === null) return [];
     const [{ raw, numstat }, untracked] = await Promise.all([
       diffEntries(repoRoot, baseOid, headOid),
       headOid === null ? untrackedFiles(repoRoot) : Promise.resolve([]),
@@ -612,8 +658,8 @@ export class LocalReviewService implements GutterReviewService {
     }
   }
 
-  private async readOldSide(repoRoot: string, baseOid: string, path: string, entry?: DiffEntry): Promise<SideRead> {
-    if (baseOid === EMPTY_TREE) return ABSENT;
+  private async readOldSide(repoRoot: string, baseOid: string | null, path: string, entry?: DiffEntry): Promise<SideRead> {
+    if (baseOid === null || baseOid === EMPTY_TREE) return ABSENT;
     if (entry?.oldMode === SUBMODULE_MODE) return fromText(`Subproject commit ${entry.oldOid}\n`);
     const spec = entry && !ZERO_OID.test(entry.oldOid) ? entry.oldOid : `${baseOid}:${path}`;
     const blob = await readBlob(repoRoot, spec, MAX_SIDE_BYTES);
@@ -637,7 +683,7 @@ export class LocalReviewService implements GutterReviewService {
       editable: resolved.editable,
       baseOid: resolved.baseOid,
       headOid: resolved.headOid,
-      git: true,
+      git: resolved.git,
       getContent: (path, side) => {
         if (!isValidRelPath(path)) return Promise.resolve(null);
         const key = `${side}\0${path}`;
@@ -652,7 +698,10 @@ export class LocalReviewService implements GutterReviewService {
         }
         return content;
       },
-      inDiff: (path, side) => (side === 'old' ? byOld.has(path) : byNew.has(path)),
+      inDiff: (path, side) => {
+        if (resolved.baseOid === null) return side === 'new';
+        return side === 'old' ? byOld.has(path) : byNew.has(path);
+      },
     };
   }
 
@@ -717,7 +766,7 @@ export class LocalReviewService implements GutterReviewService {
       target: record.target,
       base: resolved.base,
       head: resolved.head,
-      features: { diff: true, viewed: true, git: true },
+      features: { diff: resolved.baseOid !== null, viewed: resolved.baseOid !== null, git: resolved.git },
       ...(resolved.pr ? { pr: resolved.pr } : {}),
       files,
       threads,
@@ -727,6 +776,7 @@ export class LocalReviewService implements GutterReviewService {
 
   async fileDiff(reviewId: string, path: string): Promise<FileDiff> {
     validateRelPath(path);
+    if ((await this.shape(reviewId)).target.kind === 'files') throw new GutterError('INVALID', 'files reviews have no diff; use /api/fs');
     const resolved = await this.resolve(reviewId, false);
     const entries = await this.entriesForFile(resolved, path);
     const entry = entries.find((e) => e.path === path);
@@ -834,7 +884,7 @@ export class LocalReviewService implements GutterReviewService {
   async deleteReview(reviewId: string): Promise<void> {
     await this.serialized(reviewId, async () => {
       const record = await this.readRecord(reviewId);
-      if (record.target.kind !== 'local') {
+      if (record.target.kind === 'range' || record.target.kind === 'pr') {
         const path = worktreePath(this.home, record.repoRoot, reviewId);
         if (existsSync(path)) {
           await withDirLock(this.home, path, () => removeWorktree(this.home, { path, reviewId, repoRoot: record.repoRoot }));
@@ -851,12 +901,12 @@ export class LocalReviewService implements GutterReviewService {
 
   private async shape(reviewId: string): Promise<{ repoRoot: string; target: Target; headRoot: string; editable: boolean }> {
     const shape = this.recordShapes.get(reviewId) ?? (await this.readRecord(reviewId));
-    const local = shape.target.kind === 'local';
+    const inPlace = shape.target.kind === 'local' || shape.target.kind === 'files';
     return {
       repoRoot: shape.repoRoot,
       target: shape.target,
-      headRoot: local ? shape.repoRoot : worktreePath(this.home, shape.repoRoot, reviewId),
-      editable: local,
+      headRoot: inPlace ? shape.repoRoot : worktreePath(this.home, shape.repoRoot, reviewId),
+      editable: inPlace,
     };
   }
 
@@ -897,6 +947,7 @@ export class LocalReviewService implements GutterReviewService {
   async openFile(reviewId: string, absPath: string, extraAllowed: (absPath: string) => boolean): Promise<OpenedFile> {
     if (typeof absPath !== 'string' || !isAbsolute(absPath)) throw new GutterError('INVALID', `path must be absolute: ${absPath}`);
     const policy = await this.readPolicy(reviewId);
+    const filesReview = (await this.shape(reviewId)).target.kind === 'files';
     let real: string;
     try {
       real = await realpath(absPath);
@@ -917,7 +968,7 @@ export class LocalReviewService implements GutterReviewService {
     const base = {
       absPath: resolve(absPath),
       relPath,
-      inReview: relPath !== null && (this.cachedPaths(reviewId)?.has(relPath) ?? false),
+      inReview: relPath !== null && (filesReview || (this.cachedPaths(reviewId)?.has(relPath) ?? false)),
       languageId,
       editable: policy.editable && relPath !== null && !isGitDirPath(relPath),
     };

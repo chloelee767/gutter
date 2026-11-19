@@ -40,7 +40,7 @@ export interface AgentReview {
     repoRoot: string;
     headRoot: string;
     editable: boolean;
-    base: RevInfo;
+    base: RevInfo | null;
     head: RevInfo;
   };
   counts: { open: number; resolved: number };
@@ -66,7 +66,7 @@ export async function buildAgentReview(
   record: ReviewRecord,
   ctx: ReviewContext,
   threads: ResolvedThread[],
-  info: { base: RevInfo; head: RevInfo },
+  info: { base: RevInfo | null; head: RevInfo },
   includeResolved: boolean,
 ): Promise<AgentReview> {
   const shown = threads.filter((t) => includeResolved || t.status === 'open');
@@ -114,7 +114,8 @@ export async function buildAgentReview(
   };
 }
 
-function rev(info: RevInfo): string {
+function rev(info: RevInfo | null): string {
+  if (!info) return 'none';
   return info.shortOid ? `${info.label} (${info.shortOid})` : info.label;
 }
 
