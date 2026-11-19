@@ -244,6 +244,12 @@ describe('add refusal outside the diff', () => {
     expect((await gutter(['add', 'main.go:1', '-m', 'x'])).code).toBe(0);
   });
 
+  it('does not register a review when the add is refused', async () => {
+    expect((await gutter(['add', 'pkg/util.go:1', '-m', 'x'])).code).toBe(1);
+    expect((await gutter(['add', 'missing.md:1', '-m', 'x', '.'])).code).toBe(2);
+    expect(await gutterJson<ReviewSummary[]>(['reviews'])).toEqual([]);
+  });
+
   it('names the diff of other reviews', async () => {
     gitSync(repo, 'commit', '-qam', 'second');
     const { code, stderr } = await gutter(['add', 'pkg/util.go:1', '-m', 'x', 'HEAD~1']);
@@ -318,6 +324,17 @@ describe('files reviews', () => {
     expect(stdout).not.toContain('no longer part of the diff');
     expect(stdout).not.toContain('new side:');
     expect(stdout).toContain('  > 3 │ Ship it.');
+  });
+
+  it('adds to the nearest review of the commented file, not of the target word', async () => {
+    const opened = await gutter(['sub', '--no-open'], { cwd: notes });
+    expect(opened.stderr).toContain(`gutter: files review: ${join(notes, 'sub')}`);
+
+    const added = await gutter(['add', 'sub/x.md:1', '-m', 'hi', '.'], { cwd: notes });
+    expect(added.code, added.stderr).toBe(0);
+    expect(added.stderr).toBe(`gutter: files review: ${join(notes, 'sub')}`);
+    const reviews = await gutterJson<ReviewSummary[]>(['reviews']);
+    expect(reviews.map((r) => [r.repoRoot, r.openThreads])).toEqual([[join(notes, 'sub'), 1]]);
   });
 
   it('refuses the old side', async () => {

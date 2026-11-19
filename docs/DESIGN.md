@@ -187,7 +187,7 @@ gutter reviews rm <id>                   delete a review and its managed worktre
 gutter comments [target] [--all] [--json]   threads with file:line and code context (agent view)
 gutter comments <path>|. [--root D]      a files target: that root's files review filtered to the file/folder; never creates a record
                                          (none covers it: exit 2, "No files review covers <path>; open one with `gutter <path>`")
-gutter add <path>:<line>[-<line>] -m <body> [--side old] [target]   target `.`/path: comment in the files review (creates it if needed)
+gutter add <path>:<line>[-<line>] -m <body> [--side old] [target]   target `.`/path: comment in the files review (creates it if needed; an existing files review nearer the commented file wins; a refused add leaves no new review behind)
 gutter reply <thread-id> -m <body>       (-m - reads stdin)
 gutter resolve <thread-id> [-m <body>] / gutter reopen <thread-id>
 gutter edit <comment-id> -m <body> / gutter rm <thread-id|comment-id>
