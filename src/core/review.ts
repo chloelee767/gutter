@@ -332,7 +332,9 @@ export class LocalReviewService implements GutterReviewService {
     if (!isAbsolute(repoRoot)) throw new GutterError('INVALID', `repoRoot must be absolute: ${repoRoot}`);
     const root = realpathOrSelf(repoRoot);
     if (valid.kind === 'files') {
-      if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new GutterError('INVALID', `not a directory: ${repoRoot}`);
+      const info = statSync(root, { throwIfNoEntry: false });
+      if (!info) throw new GutterError('INVALID', `does not exist: ${repoRoot}`);
+      if (!info.isDirectory()) throw new GutterError('INVALID', `not a directory: ${repoRoot}`);
       assertAllowedFilesRoot(root, realpathOrSelf(this.userHome));
     } else {
       const top = await toplevel(root).then(realpathOrSelf);
@@ -931,7 +933,10 @@ export class LocalReviewService implements GutterReviewService {
   }
 
   async readPolicy(reviewId: string): Promise<ReadPolicy> {
-    const { repoRoot, headRoot, editable } = await this.shape(reviewId);
+    return this.policyFor(await this.shape(reviewId));
+  }
+
+  private async policyFor({ repoRoot, headRoot, editable }: { repoRoot: string; headRoot: string; editable: boolean }): Promise<ReadPolicy> {
     const roots = [realpathOrSelf(headRoot), realpathOrSelf(repoRoot), ...(await this.goRoots())];
     return {
       headRoot,
@@ -946,8 +951,9 @@ export class LocalReviewService implements GutterReviewService {
 
   async openFile(reviewId: string, absPath: string, extraAllowed: (absPath: string) => boolean): Promise<OpenedFile> {
     if (typeof absPath !== 'string' || !isAbsolute(absPath)) throw new GutterError('INVALID', `path must be absolute: ${absPath}`);
-    const policy = await this.readPolicy(reviewId);
-    const filesReview = (await this.shape(reviewId)).target.kind === 'files';
+    const shape = await this.shape(reviewId);
+    const policy = await this.policyFor(shape);
+    const filesReview = shape.target.kind === 'files';
     let real: string;
     try {
       real = await realpath(absPath);

@@ -1,4 +1,4 @@
-import { renameSync, rmSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createCommentService } from './comments.js';
@@ -7,6 +7,7 @@ import { sha256Hex } from './hash.js';
 import { assertAllowedFilesRoot, createReviewService, type LocalReviewService } from './review.js';
 import { createStore } from './store.js';
 import { initRepo, isolateGitConfig, tempDir, writeFiles } from './test-repo.js';
+import { worktreePath } from './worktrees.js';
 
 beforeAll(() => isolateGitConfig());
 
@@ -124,7 +125,10 @@ for (const { name, git, setup } of [
 
     it('deletes only the record', async () => {
       const id = await service.register(root, { kind: 'files' });
+      const unmanaged = worktreePath(gutterHome, root, id);
+      mkdirSync(unmanaged, { recursive: true });
       await service.deleteReview(id);
+      expect(existsSync(unmanaged)).toBe(true);
       expect(await service.list()).toEqual([]);
       expect(await service.context(id).catch((err: GutterError) => err.code)).toBe('NOT_FOUND');
     });
@@ -145,14 +149,21 @@ describe('files review registration', () => {
 
   it('refuses a relative, missing or non-directory root', async () => {
     expect((await rejection(service.register('notes', { kind: 'files' }))).code).toBe('INVALID');
-    expect((await rejection(service.register(join(root, 'missing'), { kind: 'files' }))).code).toBe('INVALID');
-    expect((await rejection(service.register(join(root, 'a.txt'), { kind: 'files' }))).code).toBe('INVALID');
+    expect(await rejection(service.register(join(root, 'missing'), { kind: 'files' }))).toMatchObject({
+      code: 'INVALID',
+      message: `does not exist: ${join(root, 'missing')}`,
+    });
+    expect(await rejection(service.register(join(root, 'a.txt'), { kind: 'files' }))).toMatchObject({
+      code: 'INVALID',
+      message: `not a directory: ${join(root, 'a.txt')}`,
+    });
   });
 
   it('refuses the home directory as a root', async () => {
     writeFiles(userHome, { 'x.md': 'x\n' });
     const err = await rejection(service.register(userHome, { kind: 'files' }));
     expect(err.code).toBe('INVALID');
+    expect(err.message).toContain('your home directory');
   });
 });
 
