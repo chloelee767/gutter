@@ -334,6 +334,14 @@ describe('files review', () => {
     expect((await missing.json()).error.code).toBe('FILE_MISSING');
   });
 
+  it('refuses an asset reached through a symlink into .git', async () => {
+    mkdirSync(join(folder, '.git'));
+    writeFileSync(join(folder, '.git', 'x.png'), png);
+    symlinkSync(join(folder, '.git', 'x.png'), join(folder, 'img', 'g.png'));
+    expect((await api(`/api/reviews/${filesId}/asset?path=img/g.png`)).status).toBe(400);
+    expect((await api(`/api/reviews/${filesId}/asset?path=.git%2Fx.png`)).status).toBe(400);
+  });
+
   it('creates char-range threads', async () => {
     const opened = await openPlan();
     const start = opened.content.indexOf('**it**');

@@ -100,6 +100,15 @@ describe('listDirectory errors', () => {
     await expect(listDirectory(root, 'a.md', false)).rejects.toMatchObject({ code: 'INVALID', message: 'not a directory: a.md' });
   });
 
+  it('refuses to list .git, directly or through a symlink', async () => {
+    mkdirSync(root, { recursive: true });
+    initRepo(root, { 'a.md': 'a' });
+    symlinkSync(join(root, '.git'), join(root, 'gitdir'));
+    await expect(listDirectory(root, '.git', true)).rejects.toMatchObject({ code: 'INVALID' });
+    await expect(listDirectory(root, '.git/refs', true)).rejects.toMatchObject({ code: 'INVALID' });
+    await expect(listDirectory(root, 'gitdir', true)).rejects.toMatchObject({ code: 'INVALID' });
+  });
+
   it('reports a vanished root as NOT_FOUND', async () => {
     await expect(listDirectory(root, '', false)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });

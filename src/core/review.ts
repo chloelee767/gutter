@@ -47,7 +47,7 @@ import {
   untrackedFiles,
 } from './git.js';
 import { cloneRepo, githubRemoteUrls, pickRemote, viewPullRequest, type PullRequestDetails, type RepoRef } from './github.js';
-import { listDirectory, walkFiles } from './tree.js';
+import { isGitDirPath, listDirectory, walkFiles } from './tree.js';
 import { clonesDir, isValidRelPath, validateRelPath } from './paths.js';
 import { assertAllowedFilesRoot, findFilesRoot, gitRepoRoot, isUnder, mainRepoRoot } from './roots.js';
 import { defaultTitle, forcesPath, parseTargetArgs, reviewIdFor, validateTarget } from './targets.js';
@@ -170,11 +170,6 @@ function inGitWorkTree(dir: string): Promise<boolean> {
     () => true,
     () => false,
   );
-}
-
-function isGitDirPath(relPath: string): boolean {
-  // Case-insensitive: `.GIT` is `.git` on macOS and Windows file systems.
-  return relPath.split(/[\\/]/).some((segment) => segment.toLowerCase() === '.git');
 }
 
 export { assertAllowedFilesRoot, validateRelPath };

@@ -2,7 +2,7 @@
 
 import type { Dirent } from 'node:fs';
 import { readdir, realpath, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import type { TreeEntry, TreeListing } from '../shared/types.js';
 import { GutterError } from './contracts.js';
 import { checkIgnored } from './git.js';
@@ -51,6 +51,11 @@ function byDirsThenName(a: TreeEntry, b: TreeEntry): number {
   return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 }
 
+export function isGitDirPath(relPath: string): boolean {
+  // Case-insensitive: `.GIT` is `.git` on macOS and Windows file systems.
+  return relPath.split(/[\\/]/).some((segment) => segment.toLowerCase() === '.git');
+}
+
 /** Lists one directory (`dir` is root-relative, '' for the root). In a git root, ignored entries and `.git` are dropped. */
 export async function listDirectory(root: string, dir: string, git: boolean, cap = 5000): Promise<TreeListing> {
   const realRoot = await realpath(root).catch(() => {
@@ -61,6 +66,7 @@ export async function listDirectory(root: string, dir: string, git: boolean, cap
     throw new GutterError('NOT_FOUND', `no such directory: ${dir}`);
   });
   if (!isUnder(realDir, realRoot)) throw new GutterError('INVALID', `${dir} is outside the review root`);
+  if (isGitDirPath(relative(realRoot, realDir))) throw new GutterError('INVALID', `listing ${dir} is not allowed (inside .git)`);
   if (!(await stat(realDir)).isDirectory()) throw new GutterError('INVALID', `not a directory: ${dir}`);
 
   const dirents = await readdir(absDir, { withFileTypes: true });
