@@ -16,6 +16,7 @@ import {
   toggleViewedAndAdvance,
 } from './actions';
 import { editors } from './editors.svelte';
+import { hasDiff } from './features';
 import { settings } from './settings.svelte';
 import { IS_MAC } from './shortcuts';
 import { app } from './state.svelte';
@@ -30,6 +31,9 @@ export interface Command {
 }
 
 const onOff = (v: boolean) => (v ? 'on' : 'off');
+
+/** Hidden in files reviews (no diff, no viewed state). */
+const DIFF_ONLY = new Set(['diff-mode', 'whitespace', 'unchanged', 'viewed', 'next-unviewed', 'next-change', 'prev-change']);
 
 export function commands(): Command[] {
   const list: Command[] = [
@@ -67,7 +71,7 @@ export function commands(): Command[] {
     const url = app.review.pr.url;
     list.push({ id: 'github', label: 'Open PR on GitHub', run: () => window.open(url, '_blank', 'noopener') });
   }
-  return list;
+  return hasDiff(app.review) ? list : list.filter((c) => !DIFF_ONLY.has(c.id));
 }
 
 function runEditorAction(id: string): void {

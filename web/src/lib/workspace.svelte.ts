@@ -32,6 +32,8 @@ export const workspace = $state({
   paletteOpen: false,
   paletteInitial: '',
   helpOpen: false,
+  /** Files review: folder the tree expands to (`#d=<dir>` from the CLI), relative to the root. */
+  treeRevealDir: null as string | null,
   /** The file tree takes focus once it is mounted (it may be opening with the sidebar). */
   treeFocusPending: false,
   conflict: null as ConflictState | null,

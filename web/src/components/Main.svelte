@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { back, copyText, forward, nextFile } from '../lib/actions';
   import { editors } from '../lib/editors.svelte';
+  import { hasDiff } from '../lib/features';
   import { findEntry, setViewed } from '../lib/files';
   import { statusLetter, statusWord } from '../lib/format';
   import { formatPathLabel, labelPath } from '../lib/paths';
@@ -10,6 +11,7 @@
   import { app } from '../lib/state.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import Icon from './Icon.svelte';
+  import Overview from './Overview.svelte';
 
   let { onready }: { onready: () => void } = $props();
 
@@ -17,6 +19,8 @@
   let codeHost: HTMLDivElement;
 
   const view = $derived(workspace.view);
+  const diffReview = $derived(hasDiff(app.review));
+  const fileStep = $derived(diffReview ? 'file' : 'file with comments');
   const entry = $derived(workspace.currentPath ? findEntry(workspace.currentPath, app.review) : null);
   const dirty = $derived(!!(workspace.currentHeadUri && workspace.dirty[workspace.currentHeadUri]));
   const diskChanged = $derived(!!(workspace.currentHeadUri && workspace.diskChanged[workspace.currentHeadUri]));
@@ -80,7 +84,7 @@
           {#if fsLabel.prefix}<span class="prefix">{fsLabel.prefix}/</span>{/if}<span class="dir">{dirName(fsLabel.rest)}</span><span class="base">{baseName(fsLabel.rest)}</span>
         </button>
         {#if dirty}<span class="dirty" title="Unsaved changes">●</span>{/if}
-        <span class="chip">{opened.relPath ? 'not in diff' : 'outside the review'}</span>
+        {#if !opened.relPath}<span class="chip">outside the review</span>{:else if diffReview}<span class="chip">not in diff</span>{/if}
       {:else if view.kind === 'loading' || view.kind === 'error'}
         <span class="path static">{view.loc.kind === 'review-file' ? view.loc.path : formatPathLabel(labelPath(view.loc.absPath, { headRoot: app.review?.headRoot }))}</span>
       {/if}
@@ -96,8 +100,8 @@
         </label>
       {/if}
       <div class="nav">
-        <button class="icon-btn" onclick={() => nextFile(-1)} title={`Previous file (${formatKeys('Alt+K')})`} aria-label="Previous file"><Icon name="up" /></button>
-        <button class="icon-btn" onclick={() => nextFile(1)} title={`Next file (${formatKeys('Alt+J')})`} aria-label="Next file"><Icon name="down" /></button>
+        <button class="icon-btn" onclick={() => nextFile(-1)} title={`Previous ${fileStep} (${formatKeys('Alt+K')})`} aria-label={`Previous ${fileStep}`}><Icon name="up" /></button>
+        <button class="icon-btn" onclick={() => nextFile(1)} title={`Next ${fileStep} (${formatKeys('Alt+J')})`} aria-label={`Next ${fileStep}`}><Icon name="down" /></button>
       </div>
     </div>
   {/if}
@@ -138,6 +142,8 @@
       </div>
     {:else if view.kind === 'loading'}
       <div class="overlay soft"><div class="muted">Loading…</div></div>
+    {:else if view.kind === 'empty' && !diffReview}
+      <div class="overlay scroll"><Overview /></div>
     {:else if view.kind === 'empty'}
       <div class="overlay">
         <div class="placeholder">
@@ -301,6 +307,10 @@
     display: grid;
     place-items: center;
     background: var(--bg);
+  }
+  .overlay.scroll {
+    display: block;
+    overflow: auto;
   }
   .overlay.soft {
     background: color-mix(in srgb, var(--bg) 70%, transparent);

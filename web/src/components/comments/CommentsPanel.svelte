@@ -4,6 +4,7 @@
   import { firstLine, plural, relativeTime, threadLineLabel } from '../../lib/comments/format';
   import { FILTERS, filterCounts, groupThreads, type ThreadFilter } from '../../lib/comments/panel';
   import { addCommentKeys, clock } from '../../lib/comments/ui.svelte';
+  import { hasDiff } from '../../lib/features';
   import { app, openLocation } from '../../lib/state.svelte';
 
   const FILTER_KEY = 'gutter:comments-filter';
@@ -29,7 +30,7 @@
 
   const threads = $derived(app.review?.threads ?? []);
   const counts = $derived(filterCounts(threads));
-  const groups = $derived(groupThreads(threads, app.review?.files ?? [], filter));
+  const groups = $derived(groupThreads(threads, app.review?.files ?? [], filter, { diff: hasDiff(app.review) }));
   const firstNotInDiff = $derived(groups.findIndex((g) => !g.inDiff));
 
   let list = $state<HTMLElement>();

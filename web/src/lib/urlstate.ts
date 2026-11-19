@@ -1,5 +1,8 @@
-// URL <-> app state: routes ("/", "/r/<id>") and the location hash ("#f=<path>&l=<line>" or "#a=<abs>&l=<line>").
+// URL <-> app state: routes ("/", "/r/<id>") and the location hash ("#f=<path>&l=<line>", "#a=<abs>&l=<line>", or
+// "#d=<dir>": a folder of a files review, only used to expand the tree).
 import type { Location } from './state.svelte';
+
+export type HashLocation = Location | { kind: 'dir'; path: string };
 
 export type Route = { kind: 'landing' } | { kind: 'review'; id: string } | { kind: 'unknown' };
 
@@ -20,7 +23,8 @@ function positiveInt(value: string | undefined): number | undefined {
   return Number.isInteger(n) && n > 0 ? n : undefined;
 }
 
-export function formatHash(loc: Location): string {
+export function formatHash(loc: HashLocation): string {
+  if (loc.kind === 'dir') return `#d=${encodePath(loc.path)}`;
   const parts: string[] = [];
   if (loc.kind === 'review-file') {
     parts.push(`f=${encodePath(loc.path)}`);
@@ -33,7 +37,7 @@ export function formatHash(loc: Location): string {
   return `#${parts.join('&')}`;
 }
 
-export function parseHash(hash: string): Location | null {
+export function parseHash(hash: string): HashLocation | null {
   const raw = hash.startsWith('#') ? hash.slice(1) : hash;
   if (!raw) return null;
   const params = new Map<string, string>();
@@ -56,6 +60,8 @@ export function parseHash(hash: string): Location | null {
     if (thread) loc.threadId = thread;
     return loc;
   }
+  const dir = params.get('d');
+  if (dir) return { kind: 'dir', path: dir };
   const abs = params.get('a');
   if (abs && abs.startsWith('/')) {
     const loc: Location = { kind: 'file', absPath: abs };

@@ -42,3 +42,16 @@ describe('hash state', () => {
     expect(parseHash('#f=a.go&l=-3')).toEqual({ kind: 'review-file', path: 'a.go' });
   });
 });
+
+describe('files review hashes', () => {
+  it('parses a folder location', () => {
+    expect(parseHash('#d=docs%2Fsub')).toEqual({ kind: 'dir', path: 'docs/sub' });
+    expect(parseHash(formatHash({ kind: 'dir', path: 'my notes/sub' }))).toEqual({ kind: 'dir', path: 'my notes/sub' });
+    expect(formatHash({ kind: 'dir', path: 'my notes/sub' })).toBe('#d=my%20notes/sub');
+  });
+
+  it('round-trips a path with spaces', () => {
+    expect(parseHash('#f=my%20notes/plan%20v2.md')).toEqual({ kind: 'review-file', path: 'my notes/plan v2.md' });
+    expect(formatHash({ kind: 'review-file', path: 'my notes/plan v2.md' })).toBe('#f=my%20notes/plan%20v2.md');
+  });
+});

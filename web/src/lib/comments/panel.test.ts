@@ -44,3 +44,18 @@ describe('groupThreads', () => {
     expect(groups.map((g) => g.path)).toEqual(['a/new.go']);
   });
 });
+
+describe('groupThreads in a files review', () => {
+  it('groups by path, all in the review, sorted by path', () => {
+    const fileThreads = [
+      thread('t-z', { path: 'z.md' }),
+      thread('t-a2', { path: 'my notes/a.md', resolution: { startLine: 7, endLine: 7 } }),
+      thread('t-a1', { path: 'my notes/a.md', resolution: { startLine: 2, endLine: 2 } }),
+    ];
+    const groups = groupThreads(fileThreads, [], 'all', { diff: false });
+    expect(groups.map((g) => [g.path, g.inDiff, g.threads.map((t) => t.id)])).toEqual([
+      ['my notes/a.md', true, ['t-a1', 't-a2']],
+      ['z.md', true, ['t-z']],
+    ]);
+  });
+});

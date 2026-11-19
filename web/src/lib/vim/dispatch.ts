@@ -2,8 +2,10 @@
 // and installs the listeners vim needs outside handle(): Esc after Monaco, focus rules, selection -> VISUAL.
 import { back, forward, markUnviewed, openPalette, setHideUnchanged } from '../actions';
 import { editors } from '../editors.svelte';
+import { hasDiff, NO_DIFF_NOTICE } from '../features';
 import { monaco } from '../monaco';
 import { settings } from '../settings.svelte';
+import { app } from '../state.svelte';
 import { IS_MAC } from '../shortcuts';
 import { pushToast, pushToastThrottled } from '../toasts.svelte';
 import { workspace, type MainView } from '../workspace.svelte';
@@ -166,10 +168,9 @@ async function route(command: VimCommand, count: number | null, target: KeyTarge
       openPalette(':');
       return;
     case 'showUnchanged':
-      setHideUnchanged(false);
-      return;
     case 'hideUnchanged':
-      setHideUnchanged(true);
+      if (hasDiff(app.review)) setHideUnchanged(command === 'hideUnchanged');
+      else pushToast(NO_DIFF_NOTICE);
       return;
     case 'nextHunk':
     case 'prevHunk':

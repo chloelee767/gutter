@@ -8,6 +8,7 @@
   import { saveWithFeedback } from '../lib/actions';
   import { commands, type Command } from '../lib/commands';
   import { editors } from '../lib/editors.svelte';
+  import { hasDiff } from '../lib/features';
   import { statusLetter } from '../lib/format';
   import { fuzzyFilter, highlightSegments, rankSymbols } from '../lib/fuzzy';
   import { documentSymbols, workspaceSymbols, type WorkspaceSymbol } from '../lib/lsp';
@@ -174,7 +175,7 @@
     const review = app.review!;
     switch (item.kind) {
       case 'file':
-        if (item.entry) navigate({ kind: 'review-file', path: item.path });
+        if (item.entry || !hasDiff(review)) navigate({ kind: 'review-file', path: item.path });
         else navigate({ kind: 'file', absPath: `${review.headRoot.replace(/\/$/, '')}/${item.path}` });
         break;
       case 'command':

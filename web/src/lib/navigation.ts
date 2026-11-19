@@ -8,6 +8,8 @@ import { monaco } from './monaco';
 import { app, setNavigator, type Location } from './state.svelte';
 import { formatHash, parseHash } from './urlstate';
 import { workspace } from './workspace.svelte';
+import { api } from './api';
+import { hasDiff, readmeOf } from './features';
 import { findEntry, firstFile } from './files';
 
 interface Entry {
@@ -207,7 +209,8 @@ function onPopState(e: PopStateEvent): void {
     return;
   }
   const loc = parseHash(window.location.hash);
-  if (loc) adopt(loc);
+  if (loc?.kind === 'dir') workspace.treeRevealDir = loc.path;
+  else if (loc) adopt(loc);
 }
 
 /** Mouse back/forward buttons: browsers that don't navigate natively get it from us (no double jump). */
@@ -238,6 +241,7 @@ function locationForUri(uri: monaco.Uri, pos: monaco.IPosition | undefined): Loc
   const root = review.headRoot.endsWith('/') ? review.headRoot : review.headRoot + '/';
   if (abs.startsWith(root)) {
     const rel = abs.slice(root.length);
+    if (!hasDiff(review)) return { kind: 'review-file', path: rel, line, column };
     const entry = review.files.find((f) => f.path === rel && f.status !== 'deleted');
     if (entry) return { kind: 'review-file', path: rel, line, column };
   }
@@ -249,6 +253,20 @@ export function navigateToUri(uri: monaco.Uri, pos?: monaco.IPosition): boolean 
   const loc = locationForUri(uri, pos);
   if (loc) void navigate(loc);
   return !!loc;
+}
+
+/** Files review without a location: the root README if there is one, else Main keeps showing the overview. */
+async function openRootReadme(): Promise<void> {
+  const review = app.review;
+  if (!review) return;
+  let readme: string | null = null;
+  try {
+    readme = readmeOf((await api.tree(review.id, '')).entries);
+  } catch {
+    return;
+  }
+  // The user may have opened something meanwhile.
+  if (readme && !history.current && app.review?.id === review.id) adopt({ kind: 'review-file', path: readme });
 }
 
 let installed = false;
@@ -274,15 +292,19 @@ export function initNavigation(): () => void {
       });
   installed = true;
 
-  const initial = parseHash(window.location.hash);
+  const hashed = parseHash(window.location.hash);
+  if (hashed?.kind === 'dir') workspace.treeRevealDir = hashed.path;
+  const initial = hashed?.kind === 'dir' ? null : hashed;
   if (restorePersisted()) {
     // Reload: keep the history; the hash holds the latest position of the current entry.
     const current = history.current!;
     const loc = initial && sameFile(initial, current.value.loc) ? initial : current.value.loc;
     syncFlags();
     void editors.show(loc);
-  } else if (initial && (initial.kind === 'file' || findEntry(initial.path))) {
+  } else if (initial && (initial.kind === 'file' || !hasDiff(app.review) || findEntry(initial.path))) {
     adopt(initial);
+  } else if (!hasDiff(app.review)) {
+    void openRootReadme();
   } else {
     const first = firstFile();
     if (first) adopt({ kind: 'review-file', path: first.path });

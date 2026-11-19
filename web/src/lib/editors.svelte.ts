@@ -4,6 +4,7 @@ import { tick } from 'svelte';
 import type { FileDiff, FileEntry, OpenedFile, ReviewView } from '../../../src/shared/types';
 import { api, ApiRequestError } from './api';
 import { attachComments, type AttachOptions, type CommentsAttachment } from './comments';
+import { hasDiff } from './features';
 import { findEntry } from './files';
 import { linkBaseModel, lspDidClose, lspDidSave, scheduleDidChange } from './lsp';
 import { oldLineToModifiedAnchor } from './linemap';
@@ -434,10 +435,17 @@ class EditorController {
     return file;
   }
 
-  /** Redirects: a review path not in the diff opens from disk; an on-disk file that is in the diff opens as its diff. */
+  /**
+   * Redirects: a review path not in the diff opens from disk; an on-disk file that is in the diff opens as its diff.
+   * Files reviews (no diff): every file under the root is a review file (opened from disk, see show).
+   */
   private resolve(loc: Location, opts: ShowOptions = {}): { loc: Location; opts: ShowOptions } {
     const review = app.review;
     if (!review) return { loc, opts };
+    if (!hasDiff(review)) {
+      const rel = loc.kind === 'file' ? relativeToHead(review, loc.absPath) : null;
+      return rel ? { loc: { kind: 'review-file', path: rel, line: loc.line, column: loc.column }, opts } : { loc, opts };
+    }
     if (loc.kind === 'review-file' && !findEntry(loc.path, review)) {
       return {
         loc: { kind: 'file', absPath: joinPath(review.headRoot, loc.path), line: loc.line, column: loc.column },
@@ -491,8 +499,9 @@ class EditorController {
           if (token === this.seq) workspace.view = { kind: 'loading', loc };
         }, 150);
     try {
-      if (loc.kind === 'review-file') await this.showReviewFile(loc, token, opts);
-      else await this.showFsFile(loc, token, opts);
+      if (loc.kind === 'file') await this.showFsFile(loc, loc.absPath, token, opts);
+      else if (hasDiff(app.review)) await this.showReviewFile(loc, token, opts);
+      else await this.showFsFile(loc, joinPath(app.review.headRoot, loc.path), token, opts);
     } catch (err) {
       if (token !== this.seq) return;
       const notFound = err instanceof ApiRequestError && (err.code === 'NOT_FOUND' || err.code === 'FILE_MISSING');
@@ -610,9 +619,11 @@ class EditorController {
     this.reveal(loc, opts, key);
   }
 
-  private async showFsFile(loc: Extract<Location, { kind: 'file' }>, token: number, opts: ShowOptions): Promise<void> {
+  /** A file from disk: `loc` is a plain file, or a files review's file (no diff) at `absPath`. */
+  private async showFsFile(loc: Location, absPath: string, token: number, opts: ShowOptions): Promise<void> {
     const review = app.review!;
-    const existing = getEntry(headUri(loc.absPath));
+    const key = this.keyOf(loc);
+    const existing = getEntry(headUri(absPath));
     let opened: OpenedFile;
     let entry: ModelEntry;
     const reused = !!existing && !opts.reload && !existing.model.isDisposed();
@@ -620,8 +631,8 @@ class EditorController {
       // Model prefetched for a peek widget (or visited before): reuse it, but fetch metadata for the breadcrumb.
       entry = existing;
       opened = {
-        absPath: loc.absPath,
-        relPath: relativeToHead(review, loc.absPath),
+        absPath,
+        relPath: relativeToHead(review, absPath),
         inReview: false,
         content: '',
         hash: existing.diskHash ?? '',
@@ -630,18 +641,17 @@ class EditorController {
         tooLarge: false,
       };
     } else {
-      opened = await api.openFs(review.id, loc.absPath);
+      opened = await api.openFs(review.id, absPath);
       if (token !== this.seq) return;
       if (opened.tooLarge) {
-        workspace.view = { kind: 'placeholder', loc, file: null, title: 'File too large to display', detail: loc.absPath };
-        this.clearShown(`a:${loc.absPath}`, loc, null);
+        workspace.view = { kind: 'placeholder', loc, file: null, title: 'File too large to display', detail: absPath };
+        this.clearShown(key, loc, null);
         this.shownView = workspace.view;
         return;
       }
-      entry = ensureHeadModel(loc.absPath, opened.content, opened.hash, languageFor(loc.absPath, opened.languageId), opened.editable);
+      entry = ensureHeadModel(absPath, opened.content, opened.hash, languageFor(absPath, opened.languageId), opened.editable);
       opened = { ...opened, content: '' }; // don't keep a second copy of big files in state
     }
-    const key = `a:${loc.absPath}`;
     const view: MainView = { kind: 'single', loc, file: null, opened, side: 'new', notice: null };
     workspace.view = view;
     await tick();
@@ -806,7 +816,7 @@ class EditorController {
         : paths.map((rel) => getEntry(headUri(joinPath(review.headRoot, rel)))).filter((e): e is ModelEntry => !!e);
     for (const entry of entries) {
       const shown = this.shown?.head === entry;
-      if (shown && this.shown?.loc.kind === 'review-file') continue;
+      if (shown && this.shown?.file) continue; // a review file shown from its diff: reloaded by the review refetch
       if (shown || isDirty(entry)) void this.revalidate(entry);
       else dropIfIdle(entry.model.uri);
     }
