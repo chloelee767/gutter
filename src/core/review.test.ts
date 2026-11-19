@@ -361,6 +361,25 @@ describe('ranges', () => {
     expect((await rejection(service.deleteReview(id))).code).toBe('NOT_FOUND');
   });
 
+  it('keeps a review that has threads when asked to delete it only without threads', async () => {
+    const id = await register(['main..topic']);
+    const ctx = await service.context(id);
+    await createCommentService(createStore({ home })).createThread(ctx, {
+      path: 'a.txt', side: 'new', startLine: 1, endLine: 1, contentHash: sha256Hex('a2\n'), body: 'keep me', author: 'a',
+    });
+    expect(await service.deleteReview(id, { onlyWithoutThreads: true })).toBe(false);
+    expect((await createStore({ home }).read(id))?.threads).toHaveLength(1);
+    expect(existsSync(ctx.headRoot)).toBe(true);
+  });
+
+  it('deletes a review without threads when asked to delete it only without threads', async () => {
+    const id = await register(['main..topic']);
+    const { headRoot } = await service.view(id);
+    expect(await service.deleteReview(id, { onlyWithoutThreads: true })).toBe(true);
+    expect(await createStore({ home }).read(id)).toBeNull();
+    expect(existsSync(headRoot)).toBe(false);
+  });
+
   it('deletes a local review without touching the working tree', async () => {
     const id = await register();
     await service.view(id);

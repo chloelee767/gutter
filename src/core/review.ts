@@ -901,19 +901,22 @@ export class LocalReviewService implements GutterReviewService {
     });
   }
 
-  async deleteReview(reviewId: string): Promise<void> {
-    await this.serialized(reviewId, async () => {
+  async deleteReview(reviewId: string, opts: { onlyWithoutThreads?: boolean } = {}): Promise<boolean> {
+    return this.serialized(reviewId, async () => {
       const record = await this.readRecord(reviewId);
+      // The record goes first so the thread check and the removal share the store's lock; a worktree left behind
+      // by a failed removal has no review and `gutter worktrees --prune` removes it.
+      if (!(await this.store.remove(reviewId, opts))) return false;
+      this.entryCache.delete(reviewId);
+      this.recordShapes.delete(reviewId);
+      this.prLoaded.delete(reviewId);
       if (record.target.kind === 'range' || record.target.kind === 'pr') {
         const path = worktreePath(this.home, record.repoRoot, reviewId);
         if (existsSync(path)) {
           await withDirLock(this.home, path, () => removeWorktree(this.home, { path, reviewId, repoRoot: record.repoRoot }));
         }
       }
-      await this.store.remove(reviewId);
-      this.entryCache.delete(reviewId);
-      this.recordShapes.delete(reviewId);
-      this.prLoaded.delete(reviewId);
+      return true;
     });
   }
 

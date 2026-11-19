@@ -156,11 +156,14 @@ export class FileReviewStore implements ReviewStore {
     });
   }
 
-  async remove(reviewId: string): Promise<void> {
+  async remove(reviewId: string, opts: { onlyWithoutThreads?: boolean } = {}): Promise<boolean> {
     const file = this.reviewFile(reviewId);
-    await withLock(this.lockFile(reviewId), () => {
-      if (!existsSync(file)) throw new GutterError('NOT_FOUND', `review ${reviewId} not found`);
+    return withLock(this.lockFile(reviewId), () => {
+      const existing = this.readRecordFile(file);
+      if (!existing) throw new GutterError('NOT_FOUND', `review ${reviewId} not found`);
+      if (opts.onlyWithoutThreads && existing.threads.length > 0) return false;
       rmSync(file);
+      return true;
     });
   }
 

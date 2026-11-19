@@ -301,9 +301,10 @@ export function buildProgram(io: CliIO): Command {
       const loc = parseLocation(location);
       const text = (await body(opts.body))!;
       const { id, created } = await registerReview(core, target, { review: opts.review, root: opts.root, side: opts.side, commentedPath: loc.path });
-      // A refused add leaves no trace: the review needs to exist to be resolved, so one made here is removed again.
+      // A refused add leaves no trace: the review needs to exist to be resolved, so one made here is removed again,
+      // unless someone commented on it meanwhile (e.g. in the browser while a PR was being fetched).
       const thread = await addThread(core, id, location, loc, text, opts).catch(async (err: unknown) => {
-        if (created) await core.reviews.deleteReview(id).catch(() => {});
+        if (created) await core.reviews.deleteReview(id, { onlyWithoutThreads: true }).catch(() => {});
         throw err;
       });
       if (opts.json) printJson(thread);
