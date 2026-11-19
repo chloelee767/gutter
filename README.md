@@ -1,6 +1,6 @@
 # gutter
 
-Review git diffs and GitHub PRs locally in the browser -- with inline comment threads and IDE-grade code navigation (go to definition, references, hover, implementations, symbols) powered by language servers. Go (gopls) is the first-class language; TypeScript, Python, Rust, C/C++ and Java work when their language servers are installed.
+Review git diffs and GitHub PRs locally in the browser, with inline comment threads and IDE-grade code navigation (go to definition, references, hover, implementations, symbols) powered by language servers.
 
 Everything runs on your machine: a small local server (127.0.0.1 only) plus a CLI. Comments live in `~/.gutter`, never in your repo.
 
