@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { gitSync, initRepo, isolateGitConfig, tempDir } from '../core/test-repo.js';
+import { commitAll, gitSync, initRepo, isolateGitConfig, tempDir, writeFiles } from '../core/test-repo.js';
 import { classifyChange, watchTree, type TreeWatcher } from './watch.js';
 
 beforeAll(() => isolateGitConfig());
@@ -55,15 +55,32 @@ describe('watchTree', () => {
   let pending: ((paths: string[] | null) => void)[] = [];
   const onChange = (paths: string[] | null) => pending.shift()?.(paths);
 
+  /** Resolves once a reported change includes `path`; earlier batches (e.g. its parent dir) are skipped. */
+  async function changeIncluding(path: string): Promise<void> {
+    while (!(await nextChange())?.includes(path));
+  }
+
   it.each([false, true])('reports changed paths (forcePoll=%s)', async (forcePoll) => {
     pending = [];
     watcher = watchTree(dir, onChange, { debounceMs: 30, pollMs: 50, forcePoll });
     expect(watcher.mode).toBe(forcePoll ? 'poll' : 'watch');
     await new Promise((r) => setTimeout(r, 200));
-    const change = nextChange();
+    const change = changeIncluding('sub dir/new file.txt');
     mkdirSync(join(dir, 'sub dir'));
     writeFileSync(join(dir, 'sub dir', 'new file.txt'), 'x\n');
-    expect(await change).toContain('sub dir/new file.txt');
+    await change;
+  });
+
+  it('reports paths relative to a root that is a subfolder of the repo when polling', async () => {
+    pending = [];
+    writeFiles(dir, { 'sub/b.txt': 'b\n' });
+    commitAll(dir, 'add sub');
+    watcher = watchTree(join(dir, 'sub'), onChange, { debounceMs: 30, pollMs: 50, forcePoll: true });
+    await new Promise((r) => setTimeout(r, 200));
+    const change = nextChange();
+    writeFileSync(join(dir, 'a.txt'), 'outside the root\n');
+    writeFileSync(join(dir, 'sub', 'b.txt'), 'changed\n');
+    expect(await change).toEqual(['b.txt']);
   });
 
   it('reports a moved HEAD as a global change when polling', async () => {

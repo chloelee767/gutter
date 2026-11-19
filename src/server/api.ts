@@ -166,7 +166,9 @@ const routes: Route[] = [
     handler: async ({ url, ctx }) => {
       const reviewId = query(url, 'review');
       const opened = await ctx.reviews.openFile(reviewId, query(url, 'path'), (abs) => ctx.hub.isAllowed(reviewId, abs));
-      if (opened.relPath !== null) ctx.events.fileServed(await ctx.reviews.headRootOf(reviewId), opened.relPath);
+      if (opened.relPath !== null && !(await ctx.reviews.isGit(reviewId))) {
+        ctx.events.fileServed(await ctx.reviews.headRootOf(reviewId), opened.relPath);
+      }
       return opened;
     },
   },

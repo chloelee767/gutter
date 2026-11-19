@@ -60,8 +60,9 @@ describe.skipIf(!goplsFound)('LSP through a files review (non-git folder)', () =
   }, 90_000);
 
   it('answers hover', async () => {
+    const first = lsp('textDocument/hover', onNew());
     await waitForState(hub, folder, 'go', 'ready');
-    const { result } = await lsp('textDocument/hover', onNew());
+    const { result } = await first;
     const contents = (result as { contents: { value: string } }).contents;
     expect(contents.value).toContain('New');
   }, 90_000);

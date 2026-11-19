@@ -97,7 +97,15 @@ async function openEvents(path: string) {
     }
   }
 
-  return { next, close: () => controller.abort() };
+  /** Next `files` event that includes `path`; fs.watch may report other batches first (e.g. under load). */
+  async function nextFilesWith(path: string): Promise<{ type: 'files'; paths: string[] }> {
+    for (;;) {
+      const event = (await next('files')) as { type: 'files'; paths: string[] };
+      if (event.paths.includes(path)) return event;
+    }
+  }
+
+  return { next, nextFilesWith, close: () => controller.abort() };
 }
 
 describe('security checks', () => {
@@ -361,7 +369,7 @@ describe('files review', () => {
     try {
       await new Promise((r) => setTimeout(r, 200)); // let the watcher start
       writeFileSync(join(folder, 'docs', 'a.md'), 'changed\n');
-      expect(await events.next('files')).toEqual({ type: 'files', paths: ['docs/a.md'] });
+      expect(await events.nextFilesWith('docs/a.md')).toEqual({ type: 'files', paths: ['docs/a.md'] });
     } finally {
       events.close();
     }
@@ -395,7 +403,7 @@ describe('events', () => {
     try {
       await new Promise((r) => setTimeout(r, 200)); // let the watcher start
       writeFileSync(join(repo, 'notes.txt'), 'changed\n');
-      expect(await events.next('files')).toEqual({ type: 'files', paths: ['notes.txt'] });
+      expect(await events.nextFilesWith('notes.txt')).toEqual({ type: 'files', paths: ['notes.txt'] });
     } finally {
       events.close();
     }

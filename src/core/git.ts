@@ -230,6 +230,19 @@ export async function untrackedFiles(repo: string): Promise<string[]> {
   return splitNul(out).filter((p) => !p.endsWith('/'));
 }
 
+/**
+ * `git status` entries (changed, deleted, untracked) under `dir`, with paths relative to `dir`:
+ * porcelain paths are relative to the repo root, which differs when `dir` is a subfolder.
+ */
+export async function statusUnder(dir: string): Promise<{ xy: string; path: string }[]> {
+  const [status, prefix] = await Promise.all([
+    git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames', '--', '.']),
+    git(dir, ['rev-parse', '--show-prefix']),
+  ]);
+  const strip = prefix.trim();
+  return splitNul(status).map((entry) => ({ xy: entry.slice(0, 2), path: entry.slice(3 + strip.length) }));
+}
+
 /** Tracked + untracked-not-ignored files of a work tree. */
 export async function allWorkTreeFiles(root: string): Promise<string[]> {
   const out = await git(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z']);

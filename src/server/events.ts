@@ -4,7 +4,7 @@ import { readFileSync, unwatchFile, watchFile, type Stats } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { LspHub } from '../core/contracts.js';
-import { gitRaw, splitNul } from '../core/git.js';
+import { gitRaw, splitNul, statusUnder } from '../core/git.js';
 import { sha256Hex } from '../core/hash.js';
 import { reviewFile } from '../core/paths.js';
 import type { GutterReviewService } from '../core/review.js';
@@ -34,16 +34,11 @@ function threadSignature(file: string): string | null {
   }
 }
 
-/** HEAD oid and the repo-relative paths that differ from it (modified, deleted, untracked). */
+/** HEAD oid and the root-relative paths that differ from it (modified, deleted, untracked). */
 async function gitState(headRoot: string): Promise<{ head: string | null; dirty: string[] } | null> {
   try {
-    const [status, head] = await Promise.all([
-      gitRaw(headRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames']),
-      gitRaw(headRoot, ['rev-parse', '--verify', '-q', 'HEAD']),
-    ]);
-    if (status.code !== 0) return null;
-    const dirty = splitNul(status.stdout.toString('utf8')).map((entry) => entry.slice(3));
-    return { head: head.code === 0 ? head.stdout.toString('utf8').trim() : null, dirty };
+    const [entries, head] = await Promise.all([statusUnder(headRoot), gitRaw(headRoot, ['rev-parse', '--verify', '-q', 'HEAD'])]);
+    return { head: head.code === 0 ? head.stdout.toString('utf8').trim() : null, dirty: entries.map((e) => e.path) };
   } catch {
     return null;
   }
@@ -118,7 +113,7 @@ export class EventHub {
     if (channel) this.checkThreads(channel);
   }
 
-  /** A file under `headRoot` was served to a client (`/api/fs`). */
+  /** A file under a non-git `headRoot` was served to a client (`/api/fs`). */
   fileServed(headRoot: string, relPath: string): void {
     let paths = this.served.get(headRoot);
     if (!paths) this.served.set(headRoot, (paths = new Set()));
@@ -217,7 +212,7 @@ export class EventHub {
       if (!state) return;
       const paths = new Set([...root.touched, ...state.dirty]);
       if (root.head && state.head && root.head !== state.head) {
-        const diff = await gitRaw(headRoot, ['diff', '--name-only', '--no-renames', '-z', root.head, state.head]);
+        const diff = await gitRaw(headRoot, ['diff', '--name-only', '--relative', '--no-renames', '-z', root.head, state.head]);
         if (diff.code === 0) for (const p of splitNul(diff.stdout.toString('utf8'))) paths.add(p);
       }
       root.head = state.head;

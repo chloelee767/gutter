@@ -2,7 +2,7 @@
 
 import { existsSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { join, sep } from 'node:path';
-import { gitRaw, splitNul } from '../core/git.js';
+import { gitRaw, statusUnder } from '../core/git.js';
 import { isJunkPath } from '../core/tree.js';
 
 export interface WatchOptions {
@@ -150,15 +150,8 @@ async function trackedSnapshot(root: string, paths: string[]): Promise<Map<strin
 
 /** path -> "mtime:size" for every changed/untracked file, plus "\0HEAD" -> HEAD oid. */
 async function pollSnapshot(root: string): Promise<Map<string, string>> {
-  const [status, head] = await Promise.all([
-    gitRaw(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames']),
-    gitRaw(root, ['rev-parse', 'HEAD']),
-  ]);
-  if (status.code !== 0) throw new Error(status.stderr);
+  const [entries, head] = await Promise.all([statusUnder(root), gitRaw(root, ['rev-parse', 'HEAD'])]);
   const snapshot = new Map<string, string>([['\0HEAD', head.stdout.toString('utf8').trim()]]);
-  for (const entry of splitNul(status.stdout.toString('utf8'))) {
-    const path = entry.slice(3);
-    snapshot.set(path, `${entry.slice(0, 2)}:${fileSignature(join(root, path))}`);
-  }
+  for (const { xy, path } of entries) snapshot.set(path, `${xy}:${fileSignature(join(root, path))}`);
   return snapshot;
 }

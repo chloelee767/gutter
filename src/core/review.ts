@@ -1029,7 +1029,9 @@ export class LocalReviewService implements GutterReviewService {
       throw new GutterError('FILE_MISSING', `file not found: ${path}`);
     }
     if (!isUnder(real, realHead) || isGitDirPath(relative(realHead, real))) throw refused();
-    const info = await stat(real);
+    const info = await stat(real).catch(() => {
+      throw new GutterError('FILE_MISSING', `file not found: ${path}`);
+    });
     if (!info.isFile()) throw new GutterError('INVALID', `not a regular file: ${path}`);
     if (info.size > MAX_SIDE_BYTES) throw new GutterError('INVALID', `${path} is too large`);
     return readFile(real);
