@@ -10,6 +10,7 @@ import ThreadGroup from '../../components/comments/ThreadGroup.svelte';
 import { settings } from '../settings.svelte';
 import { app, notify } from '../state.svelte';
 import './comments.css';
+import { DIRTY_MESSAGE } from './actions';
 import { ZONE_CONTEXT, type ZoneContext } from './context';
 import { drafts } from './drafts';
 import type { AttachOptions, CommentsAttachment } from './index';
@@ -19,7 +20,6 @@ import { threadUi } from './ui.svelte';
 
 type Editor = monaco.editor.ICodeEditor;
 
-const DIRTY_MESSAGE = 'Save the file before commenting';
 const MAX_CARD_WIDTH = 920;
 // Low ordinals put cards right under their line, before the diff editor's alignment spacers; old-side threads in an
 // inline diff go after the deleted-lines block (default ordinal 10000) that their line belongs to.

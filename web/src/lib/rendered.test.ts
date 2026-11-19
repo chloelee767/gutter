@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { thread } from './comments/testdata';
-import { highlightsFor, isMarkdownPath, lineToOffset, linkTarget } from './rendered';
+import { commentableSelection, highlightsFor, isMarkdownPath, lineToOffset, linkTarget } from './rendered';
 
 describe('isMarkdownPath', () => {
   it('accepts .md, .markdown and .mdx in any case', () => {
@@ -88,5 +88,23 @@ describe('linkTarget', () => {
   it('refuses links to the root itself or to nothing', () => {
     expect(linkTarget('/notes', 'a.md', '#top')).toBeNull();
     expect(linkTarget('/notes', 'docs/a.md', '..')).toBeNull();
+  });
+});
+
+describe('commentableSelection', () => {
+  it('is null when the selection maps to no source range (generated text such as a list bullet or checkbox)', () => {
+    expect(commentableSelection(null, '- [ ] task\n')).toBeNull();
+  });
+
+  it('is null when the mapped source is only whitespace', () => {
+    expect(commentableSelection({ start: 5, end: 8 }, 'para.\n\n\nnext')).toBeNull();
+  });
+
+  it('is null for an empty range', () => {
+    expect(commentableSelection({ start: 3, end: 3 }, 'some text')).toBeNull();
+  });
+
+  it('passes a range covering text through', () => {
+    expect(commentableSelection({ start: 5, end: 9 }, 'some text here')).toEqual({ start: 5, end: 9 });
   });
 });

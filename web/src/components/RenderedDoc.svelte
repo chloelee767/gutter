@@ -2,14 +2,17 @@
   // A markdown file rendered margin-style: the document and a right rail of comment cards in one scroller. Threads
   // with a place in the text are highlighted and their cards sit level with the highlight (layoutRail); threads
   // that lost their place are listed in a banner. Cards are gutter's own ThreadCard, as in Monaco's view zones.
+  // Selecting text shows a "Comment" bubble that opens a composer card in the rail for that char range.
   import { onDestroy, onMount, setContext, untrack } from 'svelte';
   import type { ResolvedThread } from '../../../src/shared/types';
   import { api } from '../lib/api';
+  import { DIRTY_MESSAGE } from '../lib/comments/actions';
   import { ZONE_CONTEXT, type ZoneContext } from '../lib/comments/context';
   import { commentsFilter } from '../lib/comments/filter.svelte';
+  import { drafts } from '../lib/comments/drafts';
   import { plural } from '../lib/comments/format';
   import { matchesStatusFilter } from '../lib/comments/panel';
-  import { threadUi } from '../lib/comments/ui.svelte';
+  import { addCommentKeys, threadUi } from '../lib/comments/ui.svelte';
   import { editors } from '../lib/editors.svelte';
   import { replaceHashWithCurrent } from '../lib/navigation';
   import { layoutRail, railHeight, type RailItem } from '../lib/rail';
@@ -23,10 +26,13 @@
     highlightRanges,
     markTops,
     MARK_CLASS,
+    selectionToSource,
+    type HighlightRange,
   } from '../lib/render/sourcemap';
-  import { highlightsFor, lineToOffset, linkTarget, type RenderedDocHandle, type RenderedScroll } from '../lib/rendered';
+  import { commentableSelection, highlightsFor, lineToOffset, linkTarget, type RenderedDocHandle, type RenderedScroll } from '../lib/rendered';
   import { app, notify, openLocation } from '../lib/state.svelte';
   import { formatHash } from '../lib/urlstate';
+  import NewThreadComposer from './comments/NewThreadComposer.svelte';
   import ThreadCard from './comments/ThreadCard.svelte';
   import Icon from './Icon.svelte';
   import './rendered-doc.css';
@@ -43,28 +49,57 @@
   const TOP_MARGIN = 16;
   const LINE_STEP = 48;
   const CARD_HEIGHT_GUESS = 72;
+  const COMPOSER_HEIGHT_GUESS = 150;
+  /** Ids of composers (rail items and pending highlights), never a thread id. */
+  const COMPOSER_PREFIX = '__new:';
+
+  interface Selected {
+    range: { start: number; end: number };
+    contentHash: string;
+    /** Selection end, relative to the document column (the bubble), and its top relative to the rail. */
+    bubble: { top: number; left: number };
+    railTop: number;
+  }
+
+  interface PendingComposer {
+    id: string;
+    range: { start: number; end: number };
+    /** The version the offsets refer to: the server re-anchors from it if the file changed since. */
+    contentHash: string;
+    autofocus: boolean;
+    /** Rail top until its pending highlight is measured (or when it has none: the file changed). */
+    fallbackTop: number;
+  }
 
   let scroller: HTMLDivElement;
   let body: HTMLDivElement;
   let railEl: HTMLElement;
+  let docColumn: HTMLDivElement;
   let activeId = $state<string | null>(null);
   let hoverId = $state<string | null>(null);
   let tops = $state.raw(new Map<string, number>());
   let heights = $state<Record<string, number>>({});
   let bannerOpen = $state(false);
   let railReady = $state(false);
+  let selected = $state<Selected | null>(null);
+  let composers = $state<PendingComposer[]>([]);
 
   const zone: ZoneContext = { focusEditor: () => scroller?.focus({ preventScroll: true }) };
   setContext(ZONE_CONTEXT, zone);
 
   /** The Comments tab filter's open/resolved choice applies here too. */
   const shownThreads = $derived(threads.filter((t) => matchesStatusFilter(t, commentsFilter.value)));
-  const highlights = $derived(highlightsFor(shownThreads, path));
+  const threadHighlights = $derived(highlightsFor(shownThreads, path));
+  /** Composers whose offsets are in the shown text get a pending highlight. */
+  const highlights = $derived<HighlightRange[]>([
+    ...threadHighlights,
+    ...(dirty ? [] : composers.filter((c) => c.contentHash === contentHash).map((c) => ({ id: c.id, ...c.range, className: 'm-pending' }))),
+  ]);
   const fileThreads = $derived(shownThreads.filter((t) => t.path === path && t.side === 'new'));
   /** Threads with a highlight, in document order. */
   const railThreads = $derived.by(() => {
     const byId = new Map(fileThreads.map((t) => [t.id, t]));
-    return highlights
+    return threadHighlights
       .toSorted((a, b) => a.start - b.start || a.end - b.end)
       .map((h) => byId.get(h.id))
       .filter((t): t is ResolvedThread => !!t);
@@ -77,9 +112,12 @@
       const top = tops.get(t.id);
       if (top != null) items.push({ id: t.id, top, height: heights[t.id] ?? CARD_HEIGHT_GUESS });
     }
+    for (const c of composers) {
+      items.push({ id: c.id, top: tops.get(c.id) ?? c.fallbackTop, height: heights[c.id] ?? COMPOSER_HEIGHT_GUESS });
+    }
     return items;
   });
-  const positions = $derived(layoutRail(railItems, activeId));
+  const positions = $derived(layoutRail(railItems, activeId ?? composers.at(-1)?.id ?? null));
   const railMinHeight = $derived(railHeight(railItems, positions) + 24);
 
   // ---------- rendering ----------
@@ -111,6 +149,8 @@
     const html = htmlFor(source, path);
     const key = JSON.stringify(highlights);
     if (html !== renderedHtml) {
+      // The bubble's offsets belong to the text it was selected in.
+      selected = null;
       replaceContent(html);
       buildSourceMap(body, memo.source);
     } else if (key === renderedKey) {
@@ -150,7 +190,7 @@
     const seen = new Set<string>();
     for (const mark of body.querySelectorAll<HTMLElement>(`mark.${MARK_CLASS}[data-thread]`)) {
       const id = mark.dataset.thread!;
-      if (seen.has(id)) continue;
+      if (seen.has(id) || isComposerId(id)) continue;
       seen.add(id);
       mark.tabIndex = 0;
       mark.setAttribute('aria-describedby', `rendered-card-${id}`);
@@ -309,6 +349,89 @@
     if (clamped !== target) notify(direction === 1 ? 'Last comment in this file' : 'First comment in this file');
   }
 
+  // ---------- selection -> composer ----------
+
+  function isComposerId(id: string): boolean {
+    return id.startsWith(COMPOSER_PREFIX);
+  }
+
+  /** The current selection, if it covers commentable text of the shown (saved) version. */
+  function readSelection(): Selected | null {
+    if (dirty || !body) return null;
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+    const range = sel.getRangeAt(0);
+    if (!range.intersectsNode(body)) return null;
+    // Offsets are into the rendered text; up to date and not dirty, it is the saved file `contentHash` names.
+    sync();
+    const mapped = commentableSelection(selectionToSource(range, body), memo.source);
+    if (!mapped) return null;
+    const rects = range.getClientRects();
+    const endRect = rects[rects.length - 1] ?? range.getBoundingClientRect();
+    const firstRect = rects[0] ?? endRect;
+    const column = docColumn.getBoundingClientRect();
+    return {
+      range: mapped,
+      contentHash,
+      bubble: { top: Math.max(endRect.top - column.top - 40, -8), left: Math.max(endRect.right - column.left - 40, 0) },
+      railTop: firstRect.top - railEl.getBoundingClientRect().top,
+    };
+  }
+
+  function reportSelection(): void {
+    // Let the browser finish updating the selection (e.g. a double-click) first.
+    setTimeout(() => (selected = readSelection()));
+  }
+
+  function openComposer(sel: Selected): void {
+    const id = `${COMPOSER_PREFIX}${sel.range.start}-${sel.range.end}`;
+    selected = null;
+    window.getSelection()?.removeAllRanges();
+    activate(id);
+    // One composer per range (drafts are keyed by it): selecting the same text again goes back to it.
+    if (composers.some((c) => c.id === id)) {
+      requestAnimationFrame(() => railEl?.querySelector<HTMLTextAreaElement>(`[data-composer="${CSS.escape(id)}"] textarea`)?.focus());
+      return;
+    }
+    composers.push({ id, range: sel.range, contentHash: sel.contentHash, autofocus: true, fallbackTop: sel.railTop });
+  }
+
+  /** `Mod+Alt+C`: comment on the selected text. */
+  function commentOnSelection(): void {
+    if (dirty) {
+      notify(DIRTY_MESSAGE, 'error');
+      return;
+    }
+    const sel = readSelection();
+    if (sel) openComposer(sel);
+    else notify('Select some text in the document to comment on it');
+  }
+
+  function closeComposer(id: string): void {
+    composers = composers.filter((c) => c.id !== id);
+    if (activeId === id) activate(null);
+    scroller?.focus({ preventScroll: true });
+  }
+
+  function composerCreated(id: string, thread: ResolvedThread): void {
+    composers = composers.filter((c) => c.id !== id);
+    activate(thread.id);
+    scroller?.focus({ preventScroll: true });
+  }
+
+  /** Char-range drafts left on this file come back as composers (offsets of the version they were written on). */
+  function restoreDrafts(): void {
+    const review = app.review;
+    if (!review) return;
+    composers = drafts.listCharRangeDrafts(review.id, path, 'new').map((d) => ({
+      id: `${COMPOSER_PREFIX}${d.range.start}-${d.range.end}`,
+      range: d.range,
+      contentHash: d.contentHash ?? contentHash,
+      autofocus: false,
+      fallbackTop: 0,
+    }));
+  }
+
   // ---------- handle (editors.svelte.ts) ----------
 
   const handle: RenderedDocHandle = {
@@ -382,6 +505,7 @@
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed) return;
     const id = target.closest<HTMLElement>(`mark.${MARK_CLASS}`)?.dataset.thread;
+    if (id && isComposerId(id)) return;
     activate(id ?? null);
   }
 
@@ -399,19 +523,31 @@
   function onDocKeydown(e: KeyboardEvent): void {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     const id = (e.target as HTMLElement).closest<HTMLElement>(`mark.${MARK_CLASS}[data-thread]`)?.dataset.thread;
-    if (!id) return;
+    if (!id || isComposerId(id)) return;
     e.preventDefault();
     activate(id);
   }
 
   function onKeydown(e: KeyboardEvent): void {
-    if (e.key !== 'Escape' || e.defaultPrevented || !activeId) return;
-    if ((e.target as HTMLElement).closest('textarea, input, [role=menu], [role=alertdialog]')) return;
-    activate(null);
+    if (e.defaultPrevented || (e.target as HTMLElement).closest('textarea, input, [role=menu], [role=alertdialog]')) return;
+    // Like Monaco's "Add Comment": Ctrl+Alt+C also on macOS, where Cmd+Opt+C is the browser's.
+    if (e.code === 'KeyC' && e.altKey && (e.metaKey || e.ctrlKey) && !e.shiftKey) {
+      e.preventDefault();
+      commentOnSelection();
+      return;
+    }
+    if (e.key !== 'Escape') return;
+    if (selected) {
+      selected = null;
+      window.getSelection()?.removeAllRanges();
+    } else if (activeId) {
+      activate(null);
+    }
   }
 
   function onDocMouseover(e: MouseEvent): void {
-    hoverId = (e.target as HTMLElement).closest<HTMLElement>(`mark.${MARK_CLASS}`)?.dataset.thread ?? null;
+    const id = (e.target as HTMLElement).closest<HTMLElement>(`mark.${MARK_CLASS}`)?.dataset.thread ?? null;
+    hoverId = id && isComposerId(id) ? null : id;
   }
 
   let hashTimer: ReturnType<typeof setTimeout> | undefined;
@@ -421,15 +557,43 @@
   }
 
   onMount(() => {
+    restoreDrafts();
     sync();
     const ro = new ResizeObserver(measure);
     ro.observe(body);
     ro.observe(scroller);
     body.addEventListener('load', measure, true); // images
     editors.attachRenderedDoc(handle);
+
+    // Selection tracking, as margin's DocumentBody: report on pointer/keyboard selection ends, drop when collapsed.
+    let pointerDown = false;
+    const onPointerDown = (e: PointerEvent) => {
+      pointerDown = true;
+      // Clicking the bubble or into a card keeps the bubble's selection.
+      if (!(e.target as HTMLElement).closest('[data-keep-selection]')) selected = null;
+    };
+    const onPointerUp = () => {
+      if (!pointerDown) return;
+      pointerDown = false;
+      reportSelection();
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.shiftKey || e.key === 'Shift' || ((e.metaKey || e.ctrlKey) && e.key === 'a')) reportSelection();
+    };
+    const onSelectionChange = () => {
+      if (!pointerDown && window.getSelection()?.isCollapsed) selected = null;
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('pointerup', onPointerUp);
+    document.addEventListener('keyup', onKeyUp);
+    document.addEventListener('selectionchange', onSelectionChange);
     return () => {
       ro.disconnect();
       body.removeEventListener('load', measure, true);
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('pointerup', onPointerUp);
+      document.removeEventListener('keyup', onKeyUp);
+      document.removeEventListener('selectionchange', onSelectionChange);
     };
   });
 
@@ -442,10 +606,10 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div class="rendered-view" role="document" aria-label="Rendered {path}" data-rendered-view tabindex="0" bind:this={scroller} onscroll={onScroll} onkeydown={onKeydown}>
   {#if dirty}
-    <div class="notice"><Icon name="info" size={14} /><span>Unsaved edits are shown; comment highlights may be misplaced until you save.</span></div>
+    <div class="notice"><Icon name="info" size={14} /><span>Unsaved edits are shown; comment highlights may be misplaced and new comments wait until you save.</span></div>
   {/if}
   <div class="page">
-    <div class="doc-column">
+    <div class="doc-column" bind:this={docColumn}>
       {#if orphans.length > 0}
         <section class="orphans gutter-comments" data-rendered-rail>
           <button type="button" class="orphans-head" onclick={() => (bannerOpen = !bannerOpen)} aria-expanded={bannerOpen}>
@@ -474,10 +638,25 @@
         onmouseover={onDocMouseover}
         onmouseleave={() => (hoverId = null)}
       ></div>
+      {#if selected && !dirty}
+        <button
+          type="button"
+          class="bubble"
+          style:top="{selected.bubble.top}px"
+          style:left="{selected.bubble.left}px"
+          data-keep-selection
+          onpointerdown={(e) => e.preventDefault()}
+          onclick={() => selected && openComposer(selected)}
+          title="Comment ({addCommentKeys})"
+        >
+          <Icon name="comment" size={14} />
+          Comment
+        </button>
+      {/if}
     </div>
 
-    <aside class="rail gutter-comments" class:ready={railReady} style:min-height="{railMinHeight}px" bind:this={railEl} aria-label="Comments" data-rendered-rail>
-      {#if railThreads.length === 0}
+    <aside class="rail gutter-comments" class:ready={railReady} style:min-height="{railMinHeight}px" bind:this={railEl} aria-label="Comments" data-rendered-rail data-keep-selection>
+      {#if railThreads.length === 0 && composers.length === 0}
         <p class="rail-empty">No comments on this file.</p>
       {/if}
       {#each railThreads as thread (thread.id)}
@@ -495,6 +674,31 @@
           onmouseleave={() => (hoverId = hoverId === thread.id ? null : hoverId)}
         >
           <ThreadCard {thread} />
+        </div>
+      {/each}
+      {#each composers as c (c.id)}
+        <div
+          class="slot placed"
+          data-composer={c.id}
+          class:is-active={activeId === c.id}
+          style:transform="translateY({positions.get(c.id) ?? 0}px)"
+          use:trackHeight={c.id}
+          onfocusin={() => activate(c.id)}
+        >
+          <NewThreadComposer
+            model={{
+              path,
+              side: 'new',
+              range: c.range,
+              contentHash: c.contentHash,
+              staleDraft: c.contentHash !== contentHash,
+              autofocus: c.autofocus,
+              showSide: false,
+              isDirty: () => dirty,
+              onclose: () => closeComposer(c.id),
+              oncreated: (thread) => composerCreated(c.id, thread),
+            }}
+          />
         </div>
       {/each}
     </aside>
@@ -534,7 +738,37 @@
     padding: 28px 20px 120px 40px;
   }
   .doc-column {
+    position: relative;
     min-width: 0;
+  }
+  .bubble {
+    position: absolute;
+    z-index: 4;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 12px 0 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--bg-elev);
+    color: var(--text);
+    box-shadow: var(--shadow-pop);
+    font: inherit;
+    font-size: var(--fs-small);
+    font-weight: 550;
+    cursor: pointer;
+    animation: bubble-in 140ms ease;
+  }
+  .bubble:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  @keyframes bubble-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px) scale(0.96);
+    }
   }
   .doc-body {
     position: relative;

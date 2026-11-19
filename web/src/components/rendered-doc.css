@@ -8,6 +8,7 @@
   --hl-active: rgba(255, 190, 0, 0.62);
   --hl-changed: #d68a00;
   --hl-resolved: rgba(110, 110, 100, 0.13);
+  --hl-pending: rgba(47, 107, 237, 0.2);
   --code-bg: var(--bg-elev);
   --code-inline-bg: rgba(135, 131, 120, 0.13);
   --code-inline-text: #c0392b;
@@ -20,6 +21,7 @@
     --hl-active: rgba(250, 196, 40, 0.38);
     --hl-changed: #e9a53a;
     --hl-resolved: rgba(200, 200, 190, 0.1);
+    --hl-pending: rgba(107, 155, 255, 0.26);
     --code-inline-bg: rgba(160, 160, 170, 0.16);
     --code-inline-text: #f08c7f;
   }
@@ -61,6 +63,12 @@
 }
 .rendered-view mark.m-hl.m-resolved.m-active {
   background: var(--hl-hover);
+}
+/* The text a comment being written is about. */
+.rendered-view mark.m-hl.m-pending,
+.rendered-view mark.m-hl.m-pending.m-active {
+  background: var(--hl-pending);
+  cursor: default;
 }
 .rendered-view mark.m-hl:focus-visible {
   outline: 2px solid var(--focus-ring);

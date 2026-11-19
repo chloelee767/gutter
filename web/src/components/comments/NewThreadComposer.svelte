@@ -32,8 +32,7 @@
 
   async function submit(body: string) {
     if (model.isDirty()) {
-      // Positions in an unsaved buffer don't match the file the server anchors to.
-      notify('Save the file before commenting', 'error');
+      notify(actions.DIRTY_MESSAGE, 'error');
       return;
     }
     busy = true;

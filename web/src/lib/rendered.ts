@@ -1,7 +1,7 @@
 // Rendered markdown view: which files render, which threads highlight where, and where links inside a document go.
 import type { ResolvedThread } from '../../../src/shared/types';
 import { resolveRelativePath } from './render/markdown';
-import type { HighlightRange } from './render/sourcemap';
+import type { HighlightRange, SourceRange } from './render/sourcemap';
 import type { VimCommand } from './vim/keymap';
 
 const MARKDOWN_EXT = /\.(md|markdown|mdx)$/i;
@@ -23,6 +23,15 @@ export function highlightsFor(threads: readonly ResolvedThread[], path: string):
     out.push({ id: t.id, start, end, className: t.status === 'resolved' ? `m-${state} m-resolved` : `m-${state}` });
   }
   return out;
+}
+
+/**
+ * The source range a selection in the rendered view may be commented on: null when it maps to nothing (only
+ * generated text, such as a list bullet or a rendered checkbox) or to whitespace only.
+ */
+export function commentableSelection(range: SourceRange | null, source: string): { start: number; end: number } | null {
+  if (!range || source.slice(range.start, range.end).trim() === '') return null;
+  return { start: range.start, end: range.end };
 }
 
 /** UTF-16 offset where 1-based `line` starts; lines past the end map to the end of the text. */

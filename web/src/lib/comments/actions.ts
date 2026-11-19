@@ -6,6 +6,9 @@ import { ApiRequestError } from '../http';
 import { app, notify, removeThread, upsertThread } from '../state.svelte';
 import { commentsApi, type NewThreadInput } from './api';
 
+/** Positions in an unsaved buffer don't match the file the server anchors to. */
+export const DIRTY_MESSAGE = 'Save the file before commenting';
+
 function report(action: string, err: unknown): false {
   const message = err instanceof ApiRequestError ? err.message : err instanceof Error ? err.message : String(err);
   notify(err instanceof ApiRequestError && err.status === 409 ? message : `Could not ${action}: ${message}`, 'error');
