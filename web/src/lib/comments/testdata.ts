@@ -19,6 +19,8 @@ export function thread(id: string, over: Partial<Omit<ResolvedThread, 'resolutio
       state: 'anchored',
       startLine: 1,
       endLine: 1,
+      start: 0,
+      end: 0,
       nearLine: null,
       text: '',
       originalText: '',

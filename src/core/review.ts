@@ -383,6 +383,8 @@ export class LocalReviewService implements GutterReviewService {
           return this.resolveRange(record, target);
         case 'pr':
           return this.resolvePr(record, target, refresh);
+        case 'files':
+          throw new GutterError('INVALID', 'files reviews are not supported yet');
       }
     });
   }
@@ -635,6 +637,7 @@ export class LocalReviewService implements GutterReviewService {
       editable: resolved.editable,
       baseOid: resolved.baseOid,
       headOid: resolved.headOid,
+      git: true,
       getContent: (path, side) => {
         if (!isValidRelPath(path)) return Promise.resolve(null);
         const key = `${side}\0${path}`;
@@ -714,6 +717,7 @@ export class LocalReviewService implements GutterReviewService {
       target: record.target,
       base: resolved.base,
       head: resolved.head,
+      features: { diff: true, viewed: true, git: true },
       ...(resolved.pr ? { pr: resolved.pr } : {}),
       files,
       threads,

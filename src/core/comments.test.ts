@@ -44,6 +44,7 @@ async function review(id: string, files: Record<string, string>, notInDiff: stri
     editable: true,
     baseOid: 'base',
     headOid: null,
+    git: true,
     getContent: async (path: string, side: Side) => contents.get(`${side}:${path}`) ?? null,
     inDiff: (path: string, side: Side) => !notInDiff.includes(`${side}:${path}`),
   };
@@ -86,6 +87,8 @@ describe('createThread', () => {
       state: 'anchored',
       startLine: 6,
       endLine: 7,
+      start: MAIN.indexOf('\tfmt.Println'),
+      end: MAIN.indexOf('\t\tpanic'),
       nearLine: null,
       text: '\tfmt.Println("hello")\n\tif err := run(); err != nil {\n',
       originalText: '\tfmt.Println("hello")\n\tif err := run(); err != nil {\n',

@@ -30,11 +30,14 @@
   <span class="repo" title={review.repoRoot}>{review.repoName}</span>
 
   <span class="revs">
-    <button class="rev" title={`${review.base.label}${review.base.oid ? ` -- ${review.base.oid} (click to copy)` : ''}`} onclick={() => review.base.oid && copyText(review.base.oid, 'Copied')}>
-      <span class="label">{review.base.label}</span>
-      {#if review.base.shortOid}<span class="oid mono">{review.base.shortOid}</span>{/if}
-    </button>
-    <span class="arrow">▸</span>
+    {#if review.base}
+      {@const base = review.base}
+      <button class="rev" title={`${base.label}${base.oid ? ` -- ${base.oid} (click to copy)` : ''}`} onclick={() => base.oid && copyText(base.oid, 'Copied')}>
+        <span class="label">{base.label}</span>
+        {#if base.shortOid}<span class="oid mono">{base.shortOid}</span>{/if}
+      </button>
+      <span class="arrow">▸</span>
+    {/if}
     <button class="rev" title={`${review.head.label}${review.head.oid ? ` -- ${review.head.oid} (click to copy)` : ''}`} onclick={() => review.head.oid && copyText(review.head.oid, 'Copied')}>
       <span class="label">{review.head.label}</span>
       {#if review.head.shortOid}<span class="oid mono">{review.head.shortOid}</span>{/if}

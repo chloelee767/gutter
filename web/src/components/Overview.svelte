@@ -38,8 +38,10 @@
     <dd>{review.files.length}{stats.generated ? ` (${stats.generated} generated)` : ''} · <span class="add-count">+{stats.add}</span> <span class="del-count">−{stats.del}</span></dd>
     <dt>Viewed</dt>
     <dd>{progress.viewed} / {progress.total}</dd>
-    <dt>Base</dt>
-    <dd class="mono">{review.base.label} {review.base.shortOid ?? ''}</dd>
+    {#if review.base}
+      <dt>Base</dt>
+      <dd class="mono">{review.base.label} {review.base.shortOid ?? ''}</dd>
+    {/if}
     <dt>Head</dt>
     <dd class="mono">{review.head.label} {review.head.shortOid ?? ''}</dd>
     <dt>Checkout</dt>

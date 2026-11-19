@@ -8,6 +8,8 @@ export function targetLabel(target: Target): string {
       return `${target.base}${target.mergeBase ? '...' : '..'}${target.head}`;
     case 'pr':
       return `${target.owner}/${target.repo}#${target.number}`;
+    case 'files':
+      return 'files';
   }
 }
 

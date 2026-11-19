@@ -412,7 +412,7 @@ class EditorController {
   private cachedFileDiff(entry: FileEntry): FileDiff | null {
     const review = app.review!;
     const cached = this.fileCache.get(entry.path);
-    if (!cached || cached.baseOid !== review.base.oid || cached.file.new.hash !== entry.newHash) return null;
+    if (!cached || cached.baseOid !== (review.base?.oid ?? null) || cached.file.new.hash !== entry.newHash) return null;
     const file = cached.file;
     if (file.new.content !== null && getEntry(headUri(file.absPath))?.diskHash !== file.new.hash) return null;
     if (file.old.content !== null && getEntry(baseUri(review.id, file.oldPath ?? file.path))?.diskHash !== file.old.hash) return null;
@@ -430,7 +430,7 @@ class EditorController {
     const cached = force ? null : this.cachedFileDiff(entry);
     if (cached) return cached;
     const file = await api.getFile(review.id, entry.path);
-    this.cacheFileDiff(file, review.base.oid);
+    this.cacheFileDiff(file, review.base?.oid ?? null);
     return file;
   }
 
@@ -767,7 +767,7 @@ class EditorController {
 
   /** After a review refetch: invalidate changed files and reload the shown one in place. */
   async onReviewChanged(view: ReviewView, previous: ReviewView | null): Promise<void> {
-    const baseChanged = !!previous && previous.base.oid !== view.base.oid;
+    const baseChanged = !!previous && previous.base?.oid !== view.base?.oid;
     for (const [path, cached] of this.fileCache) {
       const entry = view.files.find((f) => f.path === path);
       if (!entry || baseChanged || cached.file.new.hash !== entry.newHash) this.fileCache.delete(path);
@@ -912,7 +912,7 @@ class EditorController {
     const review = app.review!;
     if (findEntry(path, review)) {
       const file = await api.getFile(review.id, path);
-      this.cacheFileDiff(file, review.base.oid);
+      this.cacheFileDiff(file, review.base?.oid ?? null);
       return { content: file.new.content, hash: file.new.hash };
     }
     const opened = await api.openFs(review.id, entry.absPath!);

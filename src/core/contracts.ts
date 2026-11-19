@@ -35,8 +35,9 @@ export interface ReviewContext {
   repoRoot: string;
   headRoot: string;
   editable: boolean;
-  baseOid: string;
+  baseOid: string | null; // null: no base (files reviews)
   headOid: string | null; // null = working tree
+  git: boolean; // the root is inside a git work tree
   /** Content of a repo-relative path on a side at the current base/head; null if absent/binary/too large. */
   getContent(path: string, side: Side): Promise<string | null>;
   /** Whether (path, side) is part of the current diff (side 'old' matches FileEntry.oldPath ?? path). */
@@ -88,15 +89,21 @@ export interface ReviewService {
   pruneWorktrees(): Promise<string[]>;
 }
 
+/** A thread is anchored either to whole lines or (rendered views) to an exact char range. */
+export type CreateThreadInput = {
+  path: string;
+  side: Side;
+  contentHash: string;
+  body: string;
+  author: string;
+} & ({ startLine: number; endLine: number } | { start: number; end: number });
+
 export interface CommentService {
   /** Resolve every thread of the review against current content; persists updated `current` anchors. */
   resolveAll(ctx: ReviewContext): Promise<ResolvedThread[]>;
   /** Resolve one thread of `ctx`'s review (read fresh from the store); NOT_FOUND if it is gone. */
   resolveThread(ctx: ReviewContext, threadId: string): Promise<ResolvedThread>;
-  createThread(
-    ctx: ReviewContext,
-    input: { path: string; side: Side; startLine: number; endLine: number; contentHash: string; body: string; author: string },
-  ): Promise<ResolvedThread>;
+  createThread(ctx: ReviewContext, input: CreateThreadInput): Promise<ResolvedThread>;
   reply(threadId: string, input: { body: string; author: string }): Promise<{ reviewId: string; threadId: string }>;
   setStatus(threadId: string, status: ThreadStatus, author: string): Promise<{ reviewId: string; threadId: string }>;
   editComment(commentId: string, body: string): Promise<{ reviewId: string; threadId: string }>;

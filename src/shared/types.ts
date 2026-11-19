@@ -12,7 +12,8 @@ export interface ApiError {
 export type Target =
   | { kind: 'local'; base: string; mergeBase: boolean } // head = working tree
   | { kind: 'range'; base: string; head: string; mergeBase: boolean } // head = managed worktree
-  | { kind: 'pr'; owner: string; repo: string; number: number }; // head = managed worktree
+  | { kind: 'pr'; owner: string; repo: string; number: number } // head = managed worktree
+  | { kind: 'files' }; // no diff: review the files under ReviewRecord.repoRoot as they are
 
 export type Side = 'old' | 'new';
 
@@ -58,12 +59,32 @@ export interface ReviewView {
   headRoot: string; // abs dir where head files live (working tree or managed worktree)
   editable: boolean; // head files may be edited/saved from the UI
   target: Target;
-  base: RevInfo;
+  base: RevInfo | null; // null: no base (files reviews)
   head: RevInfo;
+  features: ReviewFeatures;
   pr?: PullRequestInfo;
   files: FileEntry[];
   threads: ResolvedThread[]; // all threads of the review (incl. files no longer in the diff)
   warnings: string[]; // non-fatal problems (e.g. "could not fetch PR, showing cached worktree")
+}
+
+/** What the UI offers for a review; web components read this rather than `target.kind`. */
+export interface ReviewFeatures {
+  diff: boolean;
+  viewed: boolean;
+  git: boolean;
+}
+
+export interface TreeEntry {
+  name: string;
+  path: string; // root-relative
+  kind: 'dir' | 'file';
+}
+
+export interface TreeListing {
+  dir: string;
+  entries: TreeEntry[]; // dirs first, by name
+  truncated: boolean;
 }
 
 export interface ReviewSummary {
@@ -143,6 +164,7 @@ export interface Thread {
   resolvedAt?: string;
   resolvedBy?: string;
   comments: Comment[]; // [0] is the root comment
+  granularity?: 'chars'; // absent = 'lines': the resolved range is widened to whole lines
 }
 
 export type AnchorState = 'anchored' | 'changed' | 'orphaned';
@@ -151,6 +173,8 @@ export interface Resolution {
   state: AnchorState;
   startLine: number | null; // 1-based inclusive; null when orphaned
   endLine: number | null;
+  start: number | null; // char offsets (UTF-16) into the current content; null when orphaned
+  end: number | null;
   nearLine: number | null; // orphaned: best guess of the old location
   text: string | null; // current text of the anchored lines
   originalText: string; // text when commented (anchor.original.quote)
@@ -164,7 +188,7 @@ export interface ResolvedThread extends Thread {
 export interface ReviewRecord {
   schemaVersion: 1;
   id: string;
-  repoRoot: string;
+  repoRoot: string; // root dir: git toplevel, or the folder for files reviews
   target: Target;
   title: string;
   createdAt: string;

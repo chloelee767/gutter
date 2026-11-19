@@ -56,6 +56,8 @@ export function targetKey(target: Target): string {
       return `range:${target.base}${target.mergeBase ? '...' : '..'}${target.head}`;
     case 'pr':
       return `pr:${target.owner.toLowerCase()}/${target.repo.toLowerCase()}#${target.number}`;
+    case 'files':
+      return 'files';
   }
 }
 
@@ -71,6 +73,8 @@ export function defaultTitle(target: Target, prTitle?: string): string {
       return `${target.base}${target.mergeBase ? '...' : '..'}${target.head}`;
     case 'pr':
       return prTitle ? `#${target.number} ${prTitle}` : `PR #${target.number} (${target.owner}/${target.repo})`;
+    case 'files':
+      return 'Files';
   }
 }
 
@@ -83,6 +87,8 @@ export function describeTarget(target: Target): string {
       return `${target.base}${target.mergeBase ? '...' : '..'}${target.head}`;
     case 'pr':
       return `pr ${target.owner}/${target.repo}#${target.number}`;
+    case 'files':
+      return 'files';
   }
 }
 
@@ -101,6 +107,7 @@ export function validateTarget(value: unknown): Target {
   const t = value as Record<string, unknown> | null;
   const invalid = () => new GutterError('INVALID', `invalid target: ${JSON.stringify(value)}`);
   if (typeof t !== 'object' || t === null) throw invalid();
+  if (t.kind === 'files') return { kind: 'files' };
   if (t.kind === 'local' && isRev(t.base)) return { kind: 'local', base: t.base, mergeBase: t.mergeBase === true };
   if (t.kind === 'range' && isRev(t.base) && isRev(t.head)) {
     return { kind: 'range', base: t.base, head: t.head, mergeBase: t.mergeBase === true };

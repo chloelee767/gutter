@@ -40,6 +40,7 @@ function context(rec: ReviewRecord, contents: Map<string, string>): ReviewContex
     headRoot: '/repo',
     editable: true,
     baseOid: 'base',
+    git: true,
     headOid: null,
     getContent: async (path: string, side: Side) => (side === 'new' ? (contents.get(path) ?? null) : null),
     inDiff: () => true,
