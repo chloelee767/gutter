@@ -63,11 +63,16 @@
     cleanups.push(
       connectEvents(id, {
         onEvent(event) {
-          if (event.type === 'files') scheduleRefetch(event.paths.length > 0 ? event.paths : null);
+          if (event.type === 'files') {
+            const paths = event.paths.length > 0 ? event.paths : null;
+            workspace.diskChange = { paths };
+            scheduleRefetch(paths);
+          }
           else if (event.type === 'threads') scheduleRefetch();
           else if (event.type === 'lsp') updateLspStatus(event.status);
         },
         onReconnect() {
+          workspace.diskChange = { paths: null };
           scheduleRefetch(null);
           void fetchLspStatus();
         },

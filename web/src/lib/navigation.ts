@@ -5,6 +5,7 @@ import { editors, type Captured } from './editors.svelte';
 import { coalescesWithPreviousJump, NavigationHistory, throttleDelay, type JumpMark } from './history';
 import { BASE_SCHEME } from './models';
 import { monaco } from './monaco';
+import { updateSettings } from './settings.svelte';
 import { app, setNavigator, type Location } from './state.svelte';
 import { formatHash, parseHash } from './urlstate';
 import { workspace } from './workspace.svelte';
@@ -209,8 +210,14 @@ function onPopState(e: PopStateEvent): void {
     return;
   }
   const loc = parseHash(window.location.hash);
-  if (loc?.kind === 'dir') workspace.treeRevealDir = loc.path;
+  if (loc?.kind === 'dir') revealDir(loc.path);
   else if (loc) adopt(loc);
+}
+
+/** `#d=<dir>`: the folder tree (shown for it) expands to the folder. */
+function revealDir(path: string): void {
+  updateSettings({ sidebarTab: 'files', sidebarCollapsed: false });
+  workspace.treeRevealDir = path;
 }
 
 /** Mouse back/forward buttons: browsers that don't navigate natively get it from us (no double jump). */
@@ -293,7 +300,7 @@ export function initNavigation(): () => void {
   installed = true;
 
   const hashed = parseHash(window.location.hash);
-  if (hashed?.kind === 'dir') workspace.treeRevealDir = hashed.path;
+  if (hashed?.kind === 'dir') revealDir(hashed.path);
   const initial = hashed?.kind === 'dir' ? null : hashed;
   if (restorePersisted()) {
     // Reload: keep the history; the hash holds the latest position of the current entry.

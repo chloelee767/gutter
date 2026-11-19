@@ -35,6 +35,8 @@ export const api = {
     request<{ hash: string }>('PUT', `/api/reviews/${enc(id)}/file`, { path, content, baseHash }),
   allFiles: (id: string) => request<{ paths: string[] }>('GET', `/api/reviews/${enc(id)}/files/all`),
   tree: (id: string, dir: string) => request<TreeListing>('GET', `/api/reviews/${enc(id)}/tree?dir=${enc(dir)}`),
+  /** URL of an image under the root (rendered markdown `<img>`). */
+  assetUrl: (id: string, path: string) => `/api/reviews/${enc(id)}/asset?path=${enc(path)}`,
   openFs: (id: string, absPath: string, opts?: Opts) =>
     request<OpenedFile>('GET', `/api/fs?review=${enc(id)}&path=${enc(absPath)}`, undefined, opts),
 

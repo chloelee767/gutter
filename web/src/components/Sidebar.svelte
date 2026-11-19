@@ -1,8 +1,10 @@
 <script lang="ts">
   import { saveSettings, settings, type SidebarTab } from '../lib/settings.svelte';
   import { app } from '../lib/state.svelte';
+  import { hasDiff } from '../lib/features';
   import CommentsPanel from './comments/CommentsPanel.svelte';
   import FileTree from './FileTree.svelte';
+  import FolderTree from './FolderTree.svelte';
   import Overview from './Overview.svelte';
 
   const openThreads = $derived(app.review?.threads.filter((t) => t.status === 'open').length ?? 0);
@@ -47,14 +49,14 @@
     {#each tabs as tab (tab.id)}
       <button class="tab" class:active={settings.sidebarTab === tab.id} role="tab" aria-selected={settings.sidebarTab === tab.id} onclick={() => selectTab(tab.id)}>
         {tab.label}
-        {#if tab.id === 'files'}<span class="badge">{app.review?.files.length ?? 0}</span>{/if}
+        {#if tab.id === 'files' && hasDiff(app.review)}<span class="badge">{app.review?.files.length ?? 0}</span>{/if}
         {#if tab.id === 'comments' && openThreads > 0}<span class="badge accent">{openThreads}</span>{/if}
       </button>
     {/each}
   </div>
   <div class="content">
     {#if settings.sidebarTab === 'files'}
-      <FileTree />
+      {#if hasDiff(app.review)}<FileTree />{:else}<FolderTree />{/if}
     {:else if settings.sidebarTab === 'comments'}
       <div class="scroll"><CommentsPanel /></div>
     {:else}

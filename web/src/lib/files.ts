@@ -3,6 +3,7 @@ import type { FileEntry, ReviewView } from '../../../src/shared/types';
 import { api } from './api';
 import { app, notify, onReviewChanged, refreshReview } from './state.svelte';
 import { buildFileTree, type FileTree } from './tree';
+import { allFiles } from './workspace.svelte';
 
 let memo: { files: FileEntry[]; tree: FileTree } | null = null;
 
@@ -84,4 +85,18 @@ export function viewedProgress(review: ReviewView | null = app.review): { viewed
     if (f.viewed) viewed++;
   }
   return { viewed, total };
+}
+
+/** Fetches every file under the root (palette, files-review filter); a minute-old list is reused. */
+export async function ensureAllFiles(): Promise<void> {
+  const review = app.review;
+  if (!review) return;
+  if (allFiles.paths && Date.now() - allFiles.fetchedAt < 60_000) return;
+  try {
+    const { paths } = await api.allFiles(review.id);
+    allFiles.paths = paths;
+    allFiles.fetchedAt = Date.now();
+  } catch {
+    // review files still work
+  }
 }
