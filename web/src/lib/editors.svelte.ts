@@ -548,7 +548,8 @@ class EditorController {
     } catch (err) {
       if (token !== this.seq) return;
       const notFound = err instanceof ApiRequestError && (err.code === 'NOT_FOUND' || err.code === 'FILE_MISSING');
-      workspace.view = { kind: 'error', loc, message: notFound ? `File not found: ${err.message}` : (err as Error).message };
+      const shownPath = loc.kind === 'file' ? loc.absPath : loc.path;
+      workspace.view = { kind: 'error', loc, message: notFound ? `File not found: ${shownPath}` : (err as Error).message };
       this.initialReveal = false;
       this.detach();
       this.setShown(null);
