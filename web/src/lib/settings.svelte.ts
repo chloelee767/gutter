@@ -57,21 +57,26 @@ export const settings = $state<Settings>(load());
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Persist after changes (debounced so dragging the sidebar does not hammer storage). */
-export function saveSettings(): void {
+function persist(): void {
   if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try {
-      localStorage.setItem(KEY, JSON.stringify($state.snapshot(settings)));
-    } catch {
-      // storage unavailable (private mode, quota): settings live for this session only
-    }
-  }, 200);
+  saveTimer = null;
+  try {
+    localStorage.setItem(KEY, JSON.stringify($state.snapshot(settings)));
+  } catch {
+    // storage unavailable (private mode, quota): settings live for this session only
+  }
 }
 
+/** Persist after direct mutations (debounced so dragging the sidebar does not hammer storage). */
+export function saveSettings(): void {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(persist, 200);
+}
+
+/** One-off changes (toggles) persist at once: leaving the page right after one must not lose it. */
 export function updateSettings(patch: Partial<Settings>): void {
   Object.assign(settings, patch);
-  saveSettings();
+  persist();
 }
 
 /** Small per-review UI memory (collapsed dirs etc.), also best effort. */
