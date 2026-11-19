@@ -31,6 +31,7 @@
     type HighlightRange,
   } from '../lib/render/sourcemap';
   import { commentableSelection, highlightsFor, isExternalHref, lineToOffset, linkTarget, type RenderedDocHandle, type RenderedScroll } from '../lib/rendered';
+  import { formatKeys } from '../lib/shortcuts';
   import { app, notify, openLocation } from '../lib/state.svelte';
   import type { TextOffsets } from '../lib/textoffsets';
   import { formatHash } from '../lib/urlstate';
@@ -101,7 +102,7 @@
   const zone: ZoneContext = { focusEditor: () => scroller?.focus({ preventScroll: true }) };
   setContext(ZONE_CONTEXT, zone);
 
-  /** Shown despite the filter until the next navigation to a thread. */
+  /** Shown despite the filter until the next navigation to a thread (or to another file, which remounts this). */
   let revealedId = $state<string | null>(null);
   /** The Comments tab filter's open/resolved choice applies here too. */
   const shownThreads = $derived(shownInDocument(threads, commentsFilter.value, revealedId));
@@ -115,6 +116,8 @@
     return [...threadHighlights, ...pending];
   });
   const fileThreads = $derived(shownThreads.filter((t) => t.path === path && t.side === 'new'));
+  /** Comments on removed lines (diff reviews) have no place in the rendered new version. */
+  const oldSideCount = $derived(shownThreads.filter((t) => t.path === path && t.side === 'old').length);
   /** Threads with a highlight, in document order. */
   const railThreads = $derived.by(() => {
     const byId = new Map(fileThreads.map((t) => [t.id, t]));
@@ -646,6 +649,12 @@
   {/if}
   <div class="page">
     <div class="doc-column" bind:this={docColumn}>
+      {#if oldSideCount > 0}
+        <p class="old-side-hint">
+          <Icon name="info" size={14} />
+          {plural(oldSideCount, 'comment')} on removed lines {oldSideCount === 1 ? 'is' : 'are'} only shown in the source view ({formatKeys('Mod+Shift+V')}).
+        </p>
+      {/if}
       {#if orphans.length > 0}
         <section class="orphans gutter-comments" data-rendered-rail>
           <button type="button" class="orphans-head" onclick={() => (bannerOpen = !bannerOpen)} aria-expanded={bannerOpen}>
@@ -808,6 +817,14 @@
   }
   .doc-body {
     position: relative;
+  }
+  .old-side-hint {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 16px;
+    color: var(--text-muted);
+    font-size: var(--fs-small);
   }
   .orphans {
     margin-bottom: 24px;
