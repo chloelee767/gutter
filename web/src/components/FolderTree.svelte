@@ -5,7 +5,7 @@
   import { openFile } from '../lib/actions';
   import { api, ApiRequestError } from '../lib/api';
   import { ensureAllFiles } from '../lib/files';
-  import { expandedKey, loadedAncestors, rollUpCounts, visibleFolderRows, type FolderRow } from '../lib/foldertree';
+  import { expandedKey, loadedAncestors, pruneListings, rollUpCounts, visibleFolderRows, type FolderRow } from '../lib/foldertree';
   import { fuzzyFilter, highlightSegments } from '../lib/fuzzy';
   import { loadLocal, saveLocal, settings } from '../lib/settings.svelte';
   import { app } from '../lib/state.svelte';
@@ -20,7 +20,8 @@
 
   let listings = $state.raw(new Map<string, TreeListing>());
   let expanded = $state.raw(new Set<string>());
-  let rootError = $state<string | null>(null);
+  /** Folders whose last load failed -> message; expanding, clicking the error row or a disk change retries. */
+  let failed = $state.raw(new Map<string, string>());
   let filter = $state('');
   let selectedKey = $state<string | null>(null);
   let pendingScroll = $state<string | null>(null);
@@ -29,16 +30,15 @@
   let listEl: HTMLDivElement | undefined = $state();
   let filterEl: HTMLInputElement | undefined = $state();
 
-  /** Latest request per folder (also marks it requested): an older response never overwrites a newer one. */
-  const requestSeq = new Map<string, number>();
-  /** Folders whose last load failed; a later disk change retries them. */
-  const failed = new Set<string>();
+  /** Request in flight per folder: only the latest one's response is applied. */
+  const inFlight = new Map<string, number>();
+  let requestCount = 0;
 
   $effect.pre(() => {
     expanded = new Set(loadLocal<string[]>(storageKey, []));
     listings = new Map();
-    requestSeq.clear();
-    failed.clear();
+    failed = new Map();
+    inFlight.clear();
   });
 
   function setExpanded(next: Set<string>) {
@@ -46,24 +46,31 @@
     saveLocal(storageKey, [...next]);
   }
 
+  function clearFailed(dir: string) {
+    if (!failed.has(dir)) return;
+    const next = new Map(failed);
+    next.delete(dir);
+    failed = next;
+  }
+
   async function load(dir: string) {
-    const seq = (requestSeq.get(dir) ?? 0) + 1;
-    requestSeq.set(dir, seq);
+    const seq = ++requestCount;
+    inFlight.set(dir, seq);
     const reviewId = review.id;
     try {
       const listing = await api.tree(reviewId, dir);
-      if (requestSeq.get(dir) !== seq || reviewId !== review.id) return;
-      failed.delete(dir);
-      listings = new Map(listings).set(dir, listing);
-      if (dir === '') rootError = null;
+      if (inFlight.get(dir) !== seq || reviewId !== review.id) return;
+      inFlight.delete(dir);
+      clearFailed(dir);
+      listings = pruneListings(listings, listing);
     } catch (err) {
-      if (requestSeq.get(dir) !== seq || reviewId !== review.id) return;
-      failed.add(dir);
+      if (inFlight.get(dir) !== seq || reviewId !== review.id) return;
+      inFlight.delete(dir);
       const next = new Map(listings);
       next.delete(dir);
       listings = next;
-      if (dir === '') rootError = (err as Error).message;
-      else if (err instanceof ApiRequestError && err.status === 404 && expanded.has(dir)) {
+      failed = new Map(failed).set(dir, (err as Error).message);
+      if (dir !== '' && err instanceof ApiRequestError && err.status === 404 && expanded.has(dir)) {
         const nextExpanded = new Set(expanded);
         nextExpanded.delete(dir);
         setExpanded(nextExpanded);
@@ -81,7 +88,7 @@
   // Lazy loading: the root, and each expanded folder once its parents are expanded too.
   $effect(() => {
     for (const dir of ['', ...expanded]) {
-      if (!listings.has(dir) && !requestSeq.has(dir) && isShown(dir)) void load(dir);
+      if (!listings.has(dir) && !inFlight.has(dir) && !failed.has(dir) && isShown(dir)) void load(dir);
     }
   });
 
@@ -92,7 +99,7 @@
     untrack(() => {
       const loaded = [...listings.keys()];
       for (const dir of change.paths ? loadedAncestors(change.paths, loaded) : loaded) void load(dir);
-      for (const dir of failed) if ((dir === '' || expanded.has(dir)) && isShown(dir)) void load(dir);
+      failed = new Map(); // the lazy-load effect retries the ones still shown
     });
   });
 
@@ -107,27 +114,38 @@
   const rows: FolderRow[] = $derived(
     matches
       ? [...matches.keys()].map((path) => ({ path, name: path.slice(path.lastIndexOf('/') + 1), kind: 'file' as const, depth: 0 }))
-      : visibleFolderRows(listings, expanded),
+      : visibleFolderRows(listings, expanded, failed),
   );
 
   const start = $derived(Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN));
   const end = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewportH) / ROW_H) + OVERSCAN));
   const visible = $derived(rows.slice(start, end).map((row, i) => ({ row, index: start + i })));
 
+  /** A file or folder row (not a truncated or could-not-load notice). */
+  function isEntry(row: FolderRow): boolean {
+    return !row.truncated && row.error === undefined;
+  }
+
   function rowKey(row: FolderRow): string {
-    return row.truncated ? `${row.path}\0truncated` : row.path;
+    if (row.truncated) return `${row.path}\0truncated`;
+    if (row.error !== undefined) return `${row.path}\0error`;
+    return row.path;
   }
 
   function toggle(row: FolderRow) {
     const next = new Set(expanded);
     if (next.has(row.path)) next.delete(row.path);
-    else next.add(row.path);
+    else {
+      next.add(row.path);
+      clearFailed(row.path);
+    }
     setExpanded(next);
   }
 
   function activate(row: FolderRow, opts: { focusEditor?: boolean } = {}) {
     if (row.truncated) return;
     selectedKey = rowKey(row);
+    if (row.error !== undefined) return clearFailed(row.path);
     if (row.kind === 'file') openFile(row.path, opts);
     else toggle(row);
   }
@@ -155,7 +173,7 @@
     const slash = path.lastIndexOf('/');
     if (!listings.has(slash < 0 ? '' : path.slice(0, slash))) return;
     pendingScroll = null;
-    const i = rows.findIndex((r) => !r.truncated && r.path === path);
+    const i = rows.findIndex((r) => isEntry(r) && r.path === path);
     if (i >= 0) queueMicrotask(() => scrollToIndex(i));
   });
 
@@ -193,7 +211,7 @@
       if (i >= 0) return i;
     }
     const cur = workspace.currentPath;
-    return cur ? rows.findIndex((r) => !r.truncated && r.path === cur) : -1;
+    return cur ? rows.findIndex((r) => isEntry(r) && r.path === cur) : -1;
   }
 
   function onListKey(e: KeyboardEvent) {
@@ -262,11 +280,11 @@
   function onFilterKey(e: KeyboardEvent) {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      const first = rows.find((r) => r.kind === 'file' && !r.truncated);
+      const first = rows.find((r) => r.kind === 'file' && isEntry(r));
       if (first) selectedKey = rowKey(first);
       listEl?.focus();
     } else if (e.key === 'Enter') {
-      const first = rows.find((r) => r.kind === 'file' && !r.truncated);
+      const first = rows.find((r) => r.kind === 'file' && isEntry(r));
       if (first) activate(first);
     } else if (e.key === 'Escape') {
       if (filter) {
@@ -286,7 +304,8 @@
 
   const emptyMessage = $derived.by(() => {
     if (filter.trim()) return allFiles.paths ? 'No matching files' : 'Loading files…';
-    if (rootError) return rootError;
+    const rootError = failed.get('');
+    if (rootError !== undefined) return `Could not load: ${rootError}`;
     return listings.has('') ? 'Empty folder' : 'Loading…';
   });
 </script>
@@ -320,9 +339,9 @@
     {/if}
     <div class="spacer-box" style:height="{rows.length * ROW_H}px">
       {#each visible as { row, index } (rowKey(row))}
-        {@const isCurrent = !row.truncated && row.kind === 'file' && row.path === workspace.currentPath}
+        {@const isCurrent = isEntry(row) && row.kind === 'file' && row.path === workspace.currentPath}
         {@const isOpen = row.kind === 'dir' && expanded.has(row.path)}
-        {@const count = row.truncated ? 0 : (counts.get(row.path) ?? 0)}
+        {@const count = isEntry(row) ? (counts.get(row.path) ?? 0) : 0}
         <div
           class="row"
           class:current={isCurrent}
@@ -339,6 +358,9 @@
           {#if row.truncated}
             <span class="chev"></span>
             <span class="name faint" title="Folders list at most 5,000 entries">Not all entries shown</span>
+          {:else if row.error !== undefined}
+            <span class="chev"></span>
+            <span class="name error" title="{row.error} (click to retry)">Could not load: {row.error}</span>
           {:else if row.kind === 'dir'}
             <span class="chev"><Icon name={isOpen ? 'chevron-down' : 'chevron-right'} size={12} /></span>
             <span class="name dirname" title={row.path}>{row.name}</span>
@@ -414,7 +436,10 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .dirname {
+  .error {
+    color: var(--danger);
+  }
+    .dirname {
     color: var(--text-muted);
   }
   .dir {

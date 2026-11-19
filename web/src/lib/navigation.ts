@@ -214,8 +214,9 @@ function onPopState(e: PopStateEvent): void {
   else if (loc) adopt(loc);
 }
 
-/** `#d=<dir>`: the folder tree (shown for it) expands to the folder. */
+/** `#d=<dir>`: a files review's folder tree (shown for it) expands to the folder. */
 function revealDir(path: string): void {
+  if (hasDiff(app.review)) return;
   updateSettings({ sidebarTab: 'files', sidebarCollapsed: false });
   workspace.treeRevealDir = path;
 }

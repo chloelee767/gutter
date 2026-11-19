@@ -34,7 +34,7 @@ export const workspace = $state({
   helpOpen: false,
   /** Files review: folder the tree expands to (`#d=<dir>` from the CLI), relative to the root. */
   treeRevealDir: null as string | null,
-  /** Latest files changed on disk (SSE); `paths: null` = unknown which. The folder tree refetches what they touch. */
+  /** Files changed on disk (SSE, coalesced like the review refetch); `paths: null` = unknown which. The folder tree refetches what they touch. */
   diskChange: null as { paths: string[] | null } | null,
   /** The file tree takes focus once it is mounted (it may be opening with the sidebar). */
   treeFocusPending: false,

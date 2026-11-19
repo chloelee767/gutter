@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TreeListing } from '../../../src/shared/types';
 import { thread } from './comments/testdata';
-import { expandedKey, loadedAncestors, rollUpCounts, visibleFolderRows } from './foldertree';
+import { expandedKey, loadedAncestors, pruneListings, rollUpCounts, visibleFolderRows } from './foldertree';
 
 describe('rollUpCounts', () => {
   it('counts open threads per file and on every ancestor folder, with the root total under the empty path', () => {
@@ -89,6 +89,16 @@ describe('visibleFolderRows', () => {
     expect(visibleFolderRows(rootOnly, new Set(['docs'])).map((r) => r.path)).toEqual(['docs', 'pkg', 'README.md']);
   });
 
+  it('shows a could-not-load row under an expanded folder whose load failed', () => {
+    const rootOnly = new Map([['', listings.get('')!]]);
+    expect(visibleFolderRows(rootOnly, new Set(['docs', 'pkg']), new Map([['docs', 'HTTP 500']]))).toEqual([
+      { path: 'docs', name: 'docs', kind: 'dir', depth: 0 },
+      { path: 'docs', name: 'docs', kind: 'file', depth: 1, error: 'HTTP 500' },
+      { path: 'pkg', name: 'pkg', kind: 'dir', depth: 0 },
+      { path: 'README.md', name: 'README.md', kind: 'file', depth: 0 },
+    ]);
+  });
+
   it('is empty before the root listing loads', () => {
     expect(visibleFolderRows(new Map(), new Set())).toEqual([]);
   });
@@ -100,5 +110,22 @@ describe('loadedAncestors', () => {
     expect(loadedAncestors(['docs/my notes/new/x.md'], loaded)).toEqual(['', 'docs', 'docs/my notes']);
     expect(loadedAncestors(['pkg'], loaded)).toEqual(['', 'pkg']);
     expect(loadedAncestors(['docsy.md'], loaded)).toEqual(['']);
+  });
+});
+
+describe('pruneListings', () => {
+  it('stores the new listing and drops cached listings of subfolders it no longer has', () => {
+    const cached = new Map<string, TreeListing>([
+      ['', { dir: '', entries: [{ name: 'docs', path: 'docs', kind: 'dir' }], truncated: false }],
+      ['docs', { dir: 'docs', entries: [{ name: 'old', path: 'docs/old', kind: 'dir' }, { name: 'kept', path: 'docs/kept', kind: 'dir' }], truncated: false }],
+      ['docs/old', { dir: 'docs/old', entries: [{ name: 'deep', path: 'docs/old/deep', kind: 'dir' }], truncated: false }],
+      ['docs/old/deep', { dir: 'docs/old/deep', entries: [], truncated: false }],
+      ['docs/kept', { dir: 'docs/kept', entries: [], truncated: false }],
+      ['docsy', { dir: 'docsy', entries: [], truncated: false }],
+    ]);
+    const refetched: TreeListing = { dir: 'docs', entries: [{ name: 'kept', path: 'docs/kept', kind: 'dir' }], truncated: false };
+    const next = pruneListings(cached, refetched);
+    expect([...next.keys()].sort()).toEqual(['', 'docs', 'docs/kept', 'docsy']);
+    expect(next.get('docs')).toBe(refetched);
   });
 });
