@@ -133,6 +133,8 @@ export interface GutterReviewService extends ReviewService {
   cachedPaths(reviewId: string): Set<string> | null;
   /** Old path of a renamed/copied file in the last computed file list (by its new path), else null. */
   oldPathOf(reviewId: string, path: string): string | null;
+  /** The single target word when it names a path, i.e. when `parseTarget` gives a files target; null for diff targets. */
+  pathTargetWord(cwd: string, args: string[]): Promise<string | null>;
   /** `context()` plus the resolved revision labels and warnings (for the CLI). */
   describe(reviewId: string, opts?: { refresh?: boolean }): Promise<ReviewDescription>;
 }
@@ -280,7 +282,7 @@ export class LocalReviewService implements GutterReviewService {
   }
 
   /** The single target word when it names a path (`./x`, `../x`, `/x`, `.`, `..`, or an existing path that is not also a revision). */
-  private async pathTargetWord(cwd: string, args: string[]): Promise<string | null> {
+  async pathTargetWord(cwd: string, args: string[]): Promise<string | null> {
     const words = args.map((a) => a.trim()).filter((a) => a !== '');
     if (words.length !== 1) return null;
     const word = words[0]!;

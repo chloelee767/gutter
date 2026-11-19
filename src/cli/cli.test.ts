@@ -337,6 +337,13 @@ describe('files reviews', () => {
     expect(reviews.map((r) => [r.repoRoot, r.openThreads])).toEqual([[join(notes, 'sub'), 1]]);
   });
 
+  it('adds to the review of the commented file even when the target word has no allowed root', async () => {
+    await gutter(['.', '--no-open'], { cwd: notes });
+    const added = await gutter(['add', 'notes/plan.md:1', '-m', 'hi', '/'], { cwd: dir });
+    expect(added.code, added.stderr).toBe(0);
+    expect(added.stderr).toBe(`gutter: files review: ${notes}`);
+  });
+
   it('refuses the old side', async () => {
     expect((await gutter(['add', 'plan.md:1', '-m', 'x', '--side', 'old', '.'], { cwd: notes })).code).toBe(1);
   });

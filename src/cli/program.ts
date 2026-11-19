@@ -126,12 +126,14 @@ export function buildProgram(io: CliIO): Command {
    * word's root, so `gutter add proj/plan.md:3 -m ... .` lands in the `proj` review the user reads it in.
    */
   async function parseAddTarget(core: CoreServices, target: string[], commentedPath: string, root?: string): Promise<ParsedTarget> {
-    const parsed = await core.reviews.parseTarget(io.cwd, target, { root });
     const commented = resolve(io.cwd, commentedPath);
-    if (parsed.target.kind !== 'files' || !existsSync(commented)) return announceRoot(parsed);
-    const fromFile = await core.reviews.parseTarget(io.cwd, [commented], { root });
-    const fileReviewExists = (await core.store.read(reviewIdFor(fromFile.repoRoot, fromFile.target))) !== null;
-    return announceRoot(fileReviewExists ? fromFile : parsed);
+    if (existsSync(commented) && (await core.reviews.pathTargetWord(io.cwd, target)) !== null) {
+      // Before the target word, whose root may be refused (e.g. `.` in $HOME) although the file's review would take it.
+      // A file without an allowed root of its own falls through to the target word's error.
+      const fromFile = await core.reviews.parseTarget(io.cwd, [commented], { root }).catch(() => null);
+      if (fromFile && (await core.store.read(reviewIdFor(fromFile.repoRoot, fromFile.target))) !== null) return announceRoot(fromFile);
+    }
+    return announceRoot(await core.reviews.parseTarget(io.cwd, target, { root }));
   }
 
   function oldSideInFilesReview(): GutterError {
