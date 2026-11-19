@@ -157,6 +157,94 @@ describe('createThread', () => {
   });
 });
 
+const PLAN = '# Plan\n\nWe migrate the orders DB first.\nThen the rest.\n';
+const PHRASE_AT = PLAN.indexOf('orders DB');
+
+function addChars(ctx: ReviewContext, content: string, start: number, end: number) {
+  return comments.createThread(ctx, { path: 'plan.md', side: 'new', start, end, contentHash: sha256Hex(content), body: 'why?', author: 'ann' });
+}
+
+describe('char-precise threads', () => {
+  it('creates a chars thread', async () => {
+    const { ctx } = await review('r1', { 'new:plan.md': PLAN });
+    const thread = await addChars(ctx, PLAN, PHRASE_AT, PHRASE_AT + 9);
+    expect(thread.granularity).toBe('chars');
+    expect((await store.read('r1'))!.threads[0]!.granularity).toBe('chars');
+    expect(thread.resolution).toMatchObject({ state: 'anchored', start: PHRASE_AT, end: PHRASE_AT + 9, startLine: 3, endLine: 3, text: 'orders DB' });
+  });
+
+  it('counts an end at a line start as the previous line', async () => {
+    const { ctx } = await review('r1', { 'new:plan.md': PLAN });
+    const lineEnd = PLAN.indexOf('Then');
+    const thread = await addChars(ctx, PLAN, PHRASE_AT, lineEnd);
+    expect(thread.resolution).toMatchObject({ startLine: 3, endLine: 3, text: 'orders DB first.\n' });
+  });
+
+  it('follows an insertion before it', async () => {
+    const { ctx, contents } = await review('r1', { 'new:plan.md': PLAN });
+    await addChars(ctx, PLAN, PHRASE_AT, PHRASE_AT + 9);
+    contents.set('new:plan.md', 'Intro\n\n' + PLAN);
+    const [resolved] = await comments.resolveAll(ctx);
+    expect(resolved!.resolution).toMatchObject({ state: 'anchored', text: 'orders DB', startLine: 5, endLine: 5, start: PHRASE_AT + 7, end: PHRASE_AT + 16 });
+  });
+
+  it('reports text edited inside the range as changed', async () => {
+    const { ctx, contents } = await review('r1', { 'new:plan.md': PLAN });
+    await addChars(ctx, PLAN, PHRASE_AT, PHRASE_AT + 9);
+    contents.set('new:plan.md', PLAN.replace('orders DB', 'orders database'));
+    const [resolved] = await comments.resolveAll(ctx);
+    expect(resolved!.resolution).toMatchObject({ state: 'changed', text: 'orders database', originalText: 'orders DB' });
+  });
+
+  it('orphans a deleted range near its old line', async () => {
+    const { ctx, contents } = await review('r1', { 'new:plan.md': PLAN });
+    await addChars(ctx, PLAN, PHRASE_AT, PHRASE_AT + 9);
+    contents.set('new:plan.md', PLAN.replace('We migrate the orders DB first.\n', ''));
+    const [resolved] = await comments.resolveAll(ctx);
+    expect(resolved!.resolution).toMatchObject({ state: 'orphaned', start: null, end: null, startLine: null, nearLine: 3 });
+  });
+
+  it('re-anchors a comment made on a stale version onto the current text', async () => {
+    const { ctx, contents } = await review('r1', { 'new:plan.md': PLAN });
+    await comments.snapshot(PLAN);
+    contents.set('new:plan.md', 'Intro\n\n' + PLAN);
+    const thread = await addChars(ctx, PLAN, PHRASE_AT, PHRASE_AT + 9);
+    expect(thread.anchor.original.docHash).toBe(sha256Hex(PLAN));
+    expect(thread.resolution).toMatchObject({ state: 'anchored', text: 'orders DB', startLine: 5, start: PHRASE_AT + 7 });
+  });
+
+  it('refuses with CONFLICT when the text seen on a stale version is gone', async () => {
+    const { ctx, contents } = await review('r1', { 'new:plan.md': PLAN });
+    await comments.snapshot(PLAN);
+    contents.set('new:plan.md', PLAN.replace('We migrate the orders DB first.\n', ''));
+    await expect(addChars(ctx, PLAN, PHRASE_AT, PHRASE_AT + 9)).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect((await store.read('r1'))!.threads).toHaveLength(0);
+  });
+
+  it('rejects invalid ranges', async () => {
+    const emoji = 'Ship it \u{1F680} now\n';
+    const { ctx } = await review('r1', { 'new:plan.md': PLAN, 'new:emoji.md': emoji });
+    await expect(addChars(ctx, PLAN, 5, 5)).rejects.toMatchObject({ code: 'INVALID' });
+    await expect(addChars(ctx, PLAN, 6, 4)).rejects.toMatchObject({ code: 'INVALID' });
+    await expect(addChars(ctx, PLAN, -1, 4)).rejects.toMatchObject({ code: 'INVALID' });
+    await expect(addChars(ctx, PLAN, 0, PLAN.length + 1)).rejects.toMatchObject({ code: 'INVALID' });
+    await expect(addChars(ctx, PLAN, 0.5, 4)).rejects.toMatchObject({ code: 'INVALID' });
+    await expect(addChars(ctx, PLAN, PLAN.indexOf('\n\n'), PLAN.indexOf('We'))).rejects.toMatchObject({ code: 'INVALID' });
+    const insidePair = emoji.indexOf('\u{1F680}') + 1;
+    await expect(
+      comments.createThread(ctx, { path: 'emoji.md', side: 'new', start: 0, end: insidePair, contentHash: sha256Hex(emoji), body: 'b', author: 'a' }),
+    ).rejects.toMatchObject({ code: 'INVALID' });
+    expect((await store.read('r1'))!.threads).toHaveLength(0);
+  });
+
+  it('keeps lines threads whole-line, without a granularity', async () => {
+    const { ctx } = await review('r1', { 'new:plan.md': PLAN });
+    const thread = await comments.createThread(ctx, { path: 'plan.md', side: 'new', startLine: 3, endLine: 3, contentHash: sha256Hex(PLAN), body: 'b', author: 'a' });
+    expect(thread).not.toHaveProperty('granularity');
+    expect(thread.resolution).toMatchObject({ start: PLAN.indexOf('We'), end: PLAN.indexOf('Then'), text: 'We migrate the orders DB first.\n' });
+  });
+});
+
 describe('resolveAll', () => {
   it('follows edits, persists the moved anchors and snapshots their version', async () => {
     const { ctx, contents } = await review('r1', { 'new:main.go': MAIN });

@@ -1,10 +1,10 @@
 import type { Anchor, Comment, ResolvedThread, Resolution, ReviewRecord, Side, Thread, ThreadStatus } from '../shared/types.js';
-import { GutterError, type CommentService, type ReviewContext, type ReviewStore } from './contracts.js';
+import { GutterError, type CommentService, type CreateThreadInput, type ReviewContext, type ReviewStore } from './contracts.js';
 import { makeSnapshot, resolveAnchor, sameSnapshot, type CharResolution } from './anchor.js';
 import { sha256Hex } from './hash.js';
 import { isCommentId, isThreadId, matchesIdQuery, newId } from './ids.js';
 import { validateRelPath } from './paths.js';
-import { LineIndex, type Range } from './text.js';
+import { LineIndex, splitsSurrogatePair, type Range } from './text.js';
 
 interface FileVersion {
   content: string;
@@ -40,6 +40,30 @@ function requireLine(value: unknown, name: string): number {
   return value as number;
 }
 
+function requireOffset(value: unknown, name: string): number {
+  if (!Number.isInteger(value) || (value as number) < 0) {
+    throw new GutterError('INVALID', `${name} must be a non-negative integer`);
+  }
+  return value as number;
+}
+
+function requireCharRange(content: string, start: number, end: number): Range {
+  if (start >= end) throw new GutterError('INVALID', `end ${end} must be after start ${start}`);
+  if (end > content.length) throw new GutterError('INVALID', `chars ${start}-${end} are outside the file (${content.length} chars)`);
+  if (splitsSurrogatePair(content, start) || splitsSurrogatePair(content, end)) {
+    throw new GutterError('INVALID', `chars ${start}-${end} split a character`);
+  }
+  if (content.slice(start, end).trim() === '') throw new GutterError('INVALID', 'the selected text is only whitespace');
+  return { start, end };
+}
+
+function requireLineRange(lines: LineIndex, startLine: number, endLine: number): Range {
+  if (endLine > lines.lineCount) {
+    throw new GutterError('INVALID', `lines ${startLine}-${endLine} are outside the file (${lines.lineCount} lines)`);
+  }
+  return lineRange(lines, startLine, endLine);
+}
+
 /** [start of startLine, end of endLine including its line terminator). */
 export function lineRange(lines: LineIndex, startLine: number, endLine: number): Range {
   return { start: lines.lineStart(startLine), end: lines.lineEndWithNewline(endLine) };
@@ -64,10 +88,10 @@ function orphaned(thread: Thread, nearLine: number | null, inDiff: boolean): Res
 }
 
 function toResolution(thread: Thread, found: CharResolution, file: FileVersion, inDiff: boolean): Resolution {
-  if (found.state === 'orphaned' || found.startLine === null || found.endLine === null) {
+  if (found.state === 'orphaned' || found.start === null || found.end === null || found.startLine === null || found.endLine === null) {
     return orphaned(thread, found.nearLine, inDiff);
   }
-  const range = lineRange(file.lines, found.startLine, found.endLine);
+  const range = thread.granularity === 'chars' ? { start: found.start, end: found.end } : lineRange(file.lines, found.startLine, found.endLine);
   return {
     state: found.state,
     startLine: found.startLine,
@@ -195,20 +219,27 @@ export class LocalCommentService implements CommentService {
 
   // ------------------------------------------------------------ creating
 
-  async createThread(
-    ctx: ReviewContext,
-    input: { path: string; side: Side; startLine: number; endLine: number; contentHash: string; body: string; author: string },
-  ): Promise<ResolvedThread> {
+  async createThread(ctx: ReviewContext, input: CreateThreadInput): Promise<ResolvedThread> {
     const body = requireBody(input.body);
     validateRelPath(input.path);
     if (input.side !== 'old' && input.side !== 'new') throw new GutterError('INVALID', `invalid side: ${String(input.side)}`);
-    const startLine = requireLine(input.startLine, 'startLine');
-    const endLine = requireLine(input.endLine, 'endLine');
-    if (endLine < startLine) throw new GutterError('INVALID', `endLine ${endLine} is before startLine ${startLine}`);
+    const chars = 'start' in input;
+    let rangeIn: (seen: FileVersion) => Range;
+    if (chars) {
+      const start = requireOffset(input.start, 'start');
+      const end = requireOffset(input.end, 'end');
+      rangeIn = (seen) => requireCharRange(seen.content, start, end);
+    } else {
+      const startLine = requireLine(input.startLine, 'startLine');
+      const endLine = requireLine(input.endLine, 'endLine');
+      if (endLine < startLine) throw new GutterError('INVALID', `endLine ${endLine} is before startLine ${startLine}`);
+      rangeIn = (seen) => requireLineRange(seen.lines, startLine, endLine);
+    }
 
     const file = await this.loadFile(ctx, input.path, input.side);
     if (!file) throw new GutterError('FILE_MISSING', `${input.path} does not exist on the ${input.side} side (or is binary/too large)`);
-    const anchor = await this.anchorLines(file, input.contentHash, startLine, endLine);
+    const seen = input.contentHash === file.hash ? file : await this.seenVersion(input.contentHash);
+    const anchor = this.anchorRange(file, seen, rangeIn(seen));
     await this.store.writeSnapshot(file.content);
 
     const taken = await this.allIds();
@@ -222,6 +253,7 @@ export class LocalCommentService implements CommentService {
       status: 'open',
       createdAt,
       comments: [comment],
+      ...(chars ? { granularity: 'chars' as const } : {}),
     };
     await this.store.update(ctx.record.id, (record) => {
       record.threads.push(thread);
@@ -231,16 +263,12 @@ export class LocalCommentService implements CommentService {
   }
 
   /**
-   * Anchors lines of the version the user saw (`contentHash`). When that is not
-   * the current content, the anchor is built on the snapshot of the seen version
-   * and resolved to the current one; the original keeps what the user saw.
+   * Anchors a range of the version the user saw. When that is not the current
+   * content, the anchor is built on the seen version and resolved to the
+   * current one; the original keeps what the user saw.
    */
-  private async anchorLines(file: FileVersion, contentHash: string, startLine: number, endLine: number): Promise<Anchor> {
-    const seen = contentHash === file.hash ? file : await this.seenVersion(contentHash);
-    if (endLine > seen.lines.lineCount) {
-      throw new GutterError('INVALID', `lines ${startLine}-${endLine} are outside the file (${seen.lines.lineCount} lines)`);
-    }
-    const seenSnapshot = makeSnapshot(seen.content, seen.hash, lineRange(seen.lines, startLine, endLine));
+  private anchorRange(file: FileVersion, seen: FileVersion, range: Range): Anchor {
+    const seenSnapshot = makeSnapshot(seen.content, seen.hash, range);
     if (seen === file) return { original: seenSnapshot, current: seenSnapshot };
 
     const seenAnchor = { original: seenSnapshot, current: seenSnapshot };
