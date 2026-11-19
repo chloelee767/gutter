@@ -36,7 +36,9 @@
     </div>
   {:else}
     <h2>{review.title}</h2>
-    <div class="meta"><span class="mono faint">{targetLabel(review.target)}</span></div>
+    <div class="meta">
+      {#if hasDiff(review)}<span class="mono faint">{targetLabel(review.target)}</span>{:else}<span class="faint">Files as they are on disk, no diff</span>{/if}
+    </div>
   {/if}
 
   {#if !hasDiff(review)}
@@ -48,7 +50,7 @@
       <dt>Comments</dt>
       <dd>{threadCounts.open} open · {threadCounts.resolved} resolved</dd>
     </dl>
-    <p class="faint">Open a file from the Files tab or with {formatKeys('Mod+P')}.</p>
+    <p class="faint">Browse the folder in the Files tab, or open any file with {formatKeys('Mod+P')}.</p>
   {:else}
     <dl class="facts">
       <dt>Files</dt>
