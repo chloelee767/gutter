@@ -16,9 +16,14 @@ type Handler = NonNullable<NonNullable<RemarkRehypeOptions['handlers']>['root']>
 export const SRC_START_ATTR = 'data-src-start';
 export const SRC_END_ATTR = 'data-src-end';
 
+export type RewriteUrl = (
+  kind: 'img' | 'link',
+  href: string,
+) => { href: string; attrs?: Record<string, string> } | null;
+
 export interface RenderOptions {
-  /** Absolute path of the markdown file; enables relative image/link rewriting. */
-  docPath?: string;
+  /** Rewrites relative image sources and link hrefs (as written in the source); null leaves the URL unchanged. */
+  rewriteUrl?: RewriteUrl;
   /** Stamp data-src-start/end on elements (needed for the DOM <-> source map). Default true. */
   positions?: boolean;
 }
@@ -65,12 +70,6 @@ const stampPositions: Plugin<[], HastRoot> = () => (tree) => {
 };
 
 const EXTERNAL_RE = /^[a-z][a-z0-9+.-]*:|^\/\//i;
-const MARKDOWN_RE = /\.(md|markdown|mdx)$/i;
-
-function dirname(path: string): string {
-  const i = path.lastIndexOf('/');
-  return i <= 0 ? '/' : path.slice(0, i);
-}
 
 /** Resolves a relative URL path against an absolute directory. Returns the decoded absolute path. */
 export function resolveRelativePath(dir: string, rel: string): string {
@@ -78,17 +77,19 @@ export function resolveRelativePath(dir: string, rel: string): string {
   return decodeURIComponent(url.pathname);
 }
 
-const rewriteUrls: Plugin<[{ docPath?: string }], HastRoot> =
-  ({ docPath }) =>
+const rewriteUrls: Plugin<[{ rewriteUrl?: RewriteUrl }], HastRoot> =
+  ({ rewriteUrl }) =>
   (tree) => {
-    const dir = docPath ? dirname(docPath) : null;
+    const apply = (node: Element, kind: 'img' | 'link', prop: 'src' | 'href', url: string) => {
+      const rewritten = rewriteUrl?.(kind, url);
+      if (!rewritten) return;
+      node.properties[prop] = rewritten.href;
+      Object.assign(node.properties, rewritten.attrs);
+    };
     visit(tree, 'element', (node: Element) => {
       if (node.tagName === 'img') {
         const src = node.properties?.src;
-        if (dir && typeof src === 'string' && src && !EXTERNAL_RE.test(src)) {
-          const abs = src.startsWith('/') ? decodeURIComponent(src) : resolveRelativePath(dir, src);
-          node.properties.src = `/api/asset?path=${encodeURIComponent(abs)}`;
-        }
+        if (typeof src === 'string' && src && !EXTERNAL_RE.test(src)) apply(node, 'img', 'src', src);
         node.properties.loading = 'lazy';
       }
       if (node.tagName === 'a') {
@@ -102,20 +103,10 @@ const rewriteUrls: Plugin<[{ docPath?: string }], HastRoot> =
           return;
         }
         if (href.startsWith('#')) return;
-        const [pathPart, hash] = splitHash(href);
-        if (dir && MARKDOWN_RE.test(pathPart)) {
-          const abs = pathPart.startsWith('/') ? decodeURIComponent(pathPart) : resolveRelativePath(dir, pathPart);
-          node.properties.href = `/?file=${encodeURIComponent(abs)}${hash}`;
-          node.properties.dataMarginDoc = abs;
-        }
+        apply(node, 'link', 'href', href);
       }
     });
   };
-
-function splitHash(href: string): [string, string] {
-  const i = href.indexOf('#');
-  return i === -1 ? [href, ''] : [href.slice(0, i), href.slice(i)];
-}
 
 function processor(options: RenderOptions) {
   const withPositions = options.positions !== false;
@@ -133,7 +124,7 @@ function processor(options: RenderOptions) {
     .use(withPositions ? stampPositions : () => undefined)
     .use(rehypeHighlight, { detect: false })
     .use(rehypeSanitize, schema)
-    .use(rewriteUrls, { docPath: options.docPath });
+    .use(rewriteUrls, { rewriteUrl: options.rewriteUrl });
 }
 
 export function renderMarkdownToHast(source: string, options: RenderOptions = {}): HastRoot {

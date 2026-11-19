@@ -1,11 +1,11 @@
 // Ported from margin: web/src/lib/render/markdown.test.ts (keep in sync).
 // @vitest-environment happy-dom
 import { describe, expect, test } from 'vitest';
-import { renderMarkdown, resolveRelativePath } from './markdown';
+import { renderMarkdown, resolveRelativePath, type RenderOptions } from './markdown';
 
-function dom(md: string, docPath = '/home/me/notes/plan.md'): HTMLElement {
+function dom(md: string, options: RenderOptions = {}): HTMLElement {
   const el = document.createElement('div');
-  el.innerHTML = renderMarkdown(md, { docPath });
+  el.innerHTML = renderMarkdown(md, options);
   return el;
 }
 
@@ -37,25 +37,51 @@ describe('renderMarkdown', () => {
     expect(el.querySelector('a')!.getAttribute('href')).toBeNull();
   });
 
-  test('relative images go through /api/asset resolved against the doc directory', () => {
-    const el = dom('![a](./img/a%20b.png) ![b](../b.png) ![c](https://x.test/c.png)');
-    const srcs = Array.from(el.querySelectorAll('img')).map((i) => i.getAttribute('src'));
-    expect(srcs).toEqual([
-      `/api/asset?path=${encodeURIComponent('/home/me/notes/img/a b.png')}`,
-      `/api/asset?path=${encodeURIComponent('/home/me/b.png')}`,
-      'https://x.test/c.png',
-    ]);
+  test('rewriteUrl rewrites relative image sources', () => {
+    const el = dom('![a](./img/a%20b.png) ![b](https://x.test/b.png)', {
+      rewriteUrl: (kind, href) => (kind === 'img' ? { href: `/asset?path=${href}` } : null),
+    });
+    const [a, b] = Array.from(el.querySelectorAll('img'));
+    expect(a!.getAttribute('src')).toBe('/asset?path=./img/a%20b.png');
+    expect(a!.getAttribute('loading')).toBe('lazy');
+    expect(b!.getAttribute('src')).toBe('https://x.test/b.png');
   });
 
-  test('links to markdown files open in margin; external links open in a new tab', () => {
-    const el = dom('[a](other.md#sec) [b](https://example.com) [c](#local) [d](./img.png)');
-    const [a, b, c, d] = Array.from(el.querySelectorAll('a'));
-    expect(a!.getAttribute('href')).toBe(`/?file=${encodeURIComponent('/home/me/notes/other.md')}#sec`);
-    expect(a!.getAttribute('data-margin-doc')).toBe('/home/me/notes/other.md');
+  test('rewriteUrl rewrites relative links and adds its attributes; external links open in a new tab', () => {
+    const el = dom('[a](b.md#sec) [b](https://example.com) [c](#local)', {
+      rewriteUrl: (kind) => (kind === 'link' ? { href: '/x', attrs: { 'data-gutter-path': 'docs/b.md' } } : null),
+    });
+    const [a, b, c] = Array.from(el.querySelectorAll('a'));
+    expect(a!.getAttribute('href')).toBe('/x');
+    expect(a!.getAttribute('data-gutter-path')).toBe('docs/b.md');
+    expect(b!.getAttribute('href')).toBe('https://example.com');
     expect(b!.getAttribute('target')).toBe('_blank');
     expect(b!.getAttribute('rel')).toBe('noopener noreferrer');
     expect(c!.getAttribute('href')).toBe('#local');
-    expect(d!.getAttribute('href')).toBe('./img.png');
+  });
+
+  test('rewriteUrl receives the URL as written; returning null leaves it unchanged', () => {
+    const seen: string[] = [];
+    const el = dom('[a](./img.png) ![b](../b.png)', {
+      rewriteUrl: (kind, href) => {
+        seen.push(`${kind} ${href}`);
+        return null;
+      },
+    });
+    expect(seen).toEqual(['link ./img.png', 'img ../b.png']);
+    expect(el.querySelector('a')!.getAttribute('href')).toBe('./img.png');
+    expect(el.querySelector('img')!.getAttribute('src')).toBe('../b.png');
+  });
+
+  test('without rewriteUrl relative URLs are left as written', () => {
+    const el = dom('[a](b.md) ![b](./b.png)');
+    expect(el.querySelector('a')!.getAttribute('href')).toBe('b.md');
+    expect(el.querySelector('img')!.getAttribute('src')).toBe('./b.png');
+  });
+
+  test('sanitize strips data-gutter-path written in the markdown source', () => {
+    const el = dom('<a href="https://example.com" data-gutter-path="docs/b.md">x</a>');
+    expect(el.querySelector('a')!.hasAttribute('data-gutter-path')).toBe(false);
   });
 
   test('frontmatter renders as a subtle block, code gets highlighted', () => {
