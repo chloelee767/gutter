@@ -125,6 +125,10 @@ export interface GutterReviewService extends ReviewService {
   readPolicy(reviewId: string): Promise<ReadPolicy>;
   /** Head root without resolving revisions (cheap; the dir may not exist yet). */
   headRootOf(reviewId: string): Promise<string>;
+  /** Whether the head root is in a git work tree (diff reviews always are; files reviews ask git). */
+  isGit(reviewId: string): Promise<boolean>;
+  /** Bytes of a file under the head root (its real path must stay there; `.git` refused). */
+  readAsset(reviewId: string, path: string): Promise<Buffer>;
   /** Paths of the last computed file list (for `OpenedFile.inReview`). */
   cachedPaths(reviewId: string): Set<string> | null;
   /** Old path of a renamed/copied file in the last computed file list (by its new path), else null. */
@@ -159,6 +163,13 @@ function shortOid(oid: string | null): string | null {
 function errorMessage(err: unknown): string {
   if (err instanceof CommandError) return err.stderr.trim().split('\n').at(-1) || err.message;
   return err instanceof Error ? err.message : String(err);
+}
+
+function inGitWorkTree(dir: string): Promise<boolean> {
+  return toplevel(dir).then(
+    () => true,
+    () => false,
+  );
 }
 
 function isGitDirPath(relPath: string): boolean {
@@ -430,10 +441,7 @@ export class LocalReviewService implements GutterReviewService {
 
   private async resolveFiles(record: ReviewRecord): Promise<Resolved> {
     const root = record.repoRoot;
-    const git = await toplevel(root).then(
-      () => true,
-      () => false,
-    );
+    const git = await inGitWorkTree(root);
     return {
       record,
       repoRoot: root,
@@ -931,6 +939,11 @@ export class LocalReviewService implements GutterReviewService {
     return (await this.shape(reviewId)).headRoot;
   }
 
+  async isGit(reviewId: string): Promise<boolean> {
+    const { target, headRoot } = await this.shape(reviewId);
+    return target.kind !== 'files' || inGitWorkTree(headRoot);
+  }
+
   private goRoots(): Promise<string[]> {
     this.goRootsPromise ??= runProcess('go', ['env', 'GOROOT', 'GOMODCACHE'], { timeoutMs: 15_000 })
       .then((r) =>
@@ -999,6 +1012,27 @@ export class LocalReviewService implements GutterReviewService {
     const content = data.toString('utf8');
     if (relPath !== null) await this.comments.snapshot(content);
     return { ...base, content, hash: sha256Hex(content), tooLarge: false };
+  }
+
+  async readAsset(reviewId: string, path: string): Promise<Buffer> {
+    validateRelPath(path);
+    const refused = () => new GutterError('INVALID', `reading ${path} is not allowed (outside the review root or inside .git)`);
+    if (isGitDirPath(path)) throw refused();
+    const headRoot = await this.headRootOf(reviewId);
+    const realHead = await realpath(headRoot).catch(() => {
+      throw new GutterError('NOT_FOUND', `${headRoot} does not exist`);
+    });
+    let real: string;
+    try {
+      real = await realpath(join(realHead, path));
+    } catch {
+      throw new GutterError('FILE_MISSING', `file not found: ${path}`);
+    }
+    if (!isUnder(real, realHead) || isGitDirPath(relative(realHead, real))) throw refused();
+    const info = await stat(real);
+    if (!info.isFile()) throw new GutterError('INVALID', `not a regular file: ${path}`);
+    if (info.size > MAX_SIDE_BYTES) throw new GutterError('INVALID', `${path} is too large`);
+    return readFile(real);
   }
 
   async allFiles(reviewId: string): Promise<string[]> {

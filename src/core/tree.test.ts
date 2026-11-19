@@ -76,6 +76,33 @@ describe('listDirectory (git)', () => {
     const listing = await listDirectory(root, '', true);
     expect(listing.entries.map((e) => e.name)).toEqual(['.github', 'src', '.gitignore']);
   });
+
+  it('lists a tracked file that matches an ignore pattern', async () => {
+    mkdirSync(root, { recursive: true });
+    initRepo(root, { 'kept.log': 'tracked', 'src/a.ts': 'a' });
+    writeFiles(root, { '.gitignore': '*.log\n', 'new.log': 'untracked' });
+    const listing = await listDirectory(root, '', true);
+    expect(listing.entries.map((e) => e.name)).toEqual(['src', '.gitignore', 'kept.log']);
+  });
+
+  it('drops ignored entries in a nested directory', async () => {
+    mkdirSync(root, { recursive: true });
+    initRepo(root, { '.gitignore': 'out/\n*.log\n', 'src/a.ts': 'a' });
+    writeFiles(root, { 'src/out/x': 'x', 'src/b.log': 'log', 'src/sub/c.ts': 'c' });
+    const listing = await listDirectory(root, 'src', true);
+    expect(listing.entries.map((e) => e.path)).toEqual(['src/sub', 'src/a.ts']);
+  });
+});
+
+describe('listDirectory errors', () => {
+  it('refuses a file as the directory', async () => {
+    writeFiles(root, { 'a.md': 'a' });
+    await expect(listDirectory(root, 'a.md', false)).rejects.toMatchObject({ code: 'INVALID', message: 'not a directory: a.md' });
+  });
+
+  it('reports a vanished root as NOT_FOUND', async () => {
+    await expect(listDirectory(root, '', false)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
 });
 
 describe('walkFiles', () => {

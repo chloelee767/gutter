@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -6,7 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createLspHub } from '../lsp/hub.js';
 import { sha256Hex } from '../core/hash.js';
 import { initRepo, isolateGitConfig, tempDir, writeFiles } from '../core/test-repo.js';
-import type { FileDiff, OpenedFile, ResolvedThread, ReviewSummary, ReviewView } from '../shared/types.js';
+import type { FileDiff, OpenedFile, ResolvedThread, ReviewSummary, ReviewView, TreeListing } from '../shared/types.js';
 import { startServer, type RunningServer } from './index.js';
 import { createCoreServices, type CoreServices } from './services.js';
 
@@ -262,6 +262,109 @@ describe('comments API', () => {
       body: JSON.stringify({ path: 'main.go', side: 'new', startLine: 99, endLine: 99, contentHash: diff.new.hash, body: 'x' }),
     });
     expect(res.status).toBe(400);
+  });
+});
+
+describe('files review', () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1, 2, 3]);
+  let folder: string;
+  let filesId: string;
+
+  beforeEach(async () => {
+    folder = join(dir, 'my notes');
+    writeFiles(folder, { 'plan.md': '# Plan\n\nShip **it** soon.\n', 'docs/a.md': 'a\n', 'a.txt': 'text\n', 'img/logo.svg': '<svg/>' });
+    writeFileSync(join(folder, 'img', 'a.png'), png);
+    writeFileSync(join(dir, 'secret.png'), png);
+    symlinkSync(join(dir, 'secret.png'), join(folder, 'link.png'));
+    ({ id: filesId } = await send<{ id: string }>('POST', '/api/reviews', { repoRoot: folder, target: { kind: 'files' } }));
+  });
+
+  async function openPlan(): Promise<OpenedFile> {
+    return json<OpenedFile>(`/api/fs?review=${filesId}&path=${encodeURIComponent(join(folder, 'plan.md'))}`);
+  }
+
+  it('has no diff features', async () => {
+    const view = await json<ReviewView>(`/api/reviews/${filesId}`);
+    expect(view).toMatchObject({ target: { kind: 'files' }, files: [], features: { diff: false, viewed: false, git: false } });
+    expect((await api(`/api/reviews/${filesId}/file?path=plan.md`)).status).toBe(400);
+  });
+
+  it('lists the tree lazily', async () => {
+    expect(await json<TreeListing>(`/api/reviews/${filesId}/tree?dir=`)).toEqual({
+      dir: '',
+      truncated: false,
+      entries: [
+        { name: 'docs', path: 'docs', kind: 'dir' },
+        { name: 'img', path: 'img', kind: 'dir' },
+        { name: 'a.txt', path: 'a.txt', kind: 'file' },
+        { name: 'plan.md', path: 'plan.md', kind: 'file' },
+      ],
+    });
+    expect((await json<TreeListing>(`/api/reviews/${filesId}/tree?dir=docs`)).entries).toEqual([{ name: 'a.md', path: 'docs/a.md', kind: 'file' }]);
+    expect((await api(`/api/reviews/${filesId}/tree?dir=plan.md`)).status).toBe(400);
+    expect((await api(`/api/reviews/${filesId}/tree?dir=..%2Fx`)).status).toBe(400);
+    expect((await api(`/api/reviews/${filesId}/tree?dir=nope`)).status).toBe(404);
+  });
+
+  it('serves image assets under the root only', async () => {
+    const res = await api(`/api/reviews/${filesId}/asset?path=img/a.png`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('image/png');
+    expect(Buffer.from(await res.arrayBuffer())).toEqual(png);
+
+    const svg = await api(`/api/reviews/${filesId}/asset?path=img/logo.svg`);
+    expect(svg.headers.get('content-type')).toBe('image/svg+xml');
+    expect(svg.headers.get('content-security-policy')).toBe('sandbox');
+
+    expect((await api(`/api/reviews/${filesId}/asset?path=link.png`)).status).toBe(400);
+    expect((await api(`/api/reviews/${filesId}/asset?path=..%2Fsecret.png`)).status).toBe(400);
+    const text = await api(`/api/reviews/${filesId}/asset?path=a.txt`);
+    expect(text.status).toBe(400);
+    expect((await text.json()).error.code).toBe('INVALID');
+    const missing = await api(`/api/reviews/${filesId}/asset?path=img/nope.png`);
+    expect(missing.status).toBe(404);
+    expect((await missing.json()).error.code).toBe('FILE_MISSING');
+  });
+
+  it('creates char-range threads', async () => {
+    const opened = await openPlan();
+    const start = opened.content.indexOf('**it**');
+    const thread = await send<ResolvedThread>('POST', `/api/reviews/${filesId}/threads`, {
+      path: 'plan.md',
+      side: 'new',
+      start,
+      end: start + '**it**'.length,
+      contentHash: opened.hash,
+      body: 'What is it?',
+    });
+    expect(thread).toMatchObject({ granularity: 'chars', resolution: { state: 'anchored', start, end: start + 6, startLine: 3, endLine: 3 } });
+  });
+
+  it('rejects a thread with both or neither ranges', async () => {
+    const opened = await openPlan();
+    const base = { path: 'plan.md', side: 'new', contentHash: opened.hash, body: 'x' };
+    for (const range of [{ start: 0, end: 1, startLine: 1, endLine: 1 }, {}, { start: 0, endLine: 1 }]) {
+      const res = await api(`/api/reviews/${filesId}/threads`, { method: 'POST', body: JSON.stringify({ ...base, ...range }) });
+      expect(res.status, JSON.stringify(range)).toBe(400);
+    }
+  });
+
+  it('opens and saves files', async () => {
+    const opened = await openPlan();
+    expect(opened).toMatchObject({ relPath: 'plan.md', inReview: true, editable: true });
+    await send('PUT', `/api/reviews/${filesId}/file`, { path: 'plan.md', content: 'edited\n', baseHash: opened.hash });
+    expect((await openPlan()).content).toBe('edited\n');
+  });
+
+  it('sends files events', async () => {
+    const events = await openEvents(`/api/reviews/${filesId}/events`);
+    try {
+      await new Promise((r) => setTimeout(r, 200)); // let the watcher start
+      writeFileSync(join(folder, 'docs', 'a.md'), 'changed\n');
+      expect(await events.next('files')).toEqual({ type: 'files', paths: ['docs/a.md'] });
+    } finally {
+      events.close();
+    }
   });
 });
 

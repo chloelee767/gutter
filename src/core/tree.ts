@@ -53,12 +53,15 @@ function byDirsThenName(a: TreeEntry, b: TreeEntry): number {
 
 /** Lists one directory (`dir` is root-relative, '' for the root). In a git root, ignored entries and `.git` are dropped. */
 export async function listDirectory(root: string, dir: string, git: boolean, cap = 5000): Promise<TreeListing> {
-  const realRoot = await realpath(root);
+  const realRoot = await realpath(root).catch(() => {
+    throw new GutterError('NOT_FOUND', `folder ${root} no longer exists`);
+  });
   const absDir = join(root, dir);
   const realDir = await realpath(absDir).catch(() => {
     throw new GutterError('NOT_FOUND', `no such directory: ${dir}`);
   });
   if (!isUnder(realDir, realRoot)) throw new GutterError('INVALID', `${dir} is outside the review root`);
+  if (!(await stat(realDir)).isDirectory()) throw new GutterError('INVALID', `not a directory: ${dir}`);
 
   const dirents = await readdir(absDir, { withFileTypes: true });
   const candidates = dirents.filter((d) => (git ? d.name !== '.git' : !isSkippedName(d.name)));

@@ -3,12 +3,17 @@
 import { existsSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { join, sep } from 'node:path';
 import { gitRaw, splitNul } from '../core/git.js';
+import { isJunkPath } from '../core/tree.js';
 
 export interface WatchOptions {
   debounceMs?: number;
   pollMs?: number;
   /** Skip fs.watch (tests, or platforms where it is unreliable). */
   forcePoll?: boolean;
+  /** The root is in a git work tree (default true). */
+  git?: boolean;
+  /** Without git, the polling fallback checks only these root-relative paths (it never walks the root). */
+  tracked?: () => string[];
 }
 
 export interface TreeWatcher {
@@ -21,10 +26,11 @@ export type ChangeListener = (paths: string[] | null) => void;
 
 const MAX_WAIT_MS = 1000;
 
-/** null = ignore; '*' = unknown/global change; otherwise a repo-relative path. */
-export function classifyChange(filename: string | null): string | null {
+/** null = ignore; '*' = unknown/global change; otherwise a repo-relative path. Without git, hidden and junk paths are ignored. */
+export function classifyChange(filename: string | null, opts: { git: boolean } = { git: true }): string | null {
   if (filename === null) return '*';
   const path = sep === '/' ? filename : filename.split(sep).join('/');
+  if (!opts.git) return isJunkPath(path) ? null : path;
   if (path === '.git' || path.startsWith('.git/')) {
     const rest = path.slice('.git/'.length);
     if (rest === 'HEAD' || rest === 'index') return '*';
@@ -37,6 +43,7 @@ export function classifyChange(filename: string | null): string | null {
 export function watchTree(root: string, onChange: ChangeListener, opts: WatchOptions = {}): TreeWatcher {
   const debounceMs = opts.debounceMs ?? 300;
   const pollMs = opts.pollMs ?? 2000;
+  const git = opts.git ?? true;
   let closed = false;
   let mode: TreeWatcher['mode'] = 'waiting';
   let fsWatcher: FSWatcher | null = null;
@@ -69,10 +76,15 @@ export function watchTree(root: string, onChange: ChangeListener, opts: WatchOpt
   const poll = async () => {
     pollTimer = null;
     if (closed) return;
-    const snapshot = await pollSnapshot(root).catch(() => null);
+    const snapshot = await (git ? pollSnapshot(root) : trackedSnapshot(root, opts.tracked?.() ?? [])).catch(() => null);
     if (snapshot && previous) {
       if (snapshot.get('\0HEAD') !== previous.get('\0HEAD')) record('*');
-      for (const [path, sig] of snapshot) if (!path.startsWith('\0') && previous.get(path) !== sig) record(path);
+      for (const [path, sig] of snapshot) {
+        if (path.startsWith('\0')) continue;
+        const before = previous.get(path);
+        // Without git, a path new to the snapshot was just opened by a client, not changed.
+        if (before === undefined ? git : before !== sig) record(path);
+      }
       for (const path of previous.keys()) if (!path.startsWith('\0') && !snapshot.has(path)) record(path);
     }
     if (snapshot) previous = snapshot;
@@ -95,7 +107,7 @@ export function watchTree(root: string, onChange: ChangeListener, opts: WatchOpt
     if (opts.forcePoll) return startPolling();
     try {
       fsWatcher = watch(root, { recursive: true, persistent: false }, (_event, filename) => {
-        const change = classifyChange(filename === null ? null : String(filename));
+        const change = classifyChange(filename === null ? null : String(filename), { git });
         if (change !== null) record(change);
       });
       fsWatcher.on('error', () => {
@@ -122,6 +134,20 @@ export function watchTree(root: string, onChange: ChangeListener, opts: WatchOpt
   };
 }
 
+function fileSignature(abs: string): string {
+  try {
+    const info = statSync(abs);
+    return `${info.mtimeMs}:${info.size}`;
+  } catch {
+    return 'missing';
+  }
+}
+
+/** path -> "mtime:size" for the given paths. */
+async function trackedSnapshot(root: string, paths: string[]): Promise<Map<string, string>> {
+  return new Map(paths.map((path) => [path, fileSignature(join(root, path))]));
+}
+
 /** path -> "mtime:size" for every changed/untracked file, plus "\0HEAD" -> HEAD oid. */
 async function pollSnapshot(root: string): Promise<Map<string, string>> {
   const [status, head] = await Promise.all([
@@ -132,14 +158,7 @@ async function pollSnapshot(root: string): Promise<Map<string, string>> {
   const snapshot = new Map<string, string>([['\0HEAD', head.stdout.toString('utf8').trim()]]);
   for (const entry of splitNul(status.stdout.toString('utf8'))) {
     const path = entry.slice(3);
-    let sig = 'missing';
-    try {
-      const info = statSync(join(root, path));
-      sig = `${info.mtimeMs}:${info.size}`;
-    } catch {
-      // deleted
-    }
-    snapshot.set(path, `${entry.slice(0, 2)}:${sig}`);
+    snapshot.set(path, `${entry.slice(0, 2)}:${fileSignature(join(root, path))}`);
   }
   return snapshot;
 }
