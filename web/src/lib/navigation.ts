@@ -5,6 +5,7 @@ import { editors, type Captured } from './editors.svelte';
 import { coalescesWithPreviousJump, NavigationHistory, throttleDelay, type JumpMark } from './history';
 import { BASE_SCHEME } from './models';
 import { monaco } from './monaco';
+import { isPlainRelPath } from './paths';
 import { updateSettings } from './settings.svelte';
 import { app, setNavigator, type Location } from './state.svelte';
 import { formatHash, parseHash } from './urlstate';
@@ -216,7 +217,7 @@ function onPopState(e: PopStateEvent): void {
 
 /** `#d=<dir>`: a files review's folder tree (shown for it) expands to the folder. */
 export function revealDir(path: string): void {
-  if (hasDiff(app.review)) return;
+  if (hasDiff(app.review) || !isPlainRelPath(path)) return;
   updateSettings({ sidebarTab: 'files', sidebarCollapsed: false });
   workspace.treeRevealDir = path;
 }

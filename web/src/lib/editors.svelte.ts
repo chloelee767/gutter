@@ -25,6 +25,7 @@ import {
   type ModelEntry,
 } from './models';
 import { baseEditorOptions, diffEditorOptions, DIFF_SIZE_LIMIT, liveEditorOptions, monaco } from './monaco';
+import { isPlainRelPath } from './paths';
 import { settings, updateSettings } from './settings.svelte';
 import { app, notify, refreshReview, type Location } from './state.svelte';
 import type { TextOffsets } from './textoffsets';
@@ -98,7 +99,8 @@ function joinPath(root: string, rel: string): string {
 function relativeToHead(review: ReviewView | null, absPath: string): string | null {
   if (!review) return null;
   const root = review.headRoot.endsWith('/') ? review.headRoot : review.headRoot + '/';
-  return absPath.startsWith(root) ? absPath.slice(root.length) : null;
+  const rel = absPath.startsWith(root) ? absPath.slice(root.length) : null;
+  return rel !== null && isPlainRelPath(rel) ? rel : null;
 }
 
 /** FileDiff without file contents (contents live in the models; '' marks a present side). */
@@ -478,6 +480,10 @@ class EditorController {
   private resolve(loc: Location, opts: ShowOptions = {}): { loc: Location; opts: ShowOptions } {
     const review = app.review;
     if (!review) return { loc, opts };
+    // A hand-written `#f=../x` is not a review file: open it as the path it names (the server decides on reading it).
+    if (loc.kind === 'review-file' && !isPlainRelPath(loc.path)) {
+      return { loc: { kind: 'file', absPath: joinPath(review.headRoot, loc.path), line: loc.line, column: loc.column }, opts };
+    }
     if (!hasDiff(review)) {
       const rel = loc.kind === 'file' ? relativeToHead(review, loc.absPath) : null;
       return rel ? { loc: { kind: 'review-file', path: rel, line: loc.line, column: loc.column }, opts } : { loc, opts };

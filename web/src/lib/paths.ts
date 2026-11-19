@@ -6,6 +6,11 @@ export interface PathLabel {
   rest: string; // path after the prefix
 }
 
+/** A root-relative path that stays under the root as written: no empty, `.` or `..` segments. */
+export function isPlainRelPath(path: string): boolean {
+  return path.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..');
+}
+
 function decodeModulePath(p: string): string {
   // The module cache escapes upper-case letters as "!" + lower-case.
   return p.replace(/!([a-z])/g, (_, c: string) => c.toUpperCase());

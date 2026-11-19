@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatPathLabel, labelPath } from './paths';
+import { formatPathLabel, isPlainRelPath, labelPath } from './paths';
 
 const label = (abs: string, roots = {}) => formatPathLabel(labelPath(abs, roots));
 
@@ -28,5 +28,19 @@ describe('labelPath', () => {
   it('shortens other home paths with ~', () => {
     expect(label('/Users/me/Code/other/x.ts')).toBe('~/Code/other/x.ts');
     expect(label('/etc/hosts')).toBe('/etc/hosts');
+  });
+});
+
+describe('isPlainRelPath', () => {
+  it('accepts a path of named segments', () => {
+    expect(isPlainRelPath('a.md')).toBe(true);
+    expect(isPlainRelPath('docs/my notes/a.md')).toBe(true);
+    expect(isPlainRelPath('.github/ci.yml')).toBe(true);
+  });
+
+  it('rejects empty, dot and dot-dot segments and absolute paths', () => {
+    for (const path of ['', '../a.md', 'docs/../../a.md', './a.md', 'docs//a.md', 'docs/', '/etc/hosts']) {
+      expect(isPlainRelPath(path), path).toBe(false);
+    }
   });
 });
