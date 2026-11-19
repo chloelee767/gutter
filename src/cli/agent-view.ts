@@ -27,6 +27,8 @@ export interface AgentThread {
   code: CodeLine[] | null;
   /** The commented lines as they were when the comment was made. */
   originalText: string;
+  /** Char-precise threads (made in the rendered view): the exact text commented on; null for line threads. */
+  quote: string | null;
   comments: Comment[];
   resolvedBy?: string;
   resolvedAt?: string;
@@ -43,6 +45,8 @@ export interface AgentReview {
     base: RevInfo | null;
     head: RevInfo;
   };
+  /** Files reviews: the root-relative file or folder the threads are limited to; null = all. */
+  filter: string | null;
   counts: { open: number; resolved: number };
   threads: AgentThread[];
 }
@@ -68,6 +72,7 @@ export async function buildAgentReview(
   threads: ResolvedThread[],
   info: { base: RevInfo | null; head: RevInfo },
   includeResolved: boolean,
+  filter: string | null = null,
 ): Promise<AgentReview> {
   const shown = threads.filter((t) => includeResolved || t.status === 'open');
   const agentThreads: AgentThread[] = [];
@@ -90,6 +95,7 @@ export async function buildAgentReview(
       inDiff: r.inDiff,
       code,
       originalText: r.originalText,
+      quote: t.granularity === 'chars' ? r.originalText : null,
       comments: t.comments,
       ...(t.resolvedBy ? { resolvedBy: t.resolvedBy } : {}),
       ...(t.resolvedAt ? { resolvedAt: t.resolvedAt } : {}),
@@ -106,6 +112,7 @@ export async function buildAgentReview(
       base: info.base,
       head: info.head,
     },
+    filter,
     counts: {
       open: threads.filter((t) => t.status === 'open').length,
       resolved: threads.filter((t) => t.status === 'resolved').length,
@@ -156,10 +163,16 @@ function sideNote(t: AgentThread, review: AgentReview['review']): string {
 export function renderAgentReview(view: AgentReview, includeResolved: boolean, now = Date.now()): string[] {
   const { review, counts } = view;
   const out: string[] = [];
-  out.push(`Review ${review.id}: ${review.title}`);
-  out.push(`  base: ${rev(review.base)}   head: ${rev(review.head)}`);
-  out.push(`  repo: ${review.repoRoot}`);
-  if (review.headRoot !== review.repoRoot) out.push(`  head files (read-only checkout): ${review.headRoot}`);
+  const files = review.target.kind === 'files';
+  if (files) {
+    out.push(`Review ${review.id}: ${review.repoRoot} -- files review`);
+    if (view.filter !== null) out.push(`  showing threads under: ${view.filter}`);
+  } else {
+    out.push(`Review ${review.id}: ${review.title}`);
+    out.push(`  base: ${rev(review.base)}   head: ${rev(review.head)}`);
+    out.push(`  repo: ${review.repoRoot}`);
+    if (review.headRoot !== review.repoRoot) out.push(`  head files (read-only checkout): ${review.headRoot}`);
+  }
   const hidden = includeResolved ? '' : counts.resolved > 0 ? ` (${counts.resolved} resolved not shown; --all includes them)` : '';
   out.push(`  ${counts.open} open, ${counts.resolved} resolved${hidden}`);
 
@@ -172,7 +185,8 @@ export function renderAgentReview(view: AgentReview, includeResolved: boolean, n
     out.push('');
     const where = t.state === 'orphaned' ? `${t.path} (outdated)` : `${t.path}:${lineSpan(t.startLine, t.endLine)}`;
     out.push(`━━ ${t.id} · ${t.status} · ${where}`);
-    out.push(`   ${sideNote(t, review)}${t.inDiff ? '' : '; file is no longer part of the diff'}`);
+    if (t.quote !== null) out.push(`   on: ${JSON.stringify(t.quote)}`);
+    if (!files) out.push(`   ${sideNote(t, review)}${t.inDiff ? '' : '; file is no longer part of the diff'}`);
     if (t.state === 'orphaned') {
       out.push(`   OUTDATED: the commented code no longer exists${t.nearLine ? ` (it was near line ${t.nearLine})` : ''}. It was:`);
       out.push(...renderOriginal(t.originalText));

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Command, CommanderError, Option } from 'commander';
 import { defaultAuthor } from '../core/author.js';
@@ -11,11 +11,11 @@ import { describeTarget, reviewIdFor } from '../core/targets.js';
 import { realpathOrSelf } from '../core/worktrees.js';
 import { DEFAULT_PORT, type RunningServer } from '../server/index.js';
 import { createCoreServices, type CoreServices } from '../server/services.js';
-import type { ErrorCode, ReviewSummary, Side } from '../shared/types.js';
+import type { ErrorCode, ReviewSummary, Side, Target } from '../shared/types.js';
 import { buildAgentReview, renderAgentReview } from './agent-view.js';
 import { resolveBody } from './body.js';
 import { relativeTime, threadHeader } from './format.js';
-import { openBrowser, reviewUrl, runningServerUrl, serveForeground } from './serve.js';
+import { filesLocationHash, openBrowser, reviewUrl, runningServerUrl, serveForeground } from './serve.js';
 
 export interface CliIO {
   cwd: string;
@@ -66,21 +66,30 @@ export function buildProgram(io: CliIO): Command {
     createCoreServices({ home, refreshPrOnFirstLoad, notice: (message) => io.stderr(`gutter: ${message}`) });
   const body = (option: string | undefined, required = true) => resolveBody(option, io.readStdin, required);
 
+  /** Target args relative to cwd; a files target also prints its root on stderr (agents see where comments go). */
+  async function parseTarget(core: CoreServices, target: string[], root?: string): Promise<{ repoRoot: string; target: Target; path: string | null }> {
+    const parsed = await core.reviews.parseTarget(io.cwd, target, { root });
+    if (parsed.target.kind === 'files') io.stderr(`gutter: files review: ${parsed.repoRoot}`);
+    return parsed;
+  }
+
   /** Review id from --review (id prefix) or from the target args relative to cwd. Does not register. */
   async function findReview(
     core: CoreServices,
     target: string[],
     reviewOpt?: string,
-  ): Promise<{ id: string; exists: boolean; label: string; repoRoot?: string }> {
+    root?: string,
+  ): Promise<{ id: string; exists: boolean; label: string; repoRoot?: string; filesPath?: string }> {
     if (reviewOpt) {
       const matches = (await core.reviews.list()).filter((r) => r.id.startsWith(reviewOpt));
       if (matches.length === 0) throw new GutterError('NOT_FOUND', `no review matches "${reviewOpt}" (see \`gutter reviews\`)`);
       if (matches.length > 1) throw new GutterError('AMBIGUOUS', `"${reviewOpt}" matches several reviews: ${matches.map((r) => r.id).join(', ')}`);
       return { id: matches[0]!.id, exists: true, label: matches[0]!.title };
     }
-    const { repoRoot, target: parsed } = await core.reviews.parseTarget(io.cwd, target);
+    const { repoRoot, target: parsed, path } = await parseTarget(core, target, root);
     const id = reviewIdFor(repoRoot, parsed);
-    return { id, exists: (await core.store.read(id)) !== null, label: `${describeTarget(parsed)} in ${repoRoot}`, repoRoot };
+    const exists = (await core.store.read(id)) !== null;
+    return { id, exists, label: `${describeTarget(parsed)} in ${repoRoot}`, repoRoot, ...(path !== null ? { filesPath: path } : {}) };
   }
 
   /** Reviews of the same repository (any of its worktrees), e.g. the `gutter main` review when `gutter comments` looked for local changes. */
@@ -92,10 +101,29 @@ export function buildProgram(io: CliIO): Command {
     return all.filter((_, i) => same[i]);
   }
 
-  async function registerReview(core: CoreServices, target: string[], reviewOpt?: string): Promise<string> {
-    if (reviewOpt) return (await findReview(core, [], reviewOpt)).id;
-    const { repoRoot, target: parsed } = await core.reviews.parseTarget(io.cwd, target);
-    return core.reviews.register(repoRoot, parsed);
+  async function registerReview(
+    core: CoreServices,
+    target: string[],
+    opts: { review?: string; root?: string; side?: Side } = {},
+  ): Promise<{ id: string; path: string | null }> {
+    if (opts.review) return { id: (await findReview(core, [], opts.review)).id, path: null };
+    const { repoRoot, target: parsed, path } = await parseTarget(core, target, opts.root);
+    if (parsed.kind === 'files' && opts.side === 'old') throw oldSideInFilesReview();
+    return { id: await core.reviews.register(repoRoot, parsed), path };
+  }
+
+  function oldSideInFilesReview(): GutterError {
+    return new GutterError('INVALID', 'a files review has no old side; drop --side old');
+  }
+
+  /** How a refused `add` names the review whose diff the file is not in. */
+  function diffLabel(target: Target, title: string): string {
+    return target.kind === 'local' && target.base === 'HEAD' ? 'local changes' : `the diff of ${title}`;
+  }
+
+  /** A path as the user would type it back in a shell command. */
+  function shellWord(word: string): string {
+    return /^[\w./@:+~-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
   }
 
   function warn(warnings: string[]) {
@@ -117,12 +145,13 @@ export function buildProgram(io: CliIO): Command {
   const authorOption = () => new Option('--author <name>', 'comment author (default: $GUTTER_AUTHOR, git user.name, $USER)');
   const bodyOption = () => new Option('-m, --body <text>', 'comment body (markdown); "-m -" reads it from stdin');
   const reviewOption = () => new Option('--review <id>', 'review id or unique prefix (instead of a target)');
+  const rootOption = () => new Option('--root <dir>', 'files review root for a path target (default: the review already covering it, its git repo, or its folder)');
 
   const program = new Command()
     .name('gutter')
     .description(
       'Review git diffs and GitHub PRs in the browser, with comments and LSP code navigation.\n' +
-        'target: (none) = local changes vs HEAD | <rev> | <a>..<b> | <a>...<b> | pr <n|url> | <PR url>\n' +
+        'target: (none) = local changes vs HEAD | <rev> | <a>..<b> | <a>...<b> | pr <n|url> | <PR url> | <path> (files review)\n' +
         'Agents: run `gutter guide` first.',
     )
     .version(packageVersion)
@@ -138,9 +167,10 @@ export function buildProgram(io: CliIO): Command {
     .option('--no-open', 'print the URL without opening a browser')
     .option('--port <port>', 'port to start the server on if none is running', String(DEFAULT_PORT))
     .option('--refresh', 'PRs: re-fetch from GitHub even if fetched recently')
-    .action(async (target: string[], opts: { open: boolean; port: string; refresh?: boolean }) => {
+    .addOption(rootOption())
+    .action(async (target: string[], opts: { open: boolean; port: string; refresh?: boolean; root?: string }) => {
       const core = services(true);
-      const id = await registerReview(core, target).catch((err: unknown) => {
+      const { id, path } = await registerReview(core, target, { root: opts.root }).catch((err: unknown) => {
         // `gutter comment` (a typo of a command) reads as a revision named "comment".
         if (target.length === 1 && err instanceof GutterError && err.message.startsWith('unknown revision')) {
           throw new GutterError(err.code, `${err.message} (and not a gutter command; see \`gutter --help\`)`);
@@ -151,7 +181,8 @@ export function buildProgram(io: CliIO): Command {
       warn(described.warnings);
       let base = await runningServerUrl(home);
       if (!base) base = (await serveForeground(core, parsePort(opts.port), io)).url;
-      const url = reviewUrl(base, id);
+      const isDir = path ? (statSync(join(described.ctx.repoRoot, path), { throwIfNoEntry: false })?.isDirectory() ?? false) : false;
+      const url = reviewUrl(base, id, path ? filesLocationHash(path, isDir) : '');
       print(url);
       if (opts.open) io.openBrowser(url);
     });
@@ -195,14 +226,19 @@ export function buildProgram(io: CliIO): Command {
   program
     .command('comments')
     .description('comment threads with file:line and the code they are on (the view for agents)')
-    .argument('[target...]', 'which review (default: local changes in the current repo)')
+    .argument('[target...]', 'which review (default: local changes in the current repo); a path: its files review, filtered to that file or folder')
     .addOption(reviewOption())
+    .addOption(rootOption())
     .option('--all', 'include resolved threads')
     .option('--refresh', 'PRs: re-fetch from GitHub first')
     .addOption(jsonOption())
-    .action(async (target: string[], opts: { review?: string; all?: boolean; refresh?: boolean; json?: boolean }) => {
+    .action(async (target: string[], opts: { review?: string; root?: string; all?: boolean; refresh?: boolean; json?: boolean }) => {
       const core = services();
-      const found = await findReview(core, target, opts.review);
+      const found = await findReview(core, target, opts.review, opts.root);
+      if (!found.exists && found.filesPath !== undefined) {
+        const word = shellWord(target.join(' ').trim());
+        throw new GutterError('NOT_FOUND', `No files review covers ${word}; open one with \`gutter ${word}\``);
+      }
       if (!found.exists) {
         const others = found.repoRoot ? await reviewsOfRepo(core, found.repoRoot) : [];
         if (opts.json) {
@@ -217,34 +253,46 @@ export function buildProgram(io: CliIO): Command {
       }
       const described = await core.reviews.describe(found.id, { refresh: opts.refresh });
       warn(described.warnings);
-      const threads = await core.comments.resolveAll(described.ctx);
+      const filter = found.filesPath || null;
+      const threads = (await core.comments.resolveAll(described.ctx)).filter(
+        (t) => filter === null || t.path === filter || t.path.startsWith(filter + '/'),
+      );
       const record = (await core.store.read(found.id)) ?? described.ctx.record;
-      const view = await buildAgentReview(record, described.ctx, threads, described, Boolean(opts.all));
+      const view = await buildAgentReview(record, described.ctx, threads, described, Boolean(opts.all), filter);
       if (opts.json) return printJson(view);
       print(renderAgentReview(view, Boolean(opts.all)));
     });
 
   program
     .command('add')
-    .description('add a comment thread on lines of a file in the diff')
-    .argument('<location>', '<path>:<line>[-<line>] (path relative to the cwd or repo root)')
-    .argument('[target...]', 'which review (default: local changes in the current repo)')
+    .description('add a comment thread on lines of a file in the diff (or, with a path target such as `.`, in the files review)')
+    .argument('<location>', '<path>:<line>[-<line>] (path relative to the cwd or review root)')
+    .argument('[target...]', 'which review (default: local changes in the current repo); a path such as `.`: its files review')
     .addOption(bodyOption())
     .addOption(new Option('--side <side>', 'new (head) or old (base) side').choices(['new', 'old']).default('new'))
     .addOption(reviewOption())
+    .addOption(rootOption())
     .addOption(authorOption())
     .addOption(jsonOption())
-    .action(async (location: string, target: string[], opts: { body?: string; side: Side; review?: string; author?: string; json?: boolean }) => {
+    .action(async (location: string, target: string[], opts: { body?: string; side: Side; review?: string; root?: string; author?: string; json?: boolean }) => {
       const core = services();
       const loc = parseLocation(location);
       const text = (await body(opts.body))!;
-      const id = await registerReview(core, target, opts.review);
+      const { id } = await registerReview(core, target, { review: opts.review, root: opts.root, side: opts.side });
       const ctx = await core.reviews.context(id);
+      if (opts.side === 'old' && ctx.baseOid === null) throw oldSideInFilesReview();
       const given = repoRelativePath(loc.path, [ctx.headRoot, ctx.repoRoot]);
       // Old-side threads live on the old path; agents naturally give the current (new) one.
       const path = opts.side === 'old' ? (core.reviews.oldPathOf(id, given) ?? given) : given;
       const content = await ctx.getContent(path, opts.side);
       if (content === null) throw new GutterError('FILE_MISSING', `${path} does not exist on the ${opts.side} side (or is binary/too large)`);
+      // The web UI allows comments outside the diff; agents asked for a diff review mean the diff.
+      if (!ctx.inDiff(path, opts.side)) {
+        throw new GutterError(
+          'INVALID',
+          `${path} is not in ${diffLabel(ctx.record.target, ctx.record.title)}; to comment on the file as-is, add \`.\` (files review): gutter add ${shellWord(location)} -m ... .`,
+        );
+      }
       const thread = await core.comments.createThread(ctx, {
         path,
         side: opts.side,

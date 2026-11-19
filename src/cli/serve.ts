@@ -25,8 +25,13 @@ export function openBrowser(url: string, stderr: (text: string) => void): void {
   child.unref();
 }
 
-export function reviewUrl(baseUrl: string, reviewId: string): string {
-  return `${baseUrl}/r/${reviewId}`;
+export function reviewUrl(baseUrl: string, reviewId: string, hash = ''): string {
+  return `${baseUrl}/r/${reviewId}${hash}`;
+}
+
+/** `#f=<path>` (file) or `#d=<path>` (folder) for the web UI; same encoding as web/src/lib/urlstate.ts. */
+export function filesLocationHash(path: string, isDir: boolean): string {
+  return `#${isDir ? 'd' : 'f'}=${encodeURIComponent(path).replace(/%2F/g, '/').replace(/%40/g, '@')}`;
 }
 
 /** Base URL of a healthy server recorded in $GUTTER_HOME/server.json, if any. */
