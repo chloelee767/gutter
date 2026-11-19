@@ -42,7 +42,10 @@ export const api = {
 
   createThread: (
     id: string,
-    input: { path: string; side: Side; startLine: number; endLine: number; contentHash: string; body: string; author?: string },
+    input: { path: string; side: Side; contentHash: string; body: string; author?: string } & (
+      | { startLine: number; endLine: number }
+      | { start: number; end: number }
+    ),
   ) => request<ResolvedThread>('POST', `/api/reviews/${enc(id)}/threads`, input),
   reply: (threadId: string, body: string, author?: string) =>
     request<ResolvedThread>('POST', `/api/threads/${enc(threadId)}/replies`, { body, author }),

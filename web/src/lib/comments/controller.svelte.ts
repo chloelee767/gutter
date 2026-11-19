@@ -78,8 +78,11 @@ export class CommentsController implements CommentsAttachment {
   private readonly hover: monaco.editor.IEditorDecorationsCollection;
   private readonly pending: monaco.editor.IEditorDecorationsCollection;
   private readonly composerLines: monaco.editor.IEditorDecorationsCollection;
+  private readonly charHighlights: monaco.editor.IEditorDecorationsCollection;
   private trackerThreadIds: string[] = [];
   private readonly lastResolution = new Map<string, string>();
+  private charThreadIds: string[] = [];
+  private lastCharResolution = new Map<string, string>();
   private readonly tracker = new GutterRangeTracker();
   private readonly measureHost: HTMLElement;
   private readonly resizeObserver: ResizeObserver;
@@ -104,6 +107,7 @@ export class CommentsController implements CommentsAttachment {
     this.hover = editor.createDecorationsCollection();
     this.pending = editor.createDecorationsCollection();
     this.composerLines = editor.createDecorationsCollection();
+    this.charHighlights = editor.createDecorationsCollection();
     this.zoneContext = { focusEditor: () => this.focusEditorFromZone() };
 
     if (!editor.getOption(monaco.editor.EditorOption.glyphMargin)) editor.updateOptions({ glyphMargin: true });
@@ -278,6 +282,7 @@ export class CommentsController implements CommentsAttachment {
     this.hover.clear();
     this.pending.clear();
     this.composerLines.clear();
+    this.charHighlights.clear();
     this.measureHost.remove();
   }
 
@@ -324,6 +329,7 @@ export class CommentsController implements CommentsAttachment {
 
   private apply(placement: Placement | null): void {
     if (this.disposed) return;
+    const force = this.forceNext;
     this.forceNext = false;
     this.placement = placement;
     const model = this.editor.getModel();
@@ -331,6 +337,8 @@ export class CommentsController implements CommentsAttachment {
       this.scheduleZoneSync(new Map());
       this.trackers.clear();
       this.trackerThreadIds = [];
+      this.charHighlights.clear();
+      this.charThreadIds = [];
       return;
     }
 
@@ -358,6 +366,7 @@ export class CommentsController implements CommentsAttachment {
       }
     }
     this.trackers.set(tracked);
+    this.renderCharHighlights(placement, model, force);
     this.composerLines.set(
       [...this.composers.values()].map((c) => ({
         range: new monaco.Range(clampLine(c.startLine, model.getLineCount()), 1, clampLine(c.endLine, model.getLineCount()), 1),
@@ -373,6 +382,42 @@ export class CommentsController implements CommentsAttachment {
       desired.set(key, { afterLine: clampLine(c.endLine, model.getLineCount()), ordinal: ORDINAL.composer, composer: c });
     }
     this.scheduleZoneSync(desired);
+  }
+
+  /**
+   * Inline highlight over the exact range of each 'chars' thread. Like the line trackers, a highlight whose server
+   * resolution is unchanged keeps the range Monaco tracked through unsaved edits.
+   */
+  private renderCharHighlights(placement: Placement, model: monaco.editor.ITextModel, force: boolean): void {
+    const tracked = new Map<string, monaco.Range>();
+    if (!force) {
+      const ranges = this.charHighlights.getRanges();
+      this.charThreadIds.forEach((id, i) => ranges[i] && tracked.set(id, ranges[i]));
+    }
+    const decorations: monaco.editor.IModelDeltaDecoration[] = [];
+    const ids: string[] = [];
+    const keys = new Map<string, string>();
+    for (const p of placement.groups.flatMap((g) => g.threads)) {
+      const { thread } = p;
+      const { start, end } = thread.resolution;
+      if (thread.granularity !== 'chars' || p.mappedFromOld || start == null || end == null) continue;
+      const key = resolutionKey(thread);
+      const range =
+        (this.lastCharResolution.get(thread.id) === key ? tracked.get(thread.id) : undefined) ??
+        monaco.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end));
+      decorations.push({
+        range,
+        options: {
+          inlineClassName: thread.status === 'open' ? 'gutter-c-chars' : 'gutter-c-chars resolved',
+          stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+        },
+      });
+      ids.push(thread.id);
+      keys.set(thread.id, key);
+    }
+    this.charHighlights.set(decorations);
+    this.charThreadIds = ids;
+    this.lastCharResolution = keys;
   }
 
   /**

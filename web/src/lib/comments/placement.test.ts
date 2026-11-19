@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { placeThreads, threadStops } from './placement';
+import { placeThreads, resolutionKey, threadStops } from './placement';
 import { thread } from './testdata';
 
 const target = { path: 'a.go', side: 'new' as const, lineCount: 100 };
@@ -108,5 +108,19 @@ describe('threadStops', () => {
       { line: 4, threadId: 'late' },
       { line: 4, threadId: 'mapped' },
     ]);
+  });
+});
+
+describe('resolutionKey', () => {
+  it('changes when a chars thread moves within the same lines', () => {
+    const before = thread('t', { granularity: 'chars', resolution: { startLine: 2, endLine: 2, start: 10, end: 14 } });
+    const after = thread('t', { granularity: 'chars', resolution: { startLine: 2, endLine: 2, start: 12, end: 16 } });
+    expect(resolutionKey(after)).not.toBe(resolutionKey(before));
+  });
+
+  it('ignores char offsets of line threads', () => {
+    const before = thread('t', { resolution: { startLine: 2, endLine: 2, start: 10, end: 20 } });
+    const after = thread('t', { resolution: { startLine: 2, endLine: 2, start: 12, end: 22 } });
+    expect(resolutionKey(after)).toBe(resolutionKey(before));
   });
 });

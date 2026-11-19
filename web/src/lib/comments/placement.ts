@@ -56,7 +56,8 @@ export function groupKey(afterLine: number, mappedFromOld: boolean): string {
 /** Identity of a thread's server-side location; when it is unchanged, editor-tracked lines win. */
 export function resolutionKey(thread: ResolvedThread): string {
   const r = thread.resolution;
-  return `${r.state}:${r.startLine}:${r.endLine}:${r.nearLine}`;
+  const lines = `${r.state}:${r.startLine}:${r.endLine}:${r.nearLine}`;
+  return thread.granularity === 'chars' ? `${lines}:${r.start}:${r.end}` : lines;
 }
 
 export function belongsTo(thread: ResolvedThread, target: Pick<PlacementTarget, 'path' | 'side' | 'mapOldLineToModified' | 'oldPath'>): 'own' | 'mapped' | null {

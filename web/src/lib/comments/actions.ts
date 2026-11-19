@@ -1,10 +1,10 @@
 // Comment mutations: call the server, apply the result to app state, report failures as notices.
 // Each returns true on success so callers can clear drafts only then.
 
-import type { Comment, ResolvedThread, Side } from '../../../../src/shared/types';
+import type { Comment, ResolvedThread } from '../../../../src/shared/types';
 import { ApiRequestError } from '../http';
 import { app, notify, removeThread, upsertThread } from '../state.svelte';
-import { commentsApi } from './api';
+import { commentsApi, type NewThreadInput } from './api';
 
 function report(action: string, err: unknown): false {
   const message = err instanceof ApiRequestError ? err.message : err instanceof Error ? err.message : String(err);
@@ -12,14 +12,7 @@ function report(action: string, err: unknown): false {
   return false;
 }
 
-export async function createThread(input: {
-  path: string;
-  side: Side;
-  startLine: number;
-  endLine: number;
-  contentHash: string | null;
-  body: string;
-}): Promise<ResolvedThread | null> {
+export async function createThread(input: NewThreadInput): Promise<ResolvedThread | null> {
   const review = app.review;
   if (!review) return null;
   try {
