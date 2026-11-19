@@ -4,7 +4,7 @@
   import { setViewed, reviewTree, viewedProgress } from '../lib/files';
   import { statusLetter, statusWord } from '../lib/format';
   import { fuzzyFilter, highlightSegments } from '../lib/fuzzy';
-  import { loadLocal, saveLocal } from '../lib/settings.svelte';
+  import { loadLocal, saveLocal, settings } from '../lib/settings.svelte';
   import { app } from '../lib/state.svelte';
   import { ancestorKeys, buildFileTree, GENERATED_GROUP_KEY, visibleRows, type Row } from '../lib/tree';
   import { workspace } from '../lib/workspace.svelte';
@@ -74,9 +74,9 @@
     persist();
   }
 
-  function activate(row: Row) {
+  function activate(row: Row, opts: { focusEditor?: boolean } = {}) {
     selectedKey = row.key;
-    if (row.kind === 'file') openFile(row.node.path);
+    if (row.kind === 'file') openFile(row.node.path, opts);
     else toggle(row);
   }
 
@@ -87,32 +87,55 @@
     else if (top + ROW_H > listEl.scrollTop + listEl.clientHeight) listEl.scrollTop = top + ROW_H - listEl.clientHeight;
   }
 
+  /** Expands the folders holding `path` (a filter already shows every match). */
+  function expandTo(path: string) {
+    if (matches) return;
+    let changed = false;
+    for (const key of ancestorKeys(tree, path)) {
+      if (key === GENERATED_GROUP_KEY) {
+        if (!generatedOpen) {
+          generatedOpen = true;
+          changed = true;
+        }
+      } else if (collapsed[key]) {
+        delete collapsed[key];
+        changed = true;
+      }
+    }
+    if (changed) persist();
+  }
+
+  /** Scrolls to the file's row once the rows reflect expandTo. */
+  function scrollToFile(path: string, opts: { select?: boolean } = {}) {
+    queueMicrotask(() => {
+      const i = rows.findIndex((r) => r.kind === 'file' && r.node.path === path);
+      if (i < 0) return;
+      if (opts.select) selectedKey = rows[i].key;
+      scrollToIndex(i);
+    });
+  }
+
   // Reveal the current file: expand its ancestors and scroll to it.
   let lastRevealed: string | null = null;
   $effect(() => {
     const path = workspace.currentPath;
     if (!path || path === lastRevealed) return;
     lastRevealed = path;
-    if (!matches) {
-      let changed = false;
-      for (const key of ancestorKeys(tree, path)) {
-        if (key === GENERATED_GROUP_KEY) {
-          if (!generatedOpen) {
-            generatedOpen = true;
-            changed = true;
-          }
-        } else if (collapsed[key]) {
-          delete collapsed[key];
-          changed = true;
-        }
-      }
-      if (changed) persist();
-    }
+    expandTo(path);
     selectedKey = null;
-    queueMicrotask(() => {
-      const i = rows.findIndex((r) => r.kind === 'file' && r.node.path === path);
-      if (i >= 0) scrollToIndex(i);
-    });
+    scrollToFile(path);
+  });
+
+  // One-shot (Ctrl-w h): remounting the tree later, e.g. reopening the sidebar, must not take focus.
+  $effect(() => {
+    if (!workspace.treeFocusPending || !listEl) return;
+    workspace.treeFocusPending = false;
+    const path = workspace.currentPath;
+    if (path) {
+      expandTo(path);
+      scrollToFile(path, { select: true });
+    }
+    listEl.focus();
   });
 
   function selectedIndex(): number {
@@ -167,7 +190,12 @@
         break;
       case 'Enter':
       case ' ':
-        if (row) activate(row);
+        if (row) activate(row, { focusEditor: settings.vimKeys && e.key === 'Enter' });
+        e.preventDefault();
+        return;
+      case '/':
+        if (!settings.vimKeys) return;
+        filterEl?.focus();
         e.preventDefault();
         return;
       case 'v':
@@ -223,6 +251,7 @@
       bind:value={filter}
       bind:this={filterEl}
       onkeydown={onFilterKey}
+      data-vim-pane="tree-filter"
       spellcheck="false"
       autocomplete="off"
     />
@@ -238,6 +267,7 @@
     class="list"
     role="tree"
     tabindex="0"
+    data-vim-pane="tree"
     bind:this={listEl}
     bind:clientHeight={viewportH}
     onscroll={(e) => (scrollTop = (e.currentTarget as HTMLElement).scrollTop)}

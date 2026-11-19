@@ -88,3 +88,23 @@ export class NavigationHistory<T> {
     return i < 0 ? null : i - this.index;
   }
 }
+
+export const JUMP_COALESCE_MS = 500;
+
+export interface JumpMark {
+  at: number; // ms
+  entryId: number;
+}
+
+/**
+ * A jump soon after the previous one, from the entry it pushed and in the same file (a held or fast `n`), updates
+ * that entry instead of pushing another: one history write per key, and browsers throttle bursts of them.
+ */
+export function coalescesWithPreviousJump(previous: JumpMark | null, now: JumpMark, sameFile: boolean): boolean {
+  return !!previous && sameFile && previous.entryId === now.entryId && now.at - previous.at < JUMP_COALESCE_MS;
+}
+
+/** Trailing-edge throttle: how long to wait before the next write so writes stay `interval` ms apart. */
+export function throttleDelay(lastWriteAt: number, now: number, interval: number): number {
+  return Math.max(0, lastWriteAt + interval - now);
+}

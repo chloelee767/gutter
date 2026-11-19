@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { formatKeys, SHORTCUT_GROUPS } from '../lib/shortcuts';
+  import { formatKeys, SHORTCUT_GROUPS, type ShortcutGroup } from '../lib/shortcuts';
+  import { settings } from '../lib/settings.svelte';
   import { workspace } from '../lib/workspace.svelte';
 
   // Take focus so keys do not reach the editor behind the overlay; give it back on close.
@@ -31,21 +32,31 @@
       <h2>Keyboard shortcuts</h2>
       <span class="faint">Esc to close</span>
     </div>
+    {#snippet items(group: ShortcutGroup)}
+      {#each group.items as item (item.label + item.keys.join())}
+        <div class="item">
+          <span class="label">{item.label}</span>
+          <span class="keys">
+            {#each item.keys as k, i (k)}{#if i > 0}<span class="sep faint">,</span>{/if}<kbd>{formatKeys(k)}</kbd>{/each}
+          </span>
+        </div>
+      {/each}
+    {/snippet}
     <div class="groups">
-      {#each SHORTCUT_GROUPS as group (group.title)}
+      {#each SHORTCUT_GROUPS.filter((g) => !g.vim) as group (group.title)}
         <section>
           <h3>{group.title}</h3>
-          {#each group.items as item (item.label + item.keys.join())}
-            <div class="item">
-              <span class="label">{item.label}</span>
-              <span class="keys">
-                {#each item.keys as k, i (k)}{#if i > 0}<span class="faint">/</span>{/if}<kbd>{formatKeys(k)}</kbd>{/each}
-              </span>
-            </div>
-          {/each}
+          {@render items(group)}
         </section>
       {/each}
     </div>
+    {#each SHORTCUT_GROUPS.filter((g) => g.vim) as group (group.title)}
+      <!-- The vim group is long: its own row, in columns, so it fits without scrolling. -->
+      <section class="vim">
+        <h3>{settings.vimKeys ? group.title : `${group.title} (off -- turn on in View settings)`}</h3>
+        <div class="vim-items">{@render items(group)}</div>
+      </section>
+    {/each}
   </div>
 </div>
 
@@ -59,7 +70,7 @@
     background: rgba(0, 0, 0, 0.28);
   }
   .dialog {
-    width: min(820px, calc(100vw - 40px));
+    width: min(1080px, calc(100vw - 40px));
     max-height: calc(100vh - 80px);
     overflow: auto;
     padding: 18px 22px 22px;
@@ -80,9 +91,13 @@
     font-size: 15px;
     font-weight: 600;
   }
-  .groups {
-    columns: 2 340px;
+  .groups,
+  .vim-items {
+    columns: 3 300px;
     column-gap: 28px;
+  }
+  .vim-items .item {
+    break-inside: avoid;
   }
   section {
     break-inside: avoid;
@@ -109,5 +124,8 @@
     gap: 4px;
     align-items: center;
     flex: none;
+  }
+  .sep {
+    margin-left: -3px;
   }
 </style>

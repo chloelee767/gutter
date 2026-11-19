@@ -1,0 +1,465 @@
+// Vim key routing: resolves the context a key belongs to, feeds the key sequence, runs or routes the command,
+// and installs the listeners vim needs outside handle(): Esc after Monaco, focus rules, selection -> VISUAL.
+import { back, forward, markUnviewed, openPalette, setHideUnchanged } from '../actions';
+import { editors } from '../editors.svelte';
+import { monaco } from '../monaco';
+import { settings } from '../settings.svelte';
+import { IS_MAC } from '../shortcuts';
+import { pushToast, pushToastThrottled } from '../toasts.svelte';
+import { workspace, type MainView } from '../workspace.svelte';
+import {
+  clampCursor,
+  clearVisual,
+  collapseVisual,
+  enterVisualFromSelection,
+  forgetWantedColumn,
+  HINT_THROTTLE_MS,
+  hideHover,
+  isEditable,
+  leaveInsertCursor,
+  leaveVisualOnEmptySelection,
+  runEditorCommand,
+  syncVisual,
+  undoQuietly,
+  visualEditor,
+  visualEnteredByMouse,
+  type VimTarget,
+} from './commands';
+import { nextFocus, pointerSpot as spotOf, type FocusChange, type FocusHolder as Holder, type PointerSpot } from './focus';
+import { KEYMAP, KeySequence, normalizeKey, undoChord, type FeedResult, type VimCommand, type VimContext } from './keymap';
+import { isVimEditor, noteUserInput, onVimEditorRegistered, onVimModeChange, setVimMode, vim } from './mode.svelte';
+import { commentHere, focusPane, jumpHunk, jumpThread, markViewedAndAdvance, stepFile } from './review';
+import { acceptSearchOnEnter, searchFocusMoved } from './search';
+import { TREE_PANE_SELECTOR } from './windows';
+
+type ICodeEditor = monaco.editor.ICodeEditor;
+
+/** Where focus was: needed when the browser reports `relatedTarget === null` for a focus change. */
+type FocusHolder = Holder<ICodeEditor>;
+
+interface ContentHoverContribution extends monaco.editor.IEditorContribution {
+  readonly isHoverVisible?: boolean;
+}
+
+interface KeyTarget extends VimTarget {
+  context: VimContext;
+  focused: boolean; // the editor has keyboard focus (vs. resolved from body focus)
+}
+
+const PENDING_TIMEOUT_MS = 1000;
+const FILE_VIEWS: ReadonlySet<MainView['kind']> = new Set(['diff', 'single', 'placeholder', 'error']);
+const EDITOR_VIEWS: ReadonlySet<MainView['kind']> = new Set(['diff', 'single']);
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn']);
+const TEXT_INPUT = '.native-edit-context, .ime-text-area, textarea.inputarea';
+/** Parts of an editor with selectable text of their own (not chrome): comment zones, find, peek, hover. */
+const EDITOR_CONTENT = '.view-zones, .overlayWidgets, .contentWidgets, .overflowingContentWidgets';
+
+let sequence: KeySequence | null = null;
+let sequenceOwner: { context: VimContext; editor: ICodeEditor | null; model: monaco.editor.ITextModel | null; view: MainView } | null = null;
+let pendingTimer: ReturnType<typeof setTimeout> | undefined;
+let onboarded = false;
+let previousFocus: FocusHolder = 'elsewhere';
+let focusSerial = 0;
+let focusOutTimer: ReturnType<typeof setTimeout> | undefined;
+let lastPointerDown: Element | null = null;
+const escapesClosingHover = new WeakSet<KeyboardEvent>();
+
+// Created lazily: IS_MAC is still uninitialized while the shortcuts.ts <-> dispatch.ts import cycle evaluates.
+function keySequence(): KeySequence {
+  return (sequence ??= new KeySequence({ mac: IS_MAC }));
+}
+
+export function cancelPendingKeys(): void {
+  sequence?.reset();
+  sequenceOwner = null;
+  clearTimeout(pendingTimer);
+  vim.pending = '';
+}
+
+function ownerOf(target: KeyTarget) {
+  return { context: target.context, editor: target.editor, model: target.editor?.getModel() ?? null, view: workspace.view };
+}
+
+function startedHere(target: KeyTarget): boolean {
+  const owner = sequenceOwner;
+  if (!owner) return true;
+  const now = ownerOf(target);
+  return owner.context === now.context && owner.editor === now.editor && owner.model === now.model && owner.view === now.view;
+}
+
+function publishPending(target: KeyTarget): void {
+  const pending = keySequence().pending;
+  vim.pending = pending;
+  clearTimeout(pendingTimer);
+  if (pending) {
+    sequenceOwner = ownerOf(target);
+    pendingTimer = setTimeout(cancelPendingKeys, PENDING_TIMEOUT_MS);
+  } else {
+    sequenceOwner = null;
+  }
+}
+
+/**
+ * `hiddenFocus`: focus was left behind in a hidden editor (another layout is shown). It acts like body focus, and
+ * the caller makes it NORMAL first, so nothing is ever typed into a file that is not on screen.
+ */
+function resolveTarget(e: KeyboardEvent): { target: KeyTarget | null; hiddenFocus: boolean } {
+  const focused = editors.focusedEditor();
+  const shown = !!focused && editors.isShown(focused);
+  if (focused && shown && isVimEditor(focused)) {
+    if (vim.mode === 'insert') return { target: null, hiddenFocus: false };
+    return { target: { context: vim.mode === 'normal' ? 'normal' : 'visual', editor: focused, focused: true }, hiddenFocus: false };
+  }
+  const hiddenFocus = !!focused && !shown;
+  const el = e.target instanceof Element ? e.target : null;
+  if (!hiddenFocus && el?.closest(TREE_PANE_SELECTOR)) return { target: { context: 'tree', editor: null, focused: false }, hiddenFocus };
+  const kind = workspace.view.kind;
+  if ((hiddenFocus || e.target === document.body) && FILE_VIEWS.has(kind)) {
+    return { target: { context: 'normal', editor: EDITOR_VIEWS.has(kind) ? editors.activeEditor() : null, focused: false }, hiddenFocus };
+  }
+  return { target: null, hiddenFocus };
+}
+
+function blockedFeedback(result: Extract<FeedResult, { kind: 'hint' | 'swallow' }>, target: KeyTarget): void {
+  const editable = !!target.editor && isEditable(target.editor);
+  if (editable && !onboarded) {
+    onboarded = true;
+    pushToast('Vim keys on -- i to edit, ? for keys');
+    return;
+  }
+  if (result.kind !== 'hint') return;
+  const message = !editable
+    ? 'Read-only file'
+    : result.key === 'p' || result.key === 'P'
+      ? `Paste: press i, then ${IS_MAC ? 'Cmd' : 'Ctrl'}+V`
+      : 'Editing keys are not mapped -- press i to insert';
+  pushToastThrottled(message, 'info', HINT_THROTTLE_MS);
+}
+
+/** The target's editor, focused (the body context is NORMAL whatever mode the editor was left in). */
+function focusTarget(target: KeyTarget): ICodeEditor | null {
+  const editor = target.editor;
+  if (editor && !target.focused) {
+    setVimMode('normal');
+    editor.focus();
+  }
+  return editor;
+}
+
+async function runInEditor(command: VimCommand, count: number | null, target: KeyTarget): Promise<void> {
+  noteUserInput();
+  const editor = focusTarget(target);
+  if (editor) await runEditorCommand(editor, command, count);
+}
+
+/** Commands not listed here run in the editor. */
+async function route(command: VimCommand, count: number | null, target: KeyTarget): Promise<void> {
+  const n = count ?? 1;
+  switch (command) {
+    case 'back':
+      back();
+      return;
+    case 'forward':
+      forward();
+      return;
+    case 'exLine':
+      openPalette(':');
+      return;
+    case 'showUnchanged':
+      setHideUnchanged(false);
+      return;
+    case 'hideUnchanged':
+      setHideUnchanged(true);
+      return;
+    case 'nextHunk':
+    case 'prevHunk':
+      await jumpHunk(command === 'nextHunk' ? 1 : -1, n);
+      return;
+    case 'nextFile':
+    case 'prevFile':
+      await stepFile(command === 'nextFile' ? 1 : -1, n);
+      return;
+    case 'nextUnviewed':
+    case 'prevUnviewed':
+      await stepFile(command === 'nextUnviewed' ? 1 : -1, n, { unviewedOnly: true });
+      return;
+    case 'markViewed':
+      await markViewedAndAdvance();
+      return;
+    case 'markUnviewed':
+      await markUnviewed();
+      return;
+    case 'nextThread':
+    case 'prevThread':
+      if (!focusTarget(target)) {
+        pushToast('No more comments in this file');
+        return;
+      }
+      await jumpThread(command === 'nextThread' ? 1 : -1, n);
+      return;
+    case 'comment':
+      if (focusTarget(target)) commentHere();
+      return;
+    case 'paneLeft':
+      focusPane('left');
+      return;
+    case 'paneRight':
+      focusPane('right');
+      return;
+    case 'paneNext':
+      focusPane('next');
+      return;
+    default:
+      await runInEditor(command, count, target);
+  }
+}
+
+function runCommand(command: VimCommand, count: number | null, target: KeyTarget): void {
+  // vim consumes the keydown that would normally close a hover.
+  if (target.editor && command !== 'hover') hideHover(target.editor);
+  route(command, count, target).catch((err) => console.error(err));
+}
+
+/** Runs before handle()'s foreign-input check: the find input is a foreign input. true = consumed. */
+export function handleVimSearchKey(e: KeyboardEvent): boolean {
+  return settings.vimKeys && acceptSearchOnEnter(e);
+}
+
+/**
+ * The file tree's filter box is a text input, so only `Ctrl-w` sequences are vim there (`Ctrl-w l`: to the editor).
+ * Runs before handle()'s foreign-input check. true = consumed.
+ */
+export function handleVimTreeFilterKey(e: KeyboardEvent): boolean {
+  if (!settings.vimKeys || !(e.target instanceof HTMLElement) || !e.target.matches('[data-vim-pane="tree-filter"]')) return false;
+  const startsCtrlW = e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'w';
+  if (startsCtrlW) return handleVimKey(e);
+  if (!vim.pending.startsWith('^W')) return false;
+  // After Ctrl-w, a key that does not finish a pane binding is typed into the filter as usual (Esc cancels).
+  const input = normalizeKey(e, IS_MAC);
+  const token = input ? (input.ctrl ? `<C-${input.key}>` : input.key) : null;
+  if (e.key === 'Escape' || (token && KEYMAP.some((b) => b.keys === `<C-w>${token}`))) return handleVimKey(e);
+  if (!MODIFIER_KEYS.has(e.key)) cancelPendingKeys();
+  return false;
+}
+
+/** true = consumed (the caller calls preventDefault + stopPropagation). */
+export function handleVimKey(e: KeyboardEvent): boolean {
+  if (!settings.vimKeys) {
+    cancelPendingKeys();
+    return false;
+  }
+  const { target, hiddenFocus } = resolveTarget(e);
+  if (hiddenFocus && !MODIFIER_KEYS.has(e.key)) setVimMode('normal');
+  if (!target) {
+    cancelPendingKeys();
+    return false;
+  }
+  // Monaco ignores Tab in a read-only editor, so the browser would move focus to a far-away button. Only on macOS:
+  // elsewhere Ctrl-w closes the tab, and Tab is the only key that leaves the editor (no keyboard trap).
+  if (IS_MAC && target.focused && e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    cancelPendingKeys();
+    return true;
+  }
+  const chord = target.focused && target.editor ? undoChord(e, IS_MAC) : null;
+  if (chord && target.editor) {
+    if (!isEditable(target.editor)) return false;
+    cancelPendingKeys();
+    undoQuietly(target.editor, chord);
+    return true;
+  }
+  const input = normalizeKey(e, IS_MAC);
+  if (!input) {
+    if (!MODIFIER_KEYS.has(e.key)) cancelPendingKeys();
+    return false;
+  }
+  const seq = keySequence();
+  // Clearing vim.pending from outside (toggling vim) also cancels the sequence.
+  if (!startedHere(target) || seq.pending !== vim.pending) seq.reset();
+  // A mouse selection enters VISUAL by accident as often as on purpose: NORMAL-only keys leave it and run as NORMAL.
+  const fallback = target.context === 'visual' && visualEnteredByMouse() ? 'normal' : null;
+  const result = seq.feed(input, target.context, fallback);
+  publishPending(target);
+  switch (result.kind) {
+    case 'pass':
+      return false;
+    case 'pending':
+    case 'cancelled':
+      return true;
+    case 'hint':
+    case 'swallow':
+      if (!e.repeat) blockedFeedback(result, target);
+      return true;
+    case 'command':
+      if (e.repeat && !result.repeat) return true;
+      if (result.viaFallback && target.editor) {
+        collapseVisual(target.editor);
+        runCommand(result.command, result.count, { ...target, context: 'normal' });
+      } else {
+        runCommand(result.command, result.count, target);
+      }
+      return true;
+  }
+}
+
+function vimEditorContaining(node: Node): ICodeEditor | null {
+  return monaco.editor.getEditors().find((editor) => isVimEditor(editor) && editor.getContainerDomNode().contains(node)) ?? null;
+}
+
+function inViewZones(editor: ICodeEditor, node: Node): boolean {
+  const zones = (node instanceof Element ? node : node.parentElement)?.closest('.view-zones');
+  return !!zones && editor.getContainerDomNode().contains(zones);
+}
+
+/** The editor's own text input (not one of a nested peek editor). */
+function isTextInputOf(editor: ICodeEditor, el: Element): boolean {
+  return el.matches(TEXT_INPUT) && el.closest('.monaco-editor') === editor.getDomNode();
+}
+
+function holderOf(el: Element): FocusHolder {
+  const editor = vimEditorContaining(el);
+  return editor ? { editor, zone: inViewZones(editor, el), textInput: isTextInputOf(editor, el) } : 'elsewhere';
+}
+
+/** The holder's editor, or the diff editor hosting it (gutter, sash, unchanged-region widgets live there). */
+function insideHolderEditor(holder: FocusHolder, el: Element): boolean {
+  if (holder === 'elsewhere') return false;
+  const container = holder.editor.getContainerDomNode();
+  if (container.contains(el)) return true;
+  const diffEditor = el.closest('.monaco-diff-editor');
+  return !!diffEditor && diffEditor.contains(container);
+}
+
+function pointerSpot(holder: FocusHolder, el: Element): PointerSpot {
+  return spotOf({
+    insideHolderEditor: insideHolderEditor(holder, el),
+    inEditorWidget: !!el.closest(EDITOR_CONTENT),
+    inHiddenLinesBar: !!el.closest('.diff-hidden-lines-widget'),
+  });
+}
+
+/** Applies the focus rules (`nextFocus` in focus.ts); the mode only while vim is on. */
+function applyFocusChange(change: FocusChange<ICodeEditor>): void {
+  const update = nextFocus(previousFocus, vim.mode, change);
+  previousFocus = update.holder;
+  if (!settings.vimKeys) return;
+  setVimMode(update.mode);
+  if (update.refocus && update.holder !== 'elsewhere') update.holder.editor.focus();
+}
+
+// relatedTarget is null for a window switch, but also when focus left body (a click on non-focusable UI) or a
+// widget removed from the DOM (palette item, peek/rename close), so the previous holder is tracked instead.
+function onFocusIn(e: FocusEvent): void {
+  cancelPendingKeys();
+  if (!(e.target instanceof Element)) return;
+  const from = e.relatedTarget instanceof Element ? holderOf(e.relatedTarget) : null;
+  const to = holderOf(e.target);
+  searchFocusMoved(e.target, to !== 'elsewhere' && to.textInput ? to.editor : null);
+  focusSerial++;
+  lastPointerDown = null; // only a pointerdown that dropped focus to body (no focusin after it) counts
+  applyFocusChange({ kind: 'in', to, from });
+}
+
+const focusOnBody = () => !document.activeElement || document.activeElement === document.body;
+
+/**
+ * Focus lost to nothing: decided once the browser settles, and only while body holds focus in a focused window. A
+ * window switch (no document focus) or a removed widget (Monaco refocuses the editor) keeps the previous holder.
+ */
+function onFocusOut(e: FocusEvent): void {
+  if (e.relatedTarget !== null || !(e.target instanceof Element)) return;
+  const lost = e.target;
+  const serial = focusSerial;
+  clearTimeout(focusOutTimer);
+  focusOutTimer = setTimeout(() => {
+    const leftPage = serial === focusSerial && document.hasFocus() && focusOnBody() && lost.isConnected;
+    if (leftPage) applyFocusChange({ kind: 'lost-to-body', pointer: lastPointerDown ? pointerSpot(previousFocus, lastPointerDown) : null });
+  }, 0);
+}
+
+/** With focus already on body (after a chrome click), a click outside the editor fires no focusout. */
+function onPointerDown(e: PointerEvent): void {
+  noteUserInput();
+  lastPointerDown = e.target instanceof Element ? e.target : null;
+  if (lastPointerDown && focusOnBody()) applyFocusChange({ kind: 'pointerdown-on-body', pointer: pointerSpot(previousFocus, lastPointerDown) });
+}
+
+function isHoverVisible(editor: ICodeEditor): boolean {
+  return !!editor.getContribution<ContentHoverContribution>('editor.contrib.contentHover')?.isHoverVisible;
+}
+
+/** Capture phase, before Monaco's onKeyDown hides the hover (it does not stop propagation): that Esc closed a widget. */
+function noteEscapeClosingHover(e: KeyboardEvent): void {
+  if (e.key !== 'Escape') return;
+  const editor = editors.focusedEditor();
+  if (editor && isHoverVisible(editor)) escapesClosingHover.add(e);
+}
+
+/** Bubble phase: only Esc that Monaco did not handle (it stops propagation when it closes a widget or a selection). */
+function onEscape(e: KeyboardEvent): void {
+  if (e.key !== 'Escape' || e.isComposing || !settings.vimKeys || escapesClosingHover.has(e)) return;
+  const editor = editors.focusedEditor();
+  if (!editor || !isVimEditor(editor)) return;
+  if (vim.mode === 'insert') {
+    setVimMode('normal');
+    leaveInsertCursor(editor);
+  } else if (vim.mode !== 'normal') {
+    collapseVisual(editor);
+  }
+}
+
+function onSelection(editor: ICodeEditor, e: monaco.editor.ICursorSelectionChangedEvent): void {
+  if (e.source === 'vim') return;
+  forgetWantedColumn();
+  const byUser = e.source === 'mouse' || e.source === 'keyboard';
+  if (byUser) noteUserInput();
+  if (!settings.vimKeys || vim.mode === 'insert') return;
+  if (vim.mode === 'normal') {
+    if (byUser && !e.selection.isEmpty()) enterVisualFromSelection(editor, e.selection, e.source === 'mouse');
+    // A click past the line end: the block cursor sits on the last character, like `$`.
+    else if (e.source === 'mouse' && e.selection.isEmpty()) clampCursor(editor);
+    return;
+  }
+  const owner = visualEditor();
+  if (owner && owner !== editor) return;
+  if (e.selection.isEmpty()) {
+    const old = e.oldSelections?.[0];
+    const cancelled = e.source === 'keyboard' && !!old && old.getPosition().equals(e.selection.getPosition());
+    leaveVisualOnEmptySelection(editor, cancelled);
+  } else if (byUser) {
+    syncVisual(editor, e.selection);
+  }
+}
+
+export function installVim(): () => void {
+  const attached = new WeakSet<ICodeEditor>();
+  const disposables: monaco.IDisposable[] = [];
+  const attach = (editor: ICodeEditor) => {
+    if (attached.has(editor)) return;
+    attached.add(editor);
+    disposables.push(editor.onDidChangeCursorSelection((e) => onSelection(editor, e)));
+  };
+  monaco.editor.getEditors().filter(isVimEditor).forEach(attach);
+  const stopRegistered = onVimEditorRegistered(attach);
+  const stopModeChange = onVimModeChange(() => {
+    cancelPendingKeys();
+    if (vim.mode === 'normal' || vim.mode === 'insert') clearVisual();
+  });
+  window.addEventListener('keydown', noteEscapeClosingHover, true);
+  window.addEventListener('keydown', onEscape);
+  document.addEventListener('focusin', onFocusIn, true);
+  document.addEventListener('focusout', onFocusOut, true);
+  window.addEventListener('pointerdown', onPointerDown, true);
+  return () => {
+    window.removeEventListener('pointerdown', onPointerDown, true);
+    window.removeEventListener('keydown', noteEscapeClosingHover, true);
+    window.removeEventListener('keydown', onEscape);
+    document.removeEventListener('focusin', onFocusIn, true);
+    document.removeEventListener('focusout', onFocusOut, true);
+    clearTimeout(focusOutTimer);
+    stopModeChange();
+    stopRegistered();
+    for (const d of disposables) d.dispose();
+    cancelPendingKeys();
+    clearVisual();
+  };
+}

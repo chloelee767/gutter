@@ -2,7 +2,7 @@
 // carries our entry id, so browser back/forward (incl. mouse buttons and Cmd+[) and our own Back/Forward
 // controls go through the same popstate path. Positions are captured when leaving an entry.
 import { editors, type Captured } from './editors.svelte';
-import { NavigationHistory } from './history';
+import { coalescesWithPreviousJump, NavigationHistory, throttleDelay, type JumpMark } from './history';
 import { BASE_SCHEME } from './models';
 import { monaco } from './monaco';
 import { app, setNavigator, type Location } from './state.svelte';
@@ -20,6 +20,15 @@ const STORAGE_KEY = `gutter.nav.${window.location.pathname}`;
 let SESSION = Math.random().toString(36).slice(2);
 let history = new NavigationHistory<Entry>();
 let lastPopAt = 0;
+let lastJump: (JumpMark & { loc: Location }) | null = null;
+
+// Safari throws SecurityError after about 100 History API calls in 10 s; Chrome silently ignores bursts.
+const REPLACE_INTERVAL_MS = 150;
+let lastBrowserWriteAt = -Infinity;
+let pendingReplace: { entryId: number; loc: Location } | null = null;
+let replaceTimer: ReturnType<typeof setTimeout> | undefined;
+/** A refused push left the shown file without an entry: the current entry is still the file before it. */
+let shownWithoutEntry = false;
 
 function persist(): void {
   try {
@@ -49,7 +58,7 @@ function restorePersisted(): boolean {
 }
 
 function syncFlags(): void {
-  workspace.canBack = history.canBack;
+  workspace.canBack = history.canBack || shownWithoutEntry;
   workspace.canForward = history.canForward;
   persist();
 }
@@ -71,7 +80,78 @@ export function replaceHashWithCurrent(): void {
   const cur = history.current;
   const captured = cur ? editors.capture(cur.value.loc) : null;
   if (!captured || !cur) return;
-  window.history.replaceState({ gutterNav: cur.id, session: SESSION }, '', url(captured.loc));
+  scheduleReplace(cur.id, captured.loc);
+}
+
+/**
+ * Jump list: save where a same-file jump starts into the current entry (Ctrl-o comes back here). The URL is left
+ * to commitJump and the debounced replaceHashWithCurrent: one History API call per jump at most.
+ */
+export function beginJump(): void {
+  rememberCurrent();
+}
+
+/** Every History API call goes through here: a refused write (throttled) must never break navigation. */
+function writeBrowserEntry(kind: 'push' | 'replace', entryId: number, loc: Location): boolean {
+  const state = { gutterNav: entryId, session: SESSION };
+  lastBrowserWriteAt = performance.now();
+  try {
+    if (kind === 'push') window.history.pushState(state, '', url(loc));
+    else window.history.replaceState(state, '', url(loc));
+    return true;
+  } catch (err) {
+    console.warn('history update skipped:', err);
+    return false;
+  }
+}
+
+/** URL-only updates (a coalesced jump, the cursor hash): the latest one wins, at most one write per interval. */
+function scheduleReplace(entryId: number, loc: Location): void {
+  pendingReplace = { entryId, loc };
+  if (replaceTimer !== undefined) return;
+  replaceTimer = setTimeout(() => {
+    replaceTimer = undefined;
+    const pending = pendingReplace;
+    pendingReplace = null;
+    // A navigation since then pushed another entry: the old browser entry is no longer the current one.
+    if (pending && history.current?.id === pending.entryId) writeBrowserEntry('replace', pending.entryId, pending.loc);
+  }, throttleDelay(lastBrowserWriteAt, performance.now(), REPLACE_INTERVAL_MS));
+}
+
+/** A new entry in our history and the browser's; when the browser refuses it, ours stays as it was (no orphan entry). */
+function pushEntry(value: Entry, browser: 'push' | 'replace'): { id: number } | null {
+  const before = history.toJSON();
+  const entry = history.push(value);
+  if (writeBrowserEntry(browser, entry.id, value.loc)) {
+    shownWithoutEntry = false;
+    return entry;
+  }
+  history = NavigationHistory.fromJSON<Entry>(before) ?? history;
+  return null;
+}
+
+/** Jump list: a new entry for where the jump landed, unless it stayed on the line beginJump saved. */
+export function commitJump(): void {
+  const current = history.current;
+  const captured = current ? editors.capture(current.value.loc) : null;
+  if (!current || !captured || captured.loc.line === current.value.loc.line) return;
+  const now = { at: performance.now(), entryId: current.id };
+  const value = { loc: captured.loc, viewState: captured.viewState };
+  if (coalescesWithPreviousJump(lastJump, now, !!lastJump && sameFile(lastJump.loc, captured.loc))) {
+    history.updateCurrent(value);
+    scheduleReplace(current.id, captured.loc);
+    lastJump = { ...now, loc: captured.loc };
+  } else {
+    const entry = pushEntry(value, 'push');
+    lastJump = entry ? { at: now.at, entryId: entry.id, loc: captured.loc } : null;
+  }
+  syncFlags();
+}
+
+export async function jump(move: () => void | Promise<void>): Promise<void> {
+  beginJump();
+  await move();
+  commitJump();
 }
 
 function sameFile(a: Location, b: Location): boolean {
@@ -79,29 +159,35 @@ function sameFile(a: Location, b: Location): boolean {
   return a.kind === 'file' && b.kind === 'file' && a.absPath === b.absPath;
 }
 
-export function navigate(loc: Location): void {
+/** Resolves when the editor shows `loc` (or a newer navigation superseded it). */
+export function navigate(loc: Location): Promise<void> {
   const current = history.current;
   if (current && !loc.line && !(loc.kind === 'review-file' && loc.threadId) && sameFile(current.value.loc, loc)) {
     // Re-selecting the open file (tree click, palette) is not a jump: no new history entry.
-    void editors.show(loc);
-    return;
+    return editors.show(loc);
   }
   rememberCurrent();
-  const entry = history.push({ loc });
-  window.history.pushState({ gutterNav: entry.id, session: SESSION }, '', url(loc));
+  shownWithoutEntry = !pushEntry({ loc }, 'push');
   syncFlags();
-  void editors.show(loc);
+  return editors.show(loc);
 }
 
 /** A location we have no entry for (first load, hand-edited hash): add it and label the browser entry with it. */
 function adopt(loc: Location): void {
-  const entry = history.push({ loc });
-  window.history.replaceState({ gutterNav: entry.id, session: SESSION }, '', url(loc));
+  pushEntry({ loc }, 'replace');
   syncFlags();
   void editors.show(loc);
 }
 
 export function back(): void {
+  const current = history.current;
+  if (shownWithoutEntry && current) {
+    // Back from a file whose push was refused goes to the current entry, the file before it, not past it.
+    shownWithoutEntry = false;
+    syncFlags();
+    void editors.show(current.value.loc, { viewState: current.value.viewState });
+    return;
+  }
   if (history.canBack) window.history.back();
 }
 
@@ -111,6 +197,7 @@ export function forward(): void {
 
 function onPopState(e: PopStateEvent): void {
   lastPopAt = performance.now();
+  shownWithoutEntry = false;
   const state = e.state as { gutterNav?: number; session?: string } | null;
   rememberCurrent();
   const entry = state?.session === SESSION && state.gutterNav ? history.goTo(state.gutterNav) : null;
@@ -160,7 +247,7 @@ function locationForUri(uri: monaco.Uri, pos: monaco.IPosition | undefined): Loc
 /** Navigate to an LSP/Monaco URI (palette workspace symbols). */
 export function navigateToUri(uri: monaco.Uri, pos?: monaco.IPosition): boolean {
   const loc = locationForUri(uri, pos);
-  if (loc) navigate(loc);
+  if (loc) void navigate(loc);
   return !!loc;
 }
 
@@ -181,7 +268,7 @@ export function initNavigation(): () => void {
               : selectionOrPosition;
           const loc = locationForUri(resource, pos);
           if (!loc) return false;
-          navigate(loc);
+          void navigate(loc);
           return true;
         },
       });

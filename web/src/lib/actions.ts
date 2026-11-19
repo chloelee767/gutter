@@ -1,40 +1,104 @@
 // User-level actions shared by shortcuts, the command palette and toolbar buttons.
+import type { FileEntry } from '../../../src/shared/types';
 import { api } from './api';
 import { editors } from './editors.svelte';
 import { adjacentFile, findEntry, setViewed } from './files';
 import { back, forward, navigate } from './navigation';
+import { monaco } from './monaco';
+import { applyEditability } from './models';
+import { vim, setVimMode } from './vim/mode.svelte';
 import { settings, updateSettings, type SidebarTab } from './settings.svelte';
 import { app, applyReview, notify } from './state.svelte';
 import { workspace } from './workspace.svelte';
 
-export function openFile(path: string): void {
-  navigate({ kind: 'review-file', path });
+export function openFile(path: string, opts: { focusEditor?: boolean } = {}): void {
+  const shown = navigate({ kind: 'review-file', path });
+  if (!opts.focusEditor) return;
+  const navigations = editors.navigationCount();
+  const origin = document.activeElement;
+  void shown.then(() => {
+    // Moved on meanwhile (another file, the filter box, the palette): leave focus where the user put it.
+    if (editors.navigationCount() !== navigations || document.activeElement !== origin) return;
+    if (editors.availableSides().length > 0) editors.focus();
+    else focusEditorlessView();
+  });
+}
+
+/** Binary, too-large and error views have no editor: body focus is where vim's review-level keys work. */
+export function focusEditorlessView(): void {
+  const kind = workspace.view.kind;
+  if ((kind === 'placeholder' || kind === 'error') && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+}
+
+function currentEntry(): FileEntry | null {
+  return workspace.currentPath ? findEntry(workspace.currentPath) : null;
+}
+
+function noAdjacentFileMessage(direction: 1 | -1, unviewedOnly: boolean): string {
+  if (!unviewedOnly) return direction === 1 ? 'Last file' : 'First file';
+  const current = currentEntry();
+  return current && !current.viewed ? 'No other unviewed files' : 'All files viewed';
+}
+
+/**
+ * The file `count` steps away in review order (Alt+J/K, `]f [f ]u [u`), or null with a toast. Plain steps stop at
+ * the ends; unviewed steps wrap.
+ */
+export function adjacentFileTarget(direction: 1 | -1, count = 1, opts: { unviewedOnly?: boolean; quiet?: boolean } = {}): string | null {
+  let target: string | null = null;
+  let from = workspace.currentPath;
+  for (let i = 0; i < count; i++) {
+    const next = adjacentFile(from, direction, opts.unviewedOnly ? { unviewedOnly: true } : {});
+    if (!next) break;
+    target = from = next.path;
+  }
+  if (!target && !opts.quiet) notify(noAdjacentFileMessage(direction, !!opts.unviewedOnly));
+  return target;
 }
 
 export function nextFile(direction: 1 | -1): void {
-  const next = adjacentFile(workspace.currentPath, direction);
-  if (next) openFile(next.path);
-  else notify(direction === 1 ? 'Last file' : 'First file');
+  const target = adjacentFileTarget(direction);
+  if (target) openFile(target);
 }
 
 export function nextUnviewedFile(): void {
-  const next = adjacentFile(workspace.currentPath, 1, { unviewedOnly: true });
-  if (next) openFile(next.path);
-  else notify('All files viewed');
+  const target = adjacentFileTarget(1, 1, { unviewedOnly: true });
+  if (target) openFile(target);
 }
 
-/** Alt+V: mark the current file viewed and move on; on an already viewed file, unmark it. */
+/** Marks the shown review file viewed (a plain file has nothing to mark); returns the next unviewed file to open. */
+export async function markViewedTarget(): Promise<string | null> {
+  const entry = currentEntry();
+  if (entry && !entry.viewed) await setViewed(entry, true);
+  return adjacentFileTarget(1, 1, { unviewedOnly: true });
+}
+
+/** Alt+V: mark the current file viewed and move on (quietly at the end); on an already viewed file, unmark it. */
 export async function toggleViewedAndAdvance(): Promise<void> {
-  const path = workspace.currentPath;
-  const entry = path ? findEntry(path) : null;
+  const entry = currentEntry();
   if (!entry) return;
   if (entry.viewed) {
     await setViewed(entry, false);
     return;
   }
   await setViewed(entry, true);
-  const next = adjacentFile(entry.path, 1, { unviewedOnly: true });
-  if (next) openFile(next.path);
+  const next = adjacentFileTarget(1, 1, { unviewedOnly: true, quiet: true });
+  if (next) openFile(next);
+}
+
+/** vim `M`: never toggles. */
+export async function markUnviewed(): Promise<void> {
+  const entry = currentEntry();
+  if (!entry) return;
+  if (entry.viewed) await setViewed(entry, false);
+  notify('Marked unviewed');
+}
+
+/** `:w` / `:wq` / `:x` and the palette's Save: Mod+S with feedback. */
+export async function saveWithFeedback(): Promise<void> {
+  const { result, path } = await editors.save();
+  if (result === 'saved') notify(`Saved ${path ?? 'file'}`);
+  else if (result === 'clean') notify('No changes to save');
 }
 
 export async function refresh(): Promise<void> {
@@ -55,8 +119,27 @@ export function toggleDiffMode(): void {
 }
 
 export function toggleSetting(key: 'ignoreWhitespace' | 'wordWrap' | 'hideUnchanged' | 'semanticHighlighting' | 'minimap'): void {
+  if (key === 'hideUnchanged') {
+    setHideUnchanged(!settings.hideUnchanged);
+    return;
+  }
   updateSettings({ [key]: !settings[key] });
   editors.applySettings();
+}
+
+export function setHideUnchanged(hide: boolean): void {
+  updateSettings({ hideUnchanged: hide });
+  editors.applySettings();
+  editors.keepCursorInView();
+}
+
+export function toggleVimKeys(): void {
+  updateSettings({ vimKeys: !settings.vimKeys });
+  vim.pending = '';
+  setVimMode('normal');
+  // blocksTyping depends on the setting, so editors must be refreshed even when the mode did not change.
+  monaco.editor.getEditors().forEach(applyEditability);
+  notify(settings.vimKeys ? 'Vim keys on' : 'Vim keys off');
 }
 
 export function changeFontSize(delta: number): void {
@@ -70,6 +153,11 @@ export function toggleSidebar(): void {
 
 export function showSidebarTab(tab: SidebarTab): void {
   updateSettings({ sidebarTab: tab, sidebarCollapsed: false });
+}
+
+export function focusFileTree(): void {
+  showSidebarTab('files');
+  workspace.treeFocusPending = true;
 }
 
 export function openPalette(initial = ''): void {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mapColumn, mapNewToOld, mapOldToNew, oldLineToModifiedAnchor, type LineChange } from './linemap';
+import { mapColumn, mapNewToOld, mapOldToNew, newLineToOriginalAnchor, oldLineToModifiedAnchor, type LineChange } from './linemap';
 
 function change(os: number, oe: number, ms: number, me: number): LineChange {
   return { originalStartLineNumber: os, originalEndLineNumber: oe, modifiedStartLineNumber: ms, modifiedEndLineNumber: me };
@@ -77,5 +77,20 @@ describe('mapColumn', () => {
 
   it('rejects lines with different code', () => {
     expect(mapColumn(2, 'foo(bar)', 'foo(baz)')).toBeNull();
+  });
+});
+
+describe('newLineToOriginalAnchor', () => {
+  it('maps unchanged lines', () => {
+    expect(newLineToOriginalAnchor(8, [change(2, 3, 2, 5)])).toBe(6);
+  });
+
+  it('anchors replaced lines to the end of the replaced block', () => {
+    expect(newLineToOriginalAnchor(4, [change(2, 3, 2, 5)])).toBe(3);
+  });
+
+  it('anchors inserted lines to the line the insertion follows', () => {
+    expect(newLineToOriginalAnchor(5, [change(3, 0, 4, 5)])).toBe(3);
+    expect(newLineToOriginalAnchor(1, [change(0, 0, 1, 2)])).toBe(1);
   });
 });

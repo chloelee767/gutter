@@ -7,12 +7,13 @@ import { flushSync, mount, unmount, untrack } from 'svelte';
 import type { ResolvedThread } from '../../../../src/shared/types';
 import NewThreadComposer from '../../components/comments/NewThreadComposer.svelte';
 import ThreadGroup from '../../components/comments/ThreadGroup.svelte';
+import { settings } from '../settings.svelte';
 import { app, notify } from '../state.svelte';
 import './comments.css';
 import { ZONE_CONTEXT, type ZoneContext } from './context';
 import { drafts } from './drafts';
 import type { AttachOptions, CommentsAttachment } from './index';
-import { placeThreads, resolutionKey, type GlyphInfo, type PlacedThread, type Placement } from './placement';
+import { placeThreads, resolutionKey, threadStops, type GlyphInfo, type PlacedThread, type Placement, type ThreadStop } from './placement';
 import { GutterRangeTracker, selectionToLines, type LineRange } from './range';
 import { threadUi } from './ui.svelte';
 
@@ -95,7 +96,7 @@ export class CommentsController implements CommentsAttachment {
   private disposed = false;
 
   constructor(
-    private readonly editor: Editor,
+    readonly editor: Editor,
     private readonly opts: AttachOptions,
   ) {
     this.trackers = editor.createDecorationsCollection();
@@ -147,12 +148,7 @@ export class CommentsController implements CommentsAttachment {
 
   /** "Add Comment" in the context menu + Mod+Alt+C, using the selected lines. */
   private addCommentAction(): monaco.IDisposable {
-    const run = () => {
-      const sel = this.editor.getSelection();
-      if (!sel) return;
-      const r = selectionToLines(sel);
-      this.startComment(r.startLine, r.endLine);
-    };
+    const run = () => this.startCommentAtSelection();
     // Inner editors of a standalone diff editor are standalone editors too; addAction is just not on ICodeEditor's type.
     const standalone = this.editor as Partial<monaco.editor.IStandaloneCodeEditor>;
     if (typeof standalone.addAction === 'function') {
@@ -174,16 +170,26 @@ export class CommentsController implements CommentsAttachment {
     });
   }
 
-  /**
-   * Leaving a zone with the keyboard: put the cursor on the zone's line when it is off screen, so the next
-   * keystroke (and the URL's line) is about the code next to the comment, not wherever the cursor was before.
-   */
+  /** Leaving a zone with the keyboard (Esc, resolve, delete). */
   private focusEditorFromZone(): void {
     const zone = [...this.zones.values()].find((z) => z.inner.contains(document.activeElement) || z.inner === this.lastFocusedZone);
+    this.returnToEditor(zone?.afterLine ?? null);
+  }
+
+  /**
+   * Back in the editor from a comment box at `zoneLine`. With vim keys the cursor goes to the zone's line, so the
+   * next motion starts next to the comment; without, only when the cursor is off screen (typing elsewhere is kept).
+   */
+  private returnToEditor(zoneLine: number | null): void {
+    const model = this.editor.getModel();
     const pos = this.editor.getPosition();
-    const visible = this.editor.getVisibleRanges();
-    if (zone && (!pos || !visible.some((r) => r.startLineNumber <= pos.lineNumber && pos.lineNumber <= r.endLineNumber))) {
-      this.editor.setPosition({ lineNumber: Math.max(1, zone.afterLine), column: 1 });
+    if (zoneLine !== null && model) {
+      const line = Math.min(Math.max(1, zoneLine), model.getLineCount());
+      if (settings.vimKeys) {
+        if (pos?.lineNumber !== line) this.editor.setPosition({ lineNumber: line, column: model.getLineFirstNonWhitespaceColumn(line) || 1 });
+      } else if (!pos || !this.editor.getVisibleRanges().some((r) => r.startLineNumber <= pos.lineNumber && pos.lineNumber <= r.endLineNumber)) {
+        this.editor.setPosition({ lineNumber: line, column: 1 });
+      }
     }
     this.editor.focus();
   }
@@ -220,6 +226,19 @@ export class CommentsController implements CommentsAttachment {
         zone.inner.querySelector('textarea')?.focus({ preventScroll: true });
       }
     }));
+  }
+
+  startCommentAtSelection(): void {
+    const sel = this.editor.getSelection();
+    if (!sel) return;
+    const r = selectionToLines(sel);
+    this.startComment(r.startLine, r.endLine);
+  }
+
+  threadStops(): ThreadStop[] {
+    if (this.disposed) return [];
+    const placement = this.placement ?? untrack(() => this.computePlacement());
+    return threadStops(placement?.groups ?? []);
   }
 
   revealThread(threadId: string): boolean {
@@ -512,11 +531,13 @@ export class CommentsController implements CommentsAttachment {
           isDirty: () => this.opts.isDirty(),
           onclose: () => {
             close();
-            this.editor.focus();
+            if (settings.vimKeys) this.returnToEditor(afterLine);
+            else this.editor.focus();
           },
           oncreated: () => {
             close();
-            this.editor.focus();
+            if (settings.vimKeys) this.returnToEditor(afterLine);
+            else this.editor.focus();
           },
         },
       },

@@ -155,7 +155,7 @@ Per head root with an open SSE client: `fs.watch(root, { recursive: true })`, ig
 - **LSP providers** (registered for every Monaco language, dispatching by model URI): hover, definition, declaration, typeDefinition, implementation, references, documentHighlight, documentSymbol (Mod+Shift+O outline), document semantic tokens (legend from status), workspace symbols in the palette. Before returning cross-file locations, the client fetches those files (`/api/fs`) and creates Monaco models so peek widgets can preview them. `registerEditorOpener` routes cross-file jumps to the app's navigation: file in the review -> diff view of it at that line (new side); otherwise -> plain file view (read-only unless under an editable head root).
 - **Navigation history**: every jump (definition, reference, palette, file tree) pushes `{ file, mode, position }`; Back/Forward via toolbar buttons, Ctrl+- / Ctrl+Shift+-, mouse buttons 3/4.
 - **Palette (Mod+P)**: files (review files first, then all files), `@` symbols in current file, `#` workspace symbols (LSP), `:` go to line, `>` commands.
-- **Shortcuts**: Alt+J / Alt+K next/prev file; F7 / Shift+F7 next/prev change (Monaco); Alt+V toggle viewed (and go to next unviewed); Mod+Alt+C comment; Mod+P palette; Mod+B sidebar; F12 / Mod+click definition; Shift+F12 references; Mod+F12 implementations; `?` help overlay (when not typing).
+- **Shortcuts**: Alt+J / Alt+K next/prev file; F7 / Shift+F7 next/prev change (Monaco); Alt+V toggle viewed (and go to next unviewed); Mod+Alt+C comment; Mod+P palette; Mod+B sidebar; F12 / Mod+click definition; Shift+F12 references; Mod+F12 implementations; `?` help overlay (when not typing). Vim keys (on by default; View settings or the palette turn them off): NORMAL / INSERT / VISUAL (NORMAL keeps editors read-only; `i` edits; peek previews stay read-only while vim is on), motions with counts, `/ n N * #`, `]c`/`[c` across files, `]f`/`[f`, `]u`/`[u`, `m`/`M`, `]t`/`[t`, `gcc`/`gc`, `gd gy gi gr K`, `zR`/`zM` (show/hide unchanged regions), a jump list on `Ctrl-o`/`Ctrl-i` (`Ctrl-i` macOS only), `Ctrl-w h/l/w` and `Ctrl-d/u/f/b/e/y` scrolling (these Ctrl keys are macOS only: on other platforms the browser or OS keeps them, and Ctrl-w closes the tab), `:N :w :wq :x :q`; full list in the help overlay.
 - **LSP status**: pill in the top bar and status bar; when a provider is invoked while indexing / unavailable, show a transient notice instead of silently doing nothing.
 
 ## 8. CLI (`gutter`)
@@ -186,6 +186,7 @@ src/lsp/                hub.ts, server.ts (one LSP process), configs.ts, documen
 src/server/             index.ts, http.ts, api.ts, events.ts, watch.ts, static.ts
 src/cli/                index.ts + commands
 web/src/                App.svelte, lib/ (api, monaco setup, lsp providers, navigation, drafts), components/
+web/src/lib/vim/        keymap, motions, hunks, stops, windows, ex, focus (pure + tested); mode, commands, view, search, review, dispatch
 ```
 
 ## 10. Testing

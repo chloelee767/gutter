@@ -13,6 +13,7 @@ export interface Settings {
   sidebarWidth: number;
   sidebarCollapsed: boolean;
   sidebarTab: SidebarTab;
+  vimKeys: boolean;
 }
 
 const KEY = 'gutter.settings.v1';
@@ -28,6 +29,7 @@ const DEFAULTS: Settings = {
   sidebarWidth: 300,
   sidebarCollapsed: false,
   sidebarTab: 'files',
+  vimKeys: true,
 };
 
 function load(): Settings {

@@ -8,6 +8,7 @@ import {
   toggleViewedAndAdvance,
 } from './actions';
 import { editors } from './editors.svelte';
+import { handleVimKey, handleVimSearchKey, handleVimTreeFilterKey, installVim } from './vim/dispatch';
 import { workspace } from './workspace.svelte';
 
 export const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -30,7 +31,13 @@ export interface ShortcutInfo {
   label: string;
 }
 
-export const SHORTCUT_GROUPS: { title: string; items: ShortcutInfo[] }[] = [
+export interface ShortcutGroup {
+  title: string;
+  vim?: boolean;
+  items: ShortcutInfo[];
+}
+
+export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: 'Files',
     items: [
@@ -79,6 +86,43 @@ export const SHORTCUT_GROUPS: { title: string; items: ShortcutInfo[] }[] = [
       { keys: ['Ctrl+G'], label: 'Go to line (palette)' },
       { keys: ['?'], label: 'This help' },
       { keys: ['Esc'], label: 'Close overlay / peek' },
+    ],
+  },
+  {
+    title: 'Vim (NORMAL mode)',
+    vim: true,
+    items: [
+      { keys: ['j', 'k', 'h', 'l'], label: 'Move (counts: 5j)' },
+      { keys: ['w', 'b', 'e'], label: 'Words' },
+      { keys: ['0', '^', '$'], label: 'Line start / first non-blank / end' },
+      { keys: ['{', '}'], label: 'Previous / next empty line' },
+      { keys: ['gg', 'G'], label: 'First / last line ({N}G: line N)' },
+      { keys: ['H', 'L'], label: 'Top / bottom of screen' },
+      { keys: ['M'], label: 'Middle of screen (in VISUAL; in NORMAL, M marks unviewed)' },
+      { keys: ['zz', 'zt', 'zb'], label: 'Scroll cursor to center / top / bottom' },
+      { keys: ['zR', 'zM'], label: 'Show / hide unchanged regions' },
+      { keys: ['<C-d>', '<C-u>'], label: 'Half page down / up (macOS)' },
+      { keys: ['<C-f>', '<C-b>'], label: 'Page down / up (macOS)' },
+      { keys: ['<C-e>', '<C-y>'], label: 'Scroll one line (macOS; elsewhere these Ctrl keys keep their usual meaning)' },
+      { keys: ['/', 'n', 'N'], label: 'Find (Enter accepts), next / previous match' },
+      { keys: ['*', '#'], label: 'Next / previous occurrence' },
+      { keys: [':N', ':w'], label: 'Go to line / save (:wq, :x too; :q explains how to close)' },
+      { keys: [']c', '[c'], label: 'Next / previous change (crosses files)' },
+      { keys: [']f', '[f'], label: 'Next / previous file' },
+      { keys: [']u', '[u'], label: 'Next / previous unviewed file' },
+      { keys: ['m'], label: 'Mark viewed and go to the next unviewed file (never un-views)' },
+      { keys: ['M'], label: 'Mark unviewed' },
+      { keys: [']t', '[t'], label: 'Next / previous comment in this file' },
+      { keys: ['gcc'], label: 'Comment on line' },
+      { keys: ['v gc', 'V gc'], label: 'Comment on selection' },
+      { keys: ['gd', 'gy', 'gi', 'gr', 'K'], label: 'Definition / type definition / implementations / references / hover' },
+      { keys: ['<C-o>', '<C-i>'], label: 'Back / forward (<C-i> macOS only)' },
+      { keys: ['<C-w>h', '<C-w>l', '<C-w>w'], label: 'Focus left / right / next pane (macOS; the browser takes Ctrl+W elsewhere)' },
+      { keys: ['v', 'V', 'y'], label: 'Visual / visual line / copy' },
+      { keys: ['i', 'a', 'I', 'A', 'o', 'O'], label: 'Insert (editable files)' },
+      { keys: ['u', '<C-r>'], label: 'Undo / redo (editable files)' },
+      { keys: ['Esc'], label: 'Close widget, leave insert / visual' },
+      { keys: ['Enter', 'Space', '/'], label: `File tree: open + focus editor / preview / filter (Esc back to the list${IS_MAC ? ', <C-w>l to the editor' : ''})` },
     ],
   },
 ];
@@ -133,6 +177,7 @@ function handle(e: KeyboardEvent, onSave: () => void): boolean {
     return true; // never the browser's "save page"
   }
   if (anyOverlayOpen()) return false;
+  if (handleVimSearchKey(e) || handleVimTreeFilterKey(e)) return true;
   if (foreign) return false;
 
   if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
@@ -170,7 +215,7 @@ function handle(e: KeyboardEvent, onSave: () => void): boolean {
     workspace.helpOpen = true;
     return true;
   }
-  return false;
+  return handleVimKey(e);
 }
 
 export function installShortcuts(opts: { onSave: () => void }): () => void {
@@ -182,5 +227,9 @@ export function installShortcuts(opts: { onSave: () => void }): () => void {
     }
   };
   window.addEventListener('keydown', listener, true);
-  return () => window.removeEventListener('keydown', listener, true);
+  const uninstallVim = installVim();
+  return () => {
+    window.removeEventListener('keydown', listener, true);
+    uninstallVim();
+  };
 }

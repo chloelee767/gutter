@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { changeFontSize, toggleDiffMode, toggleSetting } from '../lib/actions';
+  import { changeFontSize, toggleDiffMode, toggleSetting, toggleVimKeys } from '../lib/actions';
   import { clickOutside } from '../lib/outside';
   import { settings } from '../lib/settings.svelte';
   import { workspace } from '../lib/workspace.svelte';
@@ -33,6 +33,10 @@
           {t.label}
         </button>
       {/each}
+      <button class="row" role="menuitemcheckbox" aria-checked={settings.vimKeys} onclick={toggleVimKeys}>
+        <span class="check">{#if settings.vimKeys}<Icon name="check" size={14} />{/if}</span>
+        Vim keys
+      </button>
       <div class="sep"></div>
       <div class="row static">
         <span class="check"></span>

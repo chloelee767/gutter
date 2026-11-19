@@ -7,14 +7,17 @@ import {
   nextFile,
   nextUnviewedFile,
   refresh,
+  saveWithFeedback,
   showSidebarTab,
   toggleDiffMode,
   toggleSetting,
   toggleSidebar,
+  toggleVimKeys,
   toggleViewedAndAdvance,
 } from './actions';
 import { editors } from './editors.svelte';
 import { settings } from './settings.svelte';
+import { IS_MAC } from './shortcuts';
 import { app } from './state.svelte';
 import { workspace } from './workspace.svelte';
 
@@ -22,6 +25,7 @@ export interface Command {
   id: string;
   label: string;
   keys?: string;
+  vimKeys?: string;
   run(): void;
 }
 
@@ -34,29 +38,30 @@ export function commands(): Command[] {
     { id: 'wrap', label: `Toggle word wrap (now ${onOff(settings.wordWrap)})`, run: () => toggleSetting('wordWrap') },
     { id: 'unchanged', label: `Toggle hide unchanged regions (now ${onOff(settings.hideUnchanged)})`, run: () => toggleSetting('hideUnchanged') },
     { id: 'semantic', label: `Toggle semantic highlighting (now ${onOff(settings.semanticHighlighting)})`, run: () => toggleSetting('semanticHighlighting') },
+    { id: 'vim', label: `Toggle vim keys (now ${onOff(settings.vimKeys)})`, run: toggleVimKeys },
     { id: 'minimap', label: `Toggle minimap (now ${onOff(settings.minimap)})`, run: () => toggleSetting('minimap') },
     { id: 'font-up', label: 'Increase font size', run: () => changeFontSize(1) },
     { id: 'font-down', label: 'Decrease font size', run: () => changeFontSize(-1) },
     { id: 'refresh', label: app.review?.target.kind === 'pr' ? 'Refresh (fetch PR)' : 'Refresh review', run: () => void refresh() },
     { id: 'viewed', label: 'Toggle viewed for this file (and go to next unviewed)', keys: 'Alt+V', run: () => void toggleViewedAndAdvance() },
-    { id: 'next-file', label: 'Next file', keys: 'Alt+J', run: () => nextFile(1) },
-    { id: 'prev-file', label: 'Previous file', keys: 'Alt+K', run: () => nextFile(-1) },
-    { id: 'next-unviewed', label: 'Next unviewed file', run: nextUnviewedFile },
-    { id: 'next-change', label: 'Next change', keys: 'F7', run: () => editors.goToChange('next') },
-    { id: 'prev-change', label: 'Previous change', keys: 'Shift+F7', run: () => editors.goToChange('previous') },
-    { id: 'back', label: 'Navigate back', keys: 'Ctrl+-', run: back },
-    { id: 'forward', label: 'Navigate forward', keys: 'Ctrl+Shift+-', run: forward },
+    { id: 'next-file', label: 'Next file', keys: 'Alt+J', vimKeys: ']f', run: () => nextFile(1) },
+    { id: 'prev-file', label: 'Previous file', keys: 'Alt+K', vimKeys: '[f', run: () => nextFile(-1) },
+    { id: 'next-unviewed', label: 'Next unviewed file', vimKeys: ']u', run: nextUnviewedFile },
+    { id: 'next-change', label: 'Next change', keys: 'F7', vimKeys: ']c', run: () => editors.goToChange('next') },
+    { id: 'prev-change', label: 'Previous change', keys: 'Shift+F7', vimKeys: '[c', run: () => editors.goToChange('previous') },
+    { id: 'back', label: 'Navigate back', keys: 'Ctrl+-', vimKeys: '<C-o>', run: back },
+    { id: 'forward', label: 'Navigate forward', keys: 'Ctrl+Shift+-', vimKeys: IS_MAC ? '<C-i>' : undefined, run: forward },
     { id: 'sidebar', label: 'Toggle sidebar', keys: 'Mod+B', run: toggleSidebar },
     { id: 'tab-files', label: 'Show files', run: () => showSidebarTab('files') },
     { id: 'tab-comments', label: 'Show comments', run: () => showSidebarTab('comments') },
     { id: 'tab-overview', label: app.review?.pr ? 'Show PR description' : 'Show overview', run: () => showSidebarTab('overview') },
     { id: 'copy-path', label: 'Copy file path', run: copyCurrentPath },
-    { id: 'save', label: 'Save file', keys: 'Mod+S', run: () => void editors.save() },
+    { id: 'save', label: 'Save file', keys: 'Mod+S', vimKeys: ':w', run: () => void saveWithFeedback() },
     { id: 'help', label: 'Show keyboard shortcuts', keys: '?', run: () => (workspace.helpOpen = true) },
     { id: 'outline', label: 'Go to symbol in editor (outline)', keys: 'Mod+Shift+O', run: () => runEditorAction('editor.action.quickOutline') },
-    { id: 'references', label: 'Find all references at cursor', keys: 'Shift+F12', run: () => runEditorAction('editor.action.referenceSearch.trigger') },
-    { id: 'implementations', label: 'Go to implementations at cursor', keys: 'Mod+F12', run: () => runEditorAction('editor.action.goToImplementation') },
-    { id: 'type-definition', label: 'Go to type definition at cursor', run: () => runEditorAction('editor.action.goToTypeDefinition') },
+    { id: 'references', label: 'Find all references at cursor', keys: 'Shift+F12', vimKeys: 'gr', run: () => runEditorAction('editor.action.referenceSearch.trigger') },
+    { id: 'implementations', label: 'Go to implementations at cursor', keys: 'Mod+F12', vimKeys: 'gi', run: () => runEditorAction('editor.action.goToImplementation') },
+    { id: 'type-definition', label: 'Go to type definition at cursor', vimKeys: 'gy', run: () => runEditorAction('editor.action.goToTypeDefinition') },
   ];
   if (app.review?.pr) {
     const url = app.review.pr.url;

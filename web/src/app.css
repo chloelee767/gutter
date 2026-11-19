@@ -19,8 +19,10 @@
   --danger-soft: rgba(207, 34, 46, 0.1);
   --warn: #9a6700;
   --warn-soft: rgba(212, 160, 23, 0.14);
+  --warn-text: #875a00; /* text on --warn-soft: WCAG AA */
   --success: #1a7f37;
   --success-soft: rgba(26, 127, 55, 0.1);
+  --success-text: #176f33; /* text on --success-soft: WCAG AA */
   --added: #1a7f37;
   --deleted: #cf222e;
   --renamed: #8250df;
@@ -60,8 +62,10 @@
     --danger-soft: rgba(244, 112, 103, 0.13);
     --warn: #d9a23a;
     --warn-soft: rgba(217, 162, 58, 0.14);
+    --warn-text: #d9a23a;
     --success: #57ab5a;
     --success-soft: rgba(87, 171, 90, 0.14);
+    --success-text: #57ab5a;
     --added: #57ab5a;
     --deleted: #f47067;
     --renamed: #b083f0;

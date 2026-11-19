@@ -74,6 +74,18 @@ export function oldLineToModifiedAnchor(oldLine: number, changes: readonly LineC
   return oldLine;
 }
 
+/** Old-side line to put the cursor on for a new-side line: unchanged lines map 1:1; changed/added lines go to the end of the replaced block (or the line an insertion follows, min 1). */
+export function newLineToOriginalAnchor(newLine: number, changes: readonly LineChange[]): number {
+  const mapped = mapNewToOld(newLine, changes);
+  if (mapped !== null) return mapped;
+  for (const c of changes) {
+    if (c.modifiedEndLineNumber !== 0 && newLine >= c.modifiedStartLineNumber && newLine <= c.modifiedEndLineNumber) {
+      return c.originalEndLineNumber === 0 ? Math.max(1, c.originalStartLineNumber) : c.originalEndLineNumber;
+    }
+  }
+  return newLine;
+}
+
 /** Leading-whitespace length, used to shift columns between lines that differ only in indentation. */
 export function indentWidth(text: string): number {
   let i = 0;

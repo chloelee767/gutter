@@ -2,7 +2,9 @@
 //   head side / any on-disk file: file://<abs path>   (exactly what language servers return)
 //   base side:                    gutter-base://<reviewId>/<repo-relative path>
 // Tracks the disk hash each head model was loaded from and whether it has unsaved edits.
-import { monaco } from './monaco';
+import { baseEditorOptions, monaco } from './monaco';
+import { settings } from './settings.svelte';
+import { blocksTyping, isVimEditor, onVimModeChange, vim } from './vim/mode.svelte';
 import { workspace } from './workspace.svelte';
 
 export const BASE_SCHEME = 'gutter-base';
@@ -190,19 +192,32 @@ export function dropIfIdle(uri: monaco.Uri): boolean {
   return true;
 }
 
+const NORMAL_MODE_MESSAGE = 'NORMAL mode -- press i to edit';
+const PEEK_READ_ONLY_MESSAGE = 'Read-only preview while vim keys are on -- open the file to edit';
+
 // Every editor showing one of our models follows the model's editability -- including Monaco's peek
 // previews, which would otherwise let you type into GOROOT or a read-only PR checkout.
+export function applyEditability(editor: monaco.editor.ICodeEditor): void {
+  const model = editor.getModel();
+  if (!model) return;
+  const entry = getEntry(model.uri);
+  if (!entry && model.uri.scheme !== 'gutter-empty') return;
+  const editable = entry?.editable ?? false;
+  const blocked = blocksTyping(editor);
+  const vimEditor = isVimEditor(editor);
+  editor.updateOptions({
+    readOnly: !editable || blocked,
+    readOnlyMessage: editable && blocked ? { value: vimEditor ? NORMAL_MODE_MESSAGE : PEEK_READ_ONLY_MESSAGE } : baseEditorOptions().readOnlyMessage,
+    cursorStyle: settings.vimKeys && vimEditor && vim.mode !== 'insert' ? 'block' : 'line',
+  });
+}
+
 monaco.editor.onDidCreateEditor((editor) => {
-  const sync = () => {
-    const model = editor.getModel();
-    if (!model) return;
-    const entry = getEntry(model.uri);
-    if (entry) editor.updateOptions({ readOnly: !entry.editable });
-    else if (model.uri.scheme === 'gutter-empty') editor.updateOptions({ readOnly: true });
-  };
-  editor.onDidChangeModel(sync);
-  sync();
+  editor.onDidChangeModel(() => applyEditability(editor));
+  applyEditability(editor);
 });
+
+onVimModeChange(() => monaco.editor.getEditors().forEach(applyEditability));
 
 export function allEntries(): ModelEntry[] {
   return [...entries.values()];

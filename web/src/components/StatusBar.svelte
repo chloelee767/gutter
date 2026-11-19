@@ -2,8 +2,12 @@
   import { viewedProgress } from '../lib/files';
   import { statusForLanguage } from '../lib/lsp';
   import { monaco } from '../lib/monaco';
+  import { settings } from '../lib/settings.svelte';
   import { app } from '../lib/state.svelte';
+  import { vim, type VimMode } from '../lib/vim/mode.svelte';
   import { workspace } from '../lib/workspace.svelte';
+
+  const MODE_LABELS: Record<VimMode, string> = { normal: 'NORMAL', insert: 'INSERT', visual: 'VISUAL', 'visual-line': 'V-LINE' };
 
   const progress = $derived(viewedProgress(app.review));
   const lsp = $derived(statusForLanguage(workspace.languageId));
@@ -14,9 +18,14 @@
     return lang?.aliases?.[0] ?? id;
   });
   const dirtyCount = $derived(Object.keys(workspace.dirty).length);
+  const fileView = $derived(['diff', 'single', 'placeholder', 'error'].includes(workspace.view.kind));
 </script>
 
 <footer class="statusbar">
+  {#if settings.vimKeys && fileView}
+    <span class="vim-mode {vim.mode}">{MODE_LABELS[vim.mode]}</span>
+    {#if vim.pending}<span class="showcmd">{vim.pending}</span>{/if}
+  {/if}
   {#if workspace.cursor && (workspace.view.kind === 'diff' || workspace.view.kind === 'single')}
     <span>Ln {workspace.cursor.line}, Col {workspace.cursor.column}</span>
   {/if}
@@ -54,6 +63,34 @@
   }
   .spacer {
     flex: 1;
+  }
+  .vim-mode {
+    padding: 1px 6px;
+    border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+    border-radius: var(--radius-sm);
+    background: var(--bg-hover);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: var(--fs-small);
+    font-weight: 700;
+    line-height: 14px;
+    letter-spacing: 0.04em;
+  }
+  .vim-mode.insert {
+    background: var(--success-soft);
+    color: var(--success-text);
+  }
+  .vim-mode.visual,
+  .vim-mode.visual-line {
+    background: var(--warn-soft);
+    color: var(--warn-text);
+  }
+  .showcmd {
+    min-width: 2ch;
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: var(--fs-small);
+    font-weight: 600;
   }
   .lsp {
     display: inline-flex;

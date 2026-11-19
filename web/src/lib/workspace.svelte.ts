@@ -32,6 +32,8 @@ export const workspace = $state({
   paletteOpen: false,
   paletteInitial: '',
   helpOpen: false,
+  /** The file tree takes focus once it is mounted (it may be opening with the sidebar). */
+  treeFocusPending: false,
   conflict: null as ConflictState | null,
   saving: false,
   canBack: false,

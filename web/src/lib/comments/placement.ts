@@ -144,3 +144,13 @@ export function placeThreads(threads: readonly ResolvedThread[], target: Placeme
 
   return { groups, highlights, glyphs: [...glyphByLine.values()], unplaced };
 }
+
+export interface ThreadStop {
+  line: number;
+  threadId: string;
+}
+
+/** `]t` / `[t` stops: one per thread, in display order (zone line, then order within the zone). */
+export function threadStops(groups: readonly ZoneGroup[]): ThreadStop[] {
+  return groups.flatMap((g) => g.threads.map((p) => ({ line: g.afterLine, threadId: p.thread.id })));
+}

@@ -5,6 +5,7 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import type { FileEntry } from '../../../src/shared/types';
   import { api } from '../lib/api';
+  import { saveWithFeedback } from '../lib/actions';
   import { commands, type Command } from '../lib/commands';
   import { editors } from '../lib/editors.svelte';
   import { statusLetter } from '../lib/format';
@@ -12,16 +13,21 @@
   import { documentSymbols, workspaceSymbols, type WorkspaceSymbol } from '../lib/lsp';
   import { getEntry } from '../lib/models';
   import { monaco } from '../lib/monaco';
-  import { navigate, navigateToUri } from '../lib/navigation';
+  import { jump, navigate, navigateToUri } from '../lib/navigation';
   import { formatPathLabel, labelPath } from '../lib/paths';
   import { formatKeys } from '../lib/shortcuts';
+  import { settings } from '../lib/settings.svelte';
   import { app } from '../lib/state.svelte';
+  import { pushToast } from '../lib/toasts.svelte';
+  import { parseLineQuery } from '../lib/vim/ex';
   import { allFiles, workspace } from '../lib/workspace.svelte';
 
   type Item =
     | { kind: 'file'; path: string; entry: FileEntry | null; positions: number[] }
     | { kind: 'command'; cmd: Command; positions: number[] }
     | { kind: 'line'; line: number; column: number | null }
+    | { kind: 'save' }
+    | { kind: 'quit' }
     | { kind: 'symbol'; name: string; detail: string; symbolKind: monaco.languages.SymbolKind; range: monaco.IRange; container: string; positions: number[] }
     | { kind: 'wsymbol'; sym: WorkspaceSymbol; positions: number[] }
     | { kind: 'message'; text: string };
@@ -129,9 +135,9 @@
       return fuzzyFilter(commands(), term, (c) => c.label, MAX_ITEMS).map((r) => ({ kind: 'command' as const, cmd: r.item, positions: r.match.positions }));
     }
     if (mode === 'line') {
-      const m = /^(\d+)(?::(\d+))?$/.exec(term);
-      if (!m) return [{ kind: 'message' as const, text: 'Type a line number, e.g. :120 or :120:8' }];
-      return [{ kind: 'line' as const, line: Number(m[1]), column: m[2] ? Number(m[2]) : null }];
+      const query = parseLineQuery(term);
+      if (!query) return [{ kind: 'message' as const, text: 'Type a line number, e.g. :120 or :120:8, or w to save' }];
+      return [query];
     }
     if (mode === 'symbol') {
       if (docSymbolsState === 'loading' || docSymbolsState === 'idle') return [{ kind: 'message' as const, text: 'Loading symbols…' }];
@@ -177,10 +183,18 @@
       case 'line': {
         const model = editors.activeModel();
         const uri = model?.uri;
-        if (uri && uri.scheme === 'file') navigateToUri(uri, { lineNumber: item.line, column: item.column ?? 1 });
-        else editors.revealLine(item.line);
+        // vim: `:N` lands like `NG`, on the first non-blank.
+        const column = item.column ?? (settings.vimKeys && model ? model.getLineFirstNonWhitespaceColumn(Math.min(item.line, model.getLineCount())) || 1 : 1);
+        if (uri && uri.scheme === 'file') navigateToUri(uri, { lineNumber: item.line, column });
+        else void jump(() => editors.revealLine(item.line));
         break;
       }
+      case 'save':
+        void saveWithFeedback();
+        break;
+      case 'quit':
+        pushToast('Nothing to quit -- close the tab');
+        break;
       case 'symbol': {
         const model = symbolModel();
         if (model) navigateToUri(model.uri, { lineNumber: item.range.startLineNumber, column: item.range.startColumn });
@@ -192,6 +206,15 @@
         break;
       }
     }
+    returnFocusIfLost();
+  }
+
+  /** The palette input is gone: a command that left focus nowhere (`:w`, a toggle) gives it back to the editor, like Esc. */
+  function returnFocusIfLost() {
+    setTimeout(() => {
+      const el = document.activeElement;
+      if (!el || el === document.body) editors.focus();
+    }, 0);
   }
 
   async function scrollSelected() {
@@ -288,9 +311,14 @@
           {:else if item.kind === 'command'}
             <span class="primary">{#each highlightSegments(item.cmd.label, item.positions) as s, si (si)}{#if s.hit}<mark>{s.text}</mark>{:else}{s.text}{/if}{/each}</span>
             <span class="spacer"></span>
+            {#if settings.vimKeys && item.cmd.vimKeys}<kbd>{formatKeys(item.cmd.vimKeys)}</kbd>{/if}
             {#if item.cmd.keys}<kbd>{formatKeys(item.cmd.keys)}</kbd>{/if}
           {:else if item.kind === 'line'}
             <span class="primary">Go to line {item.line}{item.column ? `, column ${item.column}` : ''}</span>
+          {:else if item.kind === 'save'}
+            <span class="primary">Save file (:w)</span>
+          {:else if item.kind === 'quit'}
+            <span class="primary">Quit</span>
           {:else if item.kind === 'symbol'}
             <span class="lead"><span class={symbolIcon(item.symbolKind)}></span></span>
             <span class="primary">{#each highlightSegments(item.name, item.positions) as s, si (si)}{#if s.hit}<mark>{s.text}</mark>{:else}{s.text}{/if}{/each}</span>

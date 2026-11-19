@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { placeThreads } from './placement';
+import { placeThreads, threadStops } from './placement';
 import { thread } from './testdata';
 
 const target = { path: 'a.go', side: 'new' as const, lineCount: 100 };
@@ -87,6 +87,26 @@ describe('placeThreads', () => {
     expect(p.glyphs.map((g) => [g.line, g.resolved])).toEqual([
       [2, true],
       [5, false],
+    ]);
+  });
+});
+
+describe('threadStops', () => {
+  it('gives one stop per thread in display order, incl. threads sharing a line and old-side threads mapped inline', () => {
+    const p = placeThreads(
+      [
+        thread('late', { createdAt: '2026-11-02T00:00:00Z', resolution: { startLine: 4, endLine: 4 } }),
+        thread('mapped', { side: 'old', path: 'before.go', resolution: { startLine: 3, endLine: 3 } }),
+        thread('first', { resolution: { startLine: 1, endLine: 2 } }),
+        thread('early', { createdAt: '2026-10-01T00:00:00Z', resolution: { startLine: 4, endLine: 4 } }),
+      ],
+      { ...target, oldPath: 'before.go', mapOldLineToModified: (l) => l + 1 },
+    );
+    expect(threadStops(p.groups)).toEqual([
+      { line: 2, threadId: 'first' },
+      { line: 4, threadId: 'early' },
+      { line: 4, threadId: 'late' },
+      { line: 4, threadId: 'mapped' },
     ]);
   });
 });

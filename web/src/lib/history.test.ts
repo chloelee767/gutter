@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NavigationHistory } from './history';
+import { coalescesWithPreviousJump, NavigationHistory, throttleDelay } from './history';
 
 describe('NavigationHistory', () => {
   it('starts empty', () => {
@@ -80,5 +80,50 @@ describe('NavigationHistory', () => {
     expect(NavigationHistory.fromJSON(null)).toBeNull();
     expect(NavigationHistory.fromJSON({ entries: [], index: 3, nextId: 1 })).toBeNull();
     expect(NavigationHistory.fromJSON({ entries: [{ value: 'x' }], index: 0, nextId: 2 })).toBeNull();
+  });
+});
+
+describe('coalescesWithPreviousJump', () => {
+  it('coalesces a quick jump from the entry the previous jump pushed, in the same file', () => {
+    expect(coalescesWithPreviousJump({ at: 1000, entryId: 7 }, { at: 1499, entryId: 7 }, true)).toBe(true);
+  });
+
+  it('pushes after the coalescing window', () => {
+    expect(coalescesWithPreviousJump({ at: 1000, entryId: 7 }, { at: 1500, entryId: 7 }, true)).toBe(false);
+  });
+
+  it('pushes in another file or from another entry (a navigation in between)', () => {
+    expect(coalescesWithPreviousJump({ at: 1000, entryId: 7 }, { at: 1100, entryId: 7 }, false)).toBe(false);
+    expect(coalescesWithPreviousJump({ at: 1000, entryId: 7 }, { at: 1100, entryId: 8 }, true)).toBe(false);
+  });
+
+  it('pushes the first jump', () => {
+    expect(coalescesWithPreviousJump(null, { at: 1000, entryId: 7 }, true)).toBe(false);
+  });
+});
+
+describe('throttleDelay', () => {
+  it('writes at once when the last write is old enough', () => {
+    expect(throttleDelay(1000, 1150, 150)).toBe(0);
+    expect(throttleDelay(-Infinity, 5, 150)).toBe(0);
+  });
+
+  it('waits out the rest of the interval otherwise', () => {
+    expect(throttleDelay(1000, 1040, 150)).toBe(110);
+  });
+});
+
+describe('NavigationHistory rollback (a push the browser refused)', () => {
+  it('fromJSON of the state before a push restores the entries, the cursor and the next id', () => {
+    const h = new NavigationHistory<string>();
+    h.push('a');
+    h.push('b');
+    h.back();
+    const before = h.toJSON();
+    h.push('c'); // drops the forward entry b
+    const restored = NavigationHistory.fromJSON<string>(before)!;
+    expect(restored.current?.value).toBe('a');
+    expect(restored.canForward).toBe(true);
+    expect(restored.push('d').id).toBe(3); // the refused push's id, which no browser entry carries
   });
 });

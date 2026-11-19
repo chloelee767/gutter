@@ -9,6 +9,7 @@ import { linkBaseModel, lspDidClose, lspDidSave, scheduleDidChange } from './lsp
 import { oldLineToModifiedAnchor } from './linemap';
 import {
   allEntries,
+  applyEditability,
   baseUri,
   dropIfIdle,
   ensureBaseModel,
@@ -24,6 +25,10 @@ import {
 import { baseEditorOptions, diffEditorOptions, DIFF_SIZE_LIMIT, liveEditorOptions, monaco } from './monaco';
 import { settings } from './settings.svelte';
 import { app, notify, refreshReview, type Location } from './state.svelte';
+import { hunkRanges, hunkReveal, type Hunk } from './vim/hunks';
+import { registerVimEditor, setVimMode } from './vim/mode.svelte';
+import { moveCursorToShownLine, revealColumn, textLines } from './vim/view';
+import { landingOnSide, type Side } from './vim/windows';
 import { workspace, type MainView } from './workspace.svelte';
 
 type ICodeEditor = monaco.editor.ICodeEditor;
@@ -44,6 +49,12 @@ interface Shown {
 export interface Captured {
   loc: Location;
   viewState: unknown;
+}
+
+export interface HunkView {
+  path: string;
+  hunks: Hunk[];
+  cursorLine: number;
 }
 
 export interface ShowOptions {
@@ -75,6 +86,26 @@ function stripContent(file: FileDiff): FileDiff {
 }
 
 const FILE_CACHE_MAX = 1000;
+const WAIT_FOR_DIFF_MS = 6000;
+const HUNK_REVEAL_CONTEXT = 5;
+
+/** Resolves true once the diff is computed, false after WAIT_FOR_DIFF_MS; then one frame so the layout catches up. */
+async function diffComputed(diff: monaco.editor.IDiffEditor): Promise<boolean> {
+  if (diff.getLineChanges() !== null) return true;
+  const computed = await new Promise<boolean>((resolve) => {
+    const finish = (result: boolean) => {
+      clearTimeout(timer);
+      listener.dispose();
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish(false), WAIT_FOR_DIFF_MS);
+    const listener = diff.onDidUpdateDiff(() => {
+      if (diff.getLineChanges() !== null) finish(true);
+    });
+  });
+  if (computed) await new Promise((resolve) => requestAnimationFrame(resolve));
+  return computed;
+}
 
 let warnedComments = false;
 
@@ -91,7 +122,9 @@ class EditorController {
   private shown: Shown | null = null;
   private shownView: MainView | null = null; // workspace.view for `shown` (restored when a load is cancelled)
   private seq = 0;
-  private loading: { token: number; loc: Location } | null = null;
+  private loading: { token: number; loc: Location; done: Promise<void> } | null = null;
+  private navigations = 0;
+  private initialReveal = true; // the page's first file: vim lands it on its first hunk
   private saveChains = new Map<ModelEntry, Promise<void>>();
   private resizeObserver: ResizeObserver | null = null;
   private hostWidth = 0;
@@ -122,6 +155,8 @@ class EditorController {
   // ---------- editors ----------
 
   private trackEditor(editor: ICodeEditor): void {
+    registerVimEditor(editor);
+    applyEditability(editor);
     editor.onDidFocusEditorText(() => {
       this.active = editor;
       this.updateStatus(editor);
@@ -177,6 +212,63 @@ class EditorController {
 
   focus(): void {
     this.activeEditor()?.focus();
+  }
+
+  /** Side of the main editor with keyboard focus ('new' for the single code editor). */
+  currentPane(): Side | null {
+    const focused = this.focusedEditor();
+    return focused ? this.sideOf(focused) : null;
+  }
+
+  /** Side of activeEditor() (what body focus acts on); 'new' when no file is shown. */
+  activeSide(): Side {
+    const active = this.activeEditor();
+    return active ? this.sideOf(active) : 'new';
+  }
+
+  /** The single code editor shows one side (a deleted file: the old one). */
+  private sideOf(editor: ICodeEditor): Side {
+    if (editor === this.code) return this.shown?.layout === 'single' ? this.shown.side : 'new';
+    return editor === this.diff?.getOriginalEditor() ? 'old' : 'new';
+  }
+
+  /** Sides that can take focus: both for a side-by-side diff, one for inline and single files, none without an editor. */
+  availableSides(): Side[] {
+    const kind = workspace.view.kind;
+    if (kind === 'diff' && this.shown?.layout === 'diff') return workspace.inline ? ['new'] : ['old', 'new'];
+    if (kind === 'single' && this.shown?.layout === 'single') return [this.shown.side];
+    return [];
+  }
+
+  private sideEditor(side: Side): ICodeEditor | null {
+    if (!this.availableSides().includes(side)) return null;
+    if (this.shown?.layout === 'single') return this.code;
+    return side === 'old' ? this.diff!.getOriginalEditor() : this.diff!.getModifiedEditor();
+  }
+
+  /** Focuses a side; coming from the other side of the diff, the cursor goes to the corresponding line. */
+  focusSide(side: Side): void {
+    const target = this.sideEditor(side);
+    const targetModel = target?.getModel();
+    if (!target || !targetModel) return;
+    const source = this.focusedEditor() ?? this.activeEditor();
+    const sourceModel = source?.getModel();
+    const sourcePos = source?.getPosition();
+    if (source && source !== target && sourceModel && sourcePos && this.shown?.layout === 'diff') {
+      const landing = landingOnSide(
+        side,
+        { line: sourcePos.lineNumber, column: sourcePos.column },
+        this.diff!.getLineChanges() ?? [],
+        textLines(sourceModel),
+        textLines(targetModel),
+      );
+      const pos = { lineNumber: landing.line, column: landing.column };
+      target.setPosition(pos, 'vim');
+      // Both sides scroll together, so the mapped line is usually on screen already.
+      target.revealLineInCenterIfOutsideViewport(pos.lineNumber, monaco.editor.ScrollType.Immediate);
+      revealColumn(target, pos);
+    }
+    target.focus();
   }
 
   private isInline(): boolean {
@@ -364,6 +456,7 @@ class EditorController {
   /** Show a location; resolves when the editor displays it (or a newer show superseded it). */
   async show(requested: Location, requestedOpts: ShowOptions = {}): Promise<void> {
     if (!app.review) return;
+    if (!requestedOpts.reload) this.navigations++;
     const { loc, opts } = this.resolve(requested, requestedOpts);
     const key = this.keyOf(loc);
     workspace.currentPath = loc.kind === 'review-file' ? loc.path : null;
@@ -383,7 +476,8 @@ class EditorController {
     }
 
     const token = ++this.seq;
-    this.loading = { token, loc };
+    let loaded!: () => void;
+    this.loading = { token, loc, done: new Promise<void>((resolve) => (loaded = resolve)) };
     this.saveViewState();
     // Background reloads keep the editor on screen (no loading overlay).
     const loadingTimer = opts.reload
@@ -398,20 +492,33 @@ class EditorController {
       if (token !== this.seq) return;
       const notFound = err instanceof ApiRequestError && (err.code === 'NOT_FOUND' || err.code === 'FILE_MISSING');
       workspace.view = { kind: 'error', loc, message: notFound ? `File not found: ${err.message}` : (err as Error).message };
+      this.initialReveal = false;
       this.detach();
-      this.shown = null;
+      this.setShown(null);
       this.shownView = null;
       workspace.currentHeadUri = null;
     } finally {
       clearTimeout(loadingTimer);
       if (this.loading?.token === token) this.loading = null;
+      loaded();
     }
+  }
+
+  /** Counts shows other than background reloads, so a caller can tell whether someone else navigated since. */
+  navigationCount(): number {
+    return this.navigations;
+  }
+
+  /** Every view of a different file starts in NORMAL (placeholders and errors included). */
+  private setShown(next: Shown | null): void {
+    if (this.shown?.key !== next?.key) setVimMode('normal');
+    this.shown = next;
   }
 
   /** Install `shown` after the editor host is visible; keeps comment zones when only content was reloaded. */
   private commit(next: Shown, view: MainView, reload: boolean): void {
     const prev = this.shown;
-    this.shown = next;
+    this.setShown(next);
     this.shownView = view;
     workspace.currentHeadUri = next.head?.model.uri.toString() ?? null;
     const sameModels = reload && prev && prev.key === next.key && prev.layout === next.layout && prev.head === next.head && prev.base === next.base && prev.side === next.side;
@@ -476,7 +583,7 @@ class EditorController {
       if (current?.original !== base!.model || current?.modified !== head!.model) {
         diff.setModel({ original: base!.model, modified: head!.model });
       }
-      diff.getModifiedEditor().updateOptions({ readOnly: !head!.editable });
+      applyEditability(diff.getModifiedEditor());
       this.perFile.push(linkBaseModel(base!.model, { modified: () => head!.model, lineChanges: () => diff.getLineChanges() }));
       this.commit({ key, loc, layout: 'diff', side: 'new', file, opened: null, head, base }, view, !!opts.reload);
       this.reveal(loc, opts, key);
@@ -493,7 +600,7 @@ class EditorController {
     const code = this.ensureCode();
     this.disposePerFile();
     if (code.getModel() !== entryShown.model) code.setModel(entryShown.model);
-    code.updateOptions({ readOnly: !entryShown.editable });
+    applyEditability(code);
     this.commit({ key, loc, layout: 'single', side, file, opened: null, head: side === 'new' ? head : null, base: side === 'old' ? base : null }, view, !!opts.reload);
     this.reveal(loc, opts, key);
   }
@@ -537,7 +644,7 @@ class EditorController {
     const code = this.ensureCode();
     this.disposePerFile();
     if (code.getModel() !== entry.model) code.setModel(entry.model);
-    code.updateOptions({ readOnly: !entry.editable });
+    applyEditability(code);
     this.commit({ key, loc, layout: 'single', side: 'new', file: null, opened, head: entry, base: null }, view, !!opts.reload);
     this.reveal(loc, opts, key);
     // A reused model may predate a disk change we were not told about (e.g. a checkout): check it.
@@ -545,9 +652,10 @@ class EditorController {
   }
 
   private clearShown(key: string, loc: Location, file: FileDiff | null): void {
+    this.initialReveal = false; // the page's first file had no editor: later files are not "opening the review"
     this.detach();
     this.disposePerFile();
-    this.shown = { key, loc, layout: 'single', side: 'new', file, opened: null, head: null, base: null };
+    this.setShown({ key, loc, layout: 'single', side: 'new', file, opened: null, head: null, base: null });
     workspace.currentHeadUri = null;
   }
 
@@ -598,9 +706,14 @@ class EditorController {
     } else if (s.layout === 'single') {
       editor.setScrollTop(0);
     }
+    const threadId = (loc.kind === 'review-file' ? loc.threadId : undefined) ?? opts.threadId;
+    const initial = this.initialReveal;
+    this.initialReveal = false;
+    if (settings.vimKeys && s.layout === 'diff' && !opts.viewState && !opts.reload && !threadId && (line || !remembered)) {
+      void this.settleCursor(s, editor, initial && !line);
+    }
     this.active = editor;
     this.updateStatus(editor);
-    const threadId = (loc.kind === 'review-file' ? loc.threadId : undefined) ?? opts.threadId;
     if (threadId) {
       const id = threadId;
       // Zones render asynchronously after attach; retry briefly.
@@ -609,9 +722,40 @@ class EditorController {
         if (attempt < 10) setTimeout(() => tryReveal(attempt + 1), 50);
       };
       tryReveal(0);
-    } else if (!opts.reload && (!document.activeElement || document.activeElement === document.body || editor.getContainerDomNode().contains(document.activeElement))) {
+    } else if (!opts.reload && this.focusInMainArea() && !editor.hasTextFocus()) {
+      // Also from the other host: switching between the diff and the single editor hides the focused one.
       editor.focus();
     }
+  }
+
+  /** Focus is on the body or in an editor host (not in a comment zone): showing a file may move it to the new editor. */
+  private focusInMainArea(): boolean {
+    const el = document.activeElement;
+    if (!el || el === document.body) return true;
+    if (el.closest('.view-zones')) return false;
+    return !!(this.diffHost?.contains(el) || this.codeHost?.contains(el));
+  }
+
+  /**
+   * vim, once the diff is computed (unless the cursor moved meanwhile): the review's first file opens on its first
+   * hunk, like `]f`; otherwise a cursor inside a hidden unchanged region (line 1 of a new file, `:N`, a link) goes
+   * to the nearest shown line, where Monaco draws it anyway.
+   */
+  private async settleCursor(s: Shown, editor: ICodeEditor, landOnFirstHunk: boolean): Promise<void> {
+    const before = editor.getPosition();
+    const diff = this.diff;
+    if (!diff || !before || !(await diffComputed(diff)) || this.shown !== s || !editor.getPosition()?.equals(before)) return;
+    const model = editor.getModel();
+    if (landOnFirstHunk && model) {
+      const side = !workspace.inline && editor === diff.getOriginalEditor() ? 'old' : 'new';
+      const first = hunkRanges(diff.getLineChanges() ?? [], side, model.getLineCount())[0];
+      if (first && this.activeEditor() === editor) {
+        this.revealHunk(first);
+        return;
+      }
+    }
+    editor.revealPositionInCenterIfOutsideViewport(before, monaco.editor.ScrollType.Immediate);
+    moveCursorToShownLine(editor);
   }
 
   // ---------- external changes ----------
@@ -695,23 +839,29 @@ class EditorController {
     return entry.absPath ? relativeToHead(app.review, entry.absPath) : null;
   }
 
-  async save(): Promise<void> {
+  /** 'failed' covers everything already reported (read-only, conflict dialog, error toast). */
+  async save(): Promise<{ result: 'saved' | 'clean' | 'failed'; path: string | null }> {
     const review = app.review;
     const uri = workspace.currentHeadUri;
     const entry = uri ? getEntry(uri) : undefined;
-    if (!review || !entry) return;
+    if (!review || !entry) return { result: 'clean', path: null };
+    const path = this.relPathOf(entry);
     if (!entry.editable) {
       notify('This file is read-only here');
-      return;
+      return { result: 'failed', path };
     }
-    if (!isDirty(entry)) return;
-    const path = this.relPathOf(entry);
+    if (!isDirty(entry)) return { result: 'clean', path };
     if (!path) {
       notify('Only files under the working tree can be saved', 'error');
-      return;
+      return { result: 'failed', path };
     }
     // Serialized per file: a second save waits for the first and uses the hash it produced.
-    await this.enqueueSave(entry, () => (isDirty(entry) ? this.writeFile(entry, path, entry.diskHash ?? '') : Promise.resolve()));
+    let saved = false;
+    await this.enqueueSave(entry, async () => {
+      // Not dirty any more: an earlier save in the chain wrote these edits.
+      saved = isDirty(entry) ? await this.writeFile(entry, path, entry.diskHash ?? '') : true;
+    });
+    return { result: saved ? 'saved' : 'failed', path };
   }
 
   private enqueueSave(entry: ModelEntry, run: () => Promise<void>): Promise<void> {
@@ -723,8 +873,8 @@ class EditorController {
     return next;
   }
 
-  /** Never rejects (errors become a conflict dialog or a toast), so save chains keep going. */
-  private async writeFile(entry: ModelEntry, path: string, baseHash: string): Promise<void> {
+  /** Never rejects (errors become a conflict dialog or a toast), so save chains keep going. true = written. */
+  private async writeFile(entry: ModelEntry, path: string, baseHash: string): Promise<boolean> {
     const review = app.review!;
     const version = entry.model.getAlternativeVersionId();
     const content = entry.model.getValue();
@@ -740,12 +890,14 @@ class EditorController {
       if (isDirty(entry)) scheduleDidChange(entry); // typed while saving: the server must see those edits too
       for (const a of this.attachments) a.refresh();
       void refreshReview().catch(() => {});
+      return true;
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 409) {
         workspace.conflict = { uri: entry.model.uri.toString(), path };
       } else {
         notify(`Save failed: ${(err as Error).message}`, 'error');
       }
+      return false;
     } finally {
       workspace.saving = false;
     }
@@ -805,6 +957,80 @@ class EditorController {
 
   // ---------- diff navigation ----------
 
+  /**
+   * Hunks of the shown review file on the active side (`]c`); null when no review file is shown. Placeholders,
+   * load errors and (without `waitForDiff`) a file still loading have none; a single-layout file is one hunk.
+   * `waitForDiff` first waits for loads in flight, then for the diff.
+   */
+  async hunkView(opts: { waitForDiff?: boolean } = {}): Promise<HunkView | null> {
+    while (opts.waitForDiff && this.loading) await this.loading.done;
+    const path = workspace.currentPath;
+    if (path === null) return null;
+    const none: HunkView = { path, hunks: [], cursorLine: 0 };
+    const s = this.shown;
+    const kind = workspace.view.kind;
+    if (this.loading || s?.key !== `r:${path}` || (kind !== 'diff' && kind !== 'single')) return none;
+    const editor = this.activeEditor();
+    const model = editor?.getModel();
+    if (!editor || !model) return none;
+    const cursorLine = editor.getPosition()?.lineNumber ?? 1;
+    if (s.layout === 'single') return { path, hunks: [{ start: 1, end: model.getLineCount() }], cursorLine };
+    const diff = this.diff!;
+    if (opts.waitForDiff && !(await diffComputed(diff))) return none;
+    if (this.shown !== s || this.activeEditor() !== editor) return none;
+    const side = !workspace.inline && editor === diff.getOriginalEditor() ? 'old' : 'new';
+    return { path, hunks: hunkRanges(diff.getLineChanges() ?? [], side, model.getLineCount()), cursorLine: editor.getPosition()?.lineNumber ?? cursorLine };
+  }
+
+  /** `]c` landing: cursor on the hunk's first non-blank; centered when it fits with context, else near the top. */
+  revealHunk(hunk: Hunk): void {
+    const editor = this.activeEditor();
+    const model = editor?.getModel();
+    if (!editor || !model) return;
+    const line = Math.min(hunk.start, model.getLineCount());
+    editor.setPosition({ lineNumber: line, column: model.getLineFirstNonWhitespaceColumn(line) || 1 }, 'vim');
+    const visibleLines = Math.max(1, Math.floor(editor.getLayoutInfo().height / editor.getOption(monaco.editor.EditorOption.lineHeight)));
+    const scroll = hunkReveal(hunk, visibleLines, HUNK_REVEAL_CONTEXT);
+    if (scroll.kind === 'center') editor.revealLinesInCenter(hunk.start, hunk.end, monaco.editor.ScrollType.Immediate);
+    else editor.setScrollTop(editor.getTopForLineNumber(scroll.line), monaco.editor.ScrollType.Immediate);
+    if (this.focusInMainArea() && !editor.hasTextFocus()) editor.focus();
+  }
+
+  /** After hidden unchanged regions were shown or hidden: keep the cursor line on screen. */
+  keepCursorInView(): void {
+    const editor = this.activeEditor();
+    if (!editor) return;
+    const reveal = () => {
+      const pos = editor.getPosition();
+      if (pos) editor.revealPositionInCenterIfOutsideViewport(pos, monaco.editor.ScrollType.Immediate);
+    };
+    reveal();
+    // The diff editor re-lays out its hidden regions after the options change.
+    requestAnimationFrame(() => {
+      reveal();
+      if (settings.vimKeys) moveCursorToShownLine(editor); // zM hid the cursor's line
+    });
+  }
+
+  /** A view state is remembered for this review file (it was shown before in this page load). */
+  hasRememberedView(path: string): boolean {
+    return this.viewStates.has(`r:${path}`);
+  }
+
+  /** Comments wired into the active editor (inline diff: also the old-side threads mapped into it). */
+  activeAttachment(): CommentsAttachment | null {
+    const editor = this.activeEditor();
+    return this.attachments.find((a) => a.editor === editor) ?? null;
+  }
+
+  /** Side-by-side diff: comments wired into the side that is not active. */
+  otherSideAttachment(): CommentsAttachment | null {
+    const d = this.diff;
+    if (this.shown?.layout !== 'diff' || workspace.inline || !d) return null;
+    const other = this.activeEditor() === d.getOriginalEditor() ? d.getModifiedEditor() : d.getOriginalEditor();
+    return this.attachments.find((a) => a.editor === other) ?? null;
+  }
+
   goToChange(direction: 'next' | 'previous'): boolean {
     if (this.shown?.layout !== 'diff' || !this.diff) return false;
     this.diff.goToDiff(direction);
@@ -815,10 +1041,19 @@ class EditorController {
     return !!(this.diff?.getOriginalEditor().hasTextFocus() || this.diff?.getModifiedEditor().hasTextFocus() || this.code?.hasTextFocus());
   }
 
+  /** The editor is on screen: hidden hosts (diff vs single layout) and inline's original editor keep their focus. */
+  isShown(editor: ICodeEditor): boolean {
+    return this.availableSides().some((side) => this.sideEditor(side) === editor);
+  }
+
+  /** The main editor whose text has keyboard focus. */
+  focusedEditor(): ICodeEditor | null {
+    return [this.diff?.getOriginalEditor(), this.diff?.getModifiedEditor(), this.code].find((e) => e?.hasTextFocus()) ?? null;
+  }
+
   /** True when keyboard focus is in one of our editors and it cannot be typed into (base side, PRs, deps). */
   focusedEditorIsReadOnly(): boolean {
-    const focused = [this.diff?.getOriginalEditor(), this.diff?.getModifiedEditor(), this.code].find((e) => e?.hasTextFocus());
-    return !!focused?.getOption(monaco.editor.EditorOption.readOnly);
+    return !!this.focusedEditor()?.getOption(monaco.editor.EditorOption.readOnly);
   }
 
   /** Model behind the active editor (palette @-symbols, go to line). */
@@ -826,12 +1061,16 @@ class EditorController {
     return this.activeEditor()?.getModel() ?? null;
   }
 
+  /** Palette `:N` on a model without a file location; vim: first non-blank, never a hidden line (like `NG`). */
   revealLine(line: number): void {
     const editor = this.activeEditor();
-    if (!editor) return;
-    const pos = { lineNumber: line, column: 1 };
+    const model = editor?.getModel();
+    if (!editor || !model) return;
+    const column = settings.vimKeys ? model.getLineFirstNonWhitespaceColumn(Math.min(line, model.getLineCount())) || 1 : 1;
+    const pos = { lineNumber: line, column };
     editor.setPosition(pos);
     editor.revealPositionInCenter(pos, monaco.editor.ScrollType.Immediate);
+    if (settings.vimKeys) moveCursorToShownLine(editor);
     editor.focus();
   }
 }

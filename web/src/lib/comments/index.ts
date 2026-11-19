@@ -4,8 +4,10 @@
 import type * as monaco from 'monaco-editor';
 import type { Side } from '../../../../src/shared/types';
 import { CommentsController } from './controller.svelte';
+import type { ThreadStop } from './placement';
 
 export interface CommentsAttachment {
+  readonly editor: monaco.editor.ICodeEditor;
   /**
    * Re-read threads from app.review and re-render zones (call after content/model changes). `force: false` keeps
    * thread lines tracked through unsaved edits (use when only the diff mapping changed).
@@ -13,8 +15,12 @@ export interface CommentsAttachment {
   refresh(opts?: { force?: boolean }): void;
   /** Open the composer for lines [startLine, endLine] (1-based, inclusive) on this attachment's side. */
   startComment(startLine: number, endLine: number): void;
+  /** Open the composer for the selected lines (the cursor line when nothing is selected). */
+  startCommentAtSelection(): void;
   /** Scroll to and highlight a thread if it is rendered in this editor; returns false if not here. */
   revealThread(threadId: string): boolean;
+  /** One stop per thread shown in this editor, in display order. */
+  threadStops(): ThreadStop[];
   dispose(): void;
 }
 
