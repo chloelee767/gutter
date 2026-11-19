@@ -82,7 +82,7 @@ interface Thread {
 - `current` is persisted after resolution (sticky tracking), `original` only changes on explicit reattach (P1).
 
 - **Char-precise threads** (`granularity: 'chars'`, set when the create body carries `{ start, end }` instead of `{ startLine, endLine }`): the anchor is the exact selected char range, not whole lines. Offsets are UTF-16 into the content the user saw (validated: `0 <= start < end <= length`, not splitting a surrogate pair, not all whitespace). Resolution keeps the exact resolved range; `startLine`/`endLine` are the lines it touches (an `end` at a line start belongs to the previous line) and `text` is the exact range. Absent `granularity` means `'lines'`: today's behaviour, range widened to whole lines.
-- `Resolution.start` / `Resolution.end` are the char offsets (UTF-16) into the current content for both granularities; `null` when orphaned. The rendered markdown view highlights from them.
+- `Resolution.start` / `Resolution.end` are the char offsets (UTF-16) into the current content for both granularities; `null` when orphaned. The rendered markdown view highlights from them. Offsets are always into the file as on disk; the web translates them to and from Monaco's model text, which drops a leading BOM and normalises mixed line breaks (`web/src/lib/textoffsets.ts`). If the two cannot be matched, the web refuses char comments and skips char highlights rather than mis-anchor.
 
 Authors: `--author`, else `$GUTTER_AUTHOR`, else `git config user.name`, else `$USER`. Comment bodies are markdown.
 

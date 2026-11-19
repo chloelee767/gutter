@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { thread } from './comments/testdata';
+import { SAME_TEXT } from './textoffsets';
 import { commentableSelection, highlightsFor, isMarkdownPath, lineToOffset, linkTarget } from './rendered';
 
 describe('isMarkdownPath', () => {
@@ -22,7 +23,7 @@ describe('highlightsFor', () => {
       thread('t_line', { path: 'doc.md', resolution: { start: 0, end: 10 } }),
       thread('t_chars', { path: 'doc.md', granularity: 'chars', resolution: { state: 'changed', start: 3, end: 5 } }),
     ];
-    expect(highlightsFor(threads, 'doc.md')).toEqual([
+    expect(highlightsFor(threads, 'doc.md', SAME_TEXT)).toEqual([
       { id: 't_line', start: 0, end: 10, className: 'm-anchored' },
       { id: 't_chars', start: 3, end: 5, className: 'm-changed' },
     ]);
@@ -30,7 +31,7 @@ describe('highlightsFor', () => {
 
   it('marks resolved threads', () => {
     const threads = [thread('t_done', { path: 'doc.md', status: 'resolved', resolution: { start: 0, end: 4 } })];
-    expect(highlightsFor(threads, 'doc.md')).toEqual([{ id: 't_done', start: 0, end: 4, className: 'm-anchored m-resolved' }]);
+    expect(highlightsFor(threads, 'doc.md', SAME_TEXT)).toEqual([{ id: 't_done', start: 0, end: 4, className: 'm-anchored m-resolved' }]);
   });
 
   it('excludes orphaned, old-side and other-path threads', () => {
@@ -39,7 +40,12 @@ describe('highlightsFor', () => {
       thread('t_old', { path: 'doc.md', side: 'old', resolution: { start: 0, end: 4 } }),
       thread('t_other', { path: 'other.md', resolution: { start: 0, end: 4 } }),
     ];
-    expect(highlightsFor(threads, 'doc.md')).toEqual([]);
+    expect(highlightsFor(threads, 'doc.md', SAME_TEXT)).toEqual([]);
+  });
+
+  it('is empty when the model text could not be matched to the disk text', () => {
+    const threads = [thread('t_line', { path: 'doc.md', resolution: { start: 0, end: 10 } })];
+    expect(highlightsFor(threads, 'doc.md', null)).toEqual([]);
   });
 });
 
@@ -93,18 +99,22 @@ describe('linkTarget', () => {
 
 describe('commentableSelection', () => {
   it('is null when the selection maps to no source range (generated text such as a list bullet or checkbox)', () => {
-    expect(commentableSelection(null, '- [ ] task\n')).toBeNull();
+    expect(commentableSelection(null, '- [ ] task\n', SAME_TEXT)).toBeNull();
   });
 
   it('is null when the mapped source is only whitespace', () => {
-    expect(commentableSelection({ start: 5, end: 8 }, 'para.\n\n\nnext')).toBeNull();
+    expect(commentableSelection({ start: 5, end: 8 }, 'para.\n\n\nnext', SAME_TEXT)).toBeNull();
   });
 
   it('is null for an empty range', () => {
-    expect(commentableSelection({ start: 3, end: 3 }, 'some text')).toBeNull();
+    expect(commentableSelection({ start: 3, end: 3 }, 'some text', SAME_TEXT)).toBeNull();
   });
 
   it('passes a range covering text through', () => {
-    expect(commentableSelection({ start: 5, end: 9 }, 'some text here')).toEqual({ start: 5, end: 9 });
+    expect(commentableSelection({ start: 5, end: 9 }, 'some text here', SAME_TEXT)).toEqual({ start: 5, end: 9 });
+  });
+
+  it('is null when the model text could not be matched to the disk text', () => {
+    expect(commentableSelection({ start: 5, end: 9 }, 'some text here', null)).toBeNull();
   });
 });

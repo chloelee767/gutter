@@ -2,6 +2,7 @@
 import type { ResolvedThread } from '../../../src/shared/types';
 import { resolveRelativePath } from './render/markdown';
 import type { HighlightRange, SourceRange } from './render/sourcemap';
+import type { TextOffsets } from './textoffsets';
 import type { VimCommand } from './vim/keymap';
 
 const MARKDOWN_EXT = /\.(md|markdown|mdx)$/i;
@@ -12,26 +13,34 @@ export function isMarkdownPath(path: string): boolean {
 }
 
 /**
- * Highlights for the threads on `path` that resolve to a place in the current (head) content, in either
- * granularity. Classes follow margin's: `m-<state>`, plus `m-resolved`. The active thread is marked in the DOM.
+ * Highlights, in the rendered model text, for the threads on `path` that resolve to a place in the current (head)
+ * content, in either granularity. None when the model could not be matched to the disk text the offsets are in.
+ * Classes follow margin's: `m-<state>`, plus `m-resolved`. The active thread is marked in the DOM.
  */
-export function highlightsFor(threads: readonly ResolvedThread[], path: string): HighlightRange[] {
+export function highlightsFor(threads: readonly ResolvedThread[], path: string, offsets: TextOffsets | null): HighlightRange[] {
+  if (!offsets) return [];
   const out: HighlightRange[] = [];
   for (const t of threads) {
     const { start, end, state } = t.resolution;
     if (t.path !== path || t.side !== 'new' || state === 'orphaned' || start == null || end == null) continue;
-    out.push({ id: t.id, start, end, className: t.status === 'resolved' ? `m-${state} m-resolved` : `m-${state}` });
+    out.push({
+      id: t.id,
+      start: offsets.toModel(start),
+      end: offsets.toModel(end),
+      className: t.status === 'resolved' ? `m-${state} m-resolved` : `m-${state}`,
+    });
   }
   return out;
 }
 
 /**
- * The source range a selection in the rendered view may be commented on: null when it maps to nothing (only
- * generated text, such as a list bullet or a rendered checkbox) or to whitespace only.
+ * The disk text range a selection in the rendered view may be commented on: null when it maps to nothing (only
+ * generated text, such as a list bullet or a rendered checkbox), to whitespace only, or when the rendered model
+ * text could not be matched to the disk text.
  */
-export function commentableSelection(range: SourceRange | null, source: string): { start: number; end: number } | null {
-  if (!range || source.slice(range.start, range.end).trim() === '') return null;
-  return { start: range.start, end: range.end };
+export function commentableSelection(range: SourceRange | null, source: string, offsets: TextOffsets | null): { start: number; end: number } | null {
+  if (!range || !offsets || source.slice(range.start, range.end).trim() === '') return null;
+  return { start: offsets.toDisk(range.start), end: offsets.toDisk(range.end) };
 }
 
 /** UTF-16 offset where 1-based `line` starts; lines past the end map to the end of the text. */

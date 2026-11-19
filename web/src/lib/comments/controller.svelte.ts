@@ -7,6 +7,7 @@ import { flushSync, mount, unmount, untrack } from 'svelte';
 import type { ResolvedThread } from '../../../../src/shared/types';
 import NewThreadComposer from '../../components/comments/NewThreadComposer.svelte';
 import ThreadGroup from '../../components/comments/ThreadGroup.svelte';
+import { getEntry } from '../models';
 import { settings } from '../settings.svelte';
 import { app, notify } from '../state.svelte';
 import './comments.css';
@@ -397,14 +398,16 @@ export class CommentsController implements CommentsAttachment {
     const decorations: monaco.editor.IModelDeltaDecoration[] = [];
     const ids: string[] = [];
     const keys = new Map<string, string>();
+    // Resolutions are offsets into the disk text, which the model may hold with its BOM dropped or EOLs changed.
+    const offsets = getEntry(model.uri)?.diskOffsets ?? null;
     for (const p of placement.groups.flatMap((g) => g.threads)) {
       const { thread } = p;
       const { start, end } = thread.resolution;
-      if (thread.granularity !== 'chars' || p.mappedFromOld || start == null || end == null) continue;
+      if (thread.granularity !== 'chars' || p.mappedFromOld || start == null || end == null || !offsets) continue;
       const key = resolutionKey(thread);
       const range =
         (this.lastCharResolution.get(thread.id) === key ? tracked.get(thread.id) : undefined) ??
-        monaco.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end));
+        monaco.Range.fromPositions(model.getPositionAt(offsets.toModel(start)), model.getPositionAt(offsets.toModel(end)));
       decorations.push({
         range,
         options: {

@@ -31,6 +31,7 @@
   } from '../lib/render/sourcemap';
   import { commentableSelection, highlightsFor, lineToOffset, linkTarget, type RenderedDocHandle, type RenderedScroll } from '../lib/rendered';
   import { app, notify, openLocation } from '../lib/state.svelte';
+  import type { TextOffsets } from '../lib/textoffsets';
   import { formatHash } from '../lib/urlstate';
   import NewThreadComposer from './comments/NewThreadComposer.svelte';
   import ThreadCard from './comments/ThreadCard.svelte';
@@ -40,10 +41,20 @@
   let {
     source,
     contentHash,
+    offsets,
     path,
     threads,
     dirty,
-  }: { source: string; contentHash: string; path: string; threads: ResolvedThread[]; dirty: boolean } = $props();
+  }: {
+    /** Monaco's text of the file: what is rendered, and what DOM offsets are into. */
+    source: string;
+    contentHash: string | null;
+    /** Comment offsets are into the disk text `contentHash` names; null if `source` could not be matched to it. */
+    offsets: TextOffsets | null;
+    path: string;
+    threads: ResolvedThread[];
+    dirty: boolean;
+  } = $props();
 
   /** Room left above an element scrolled to the top. */
   const TOP_MARGIN = 16;
@@ -52,10 +63,12 @@
   const COMPOSER_HEIGHT_GUESS = 150;
   /** Ids of composers (rail items and pending highlights), never a thread id. */
   const COMPOSER_PREFIX = '__new:';
+  const UNMATCHED_MESSAGE = 'The editor text of this file does not match the file on disk, so comments are not highlighted here and you cannot comment on selected text.';
 
+  /** Ranges are offsets into the disk text (see `offsets`). */
   interface Selected {
     range: { start: number; end: number };
-    contentHash: string;
+    contentHash: string | null;
     /** Selection end, relative to the document column (the bubble), and its top relative to the rail. */
     bubble: { top: number; left: number };
     railTop: number;
@@ -65,7 +78,7 @@
     id: string;
     range: { start: number; end: number };
     /** The version the offsets refer to: the server re-anchors from it if the file changed since. */
-    contentHash: string;
+    contentHash: string | null;
     autofocus: boolean;
     /** Rail top until its pending highlight is measured (or when it has none: the file changed). */
     fallbackTop: number;
@@ -91,12 +104,15 @@
   let revealedId = $state<string | null>(null);
   /** The Comments tab filter's open/resolved choice applies here too. */
   const shownThreads = $derived(shownInDocument(threads, commentsFilter.value, revealedId));
-  const threadHighlights = $derived(highlightsFor(shownThreads, path));
+  const threadHighlights = $derived(highlightsFor(shownThreads, path, offsets));
   /** Composers whose offsets are in the shown text get a pending highlight. */
-  const highlights = $derived<HighlightRange[]>([
-    ...threadHighlights,
-    ...(dirty ? [] : composers.filter((c) => c.contentHash === contentHash).map((c) => ({ id: c.id, ...c.range, className: 'm-pending' }))),
-  ]);
+  const highlights = $derived.by<HighlightRange[]>(() => {
+    if (dirty || !offsets) return threadHighlights;
+    const pending = composers
+      .filter((c) => c.contentHash === contentHash)
+      .map((c) => ({ id: c.id, start: offsets.toModel(c.range.start), end: offsets.toModel(c.range.end), className: 'm-pending' }));
+    return [...threadHighlights, ...pending];
+  });
   const fileThreads = $derived(shownThreads.filter((t) => t.path === path && t.side === 'new'));
   /** Threads with a highlight, in document order. */
   const railThreads = $derived.by(() => {
@@ -367,7 +383,7 @@
     if (!range.intersectsNode(body)) return null;
     // Offsets are into the rendered text; up to date and not dirty, it is the saved file `contentHash` names.
     sync();
-    const mapped = commentableSelection(selectionToSource(range, body), memo.source);
+    const mapped = commentableSelection(selectionToSource(range, body), memo.source, offsets);
     if (!mapped) return null;
     const rects = range.getClientRects();
     const endRect = rects[rects.length - 1] ?? range.getBoundingClientRect();
@@ -403,6 +419,10 @@
   function commentOnSelection(): void {
     if (dirty) {
       notify(DIRTY_MESSAGE, 'error');
+      return;
+    }
+    if (!offsets) {
+      notify(UNMATCHED_MESSAGE, 'error');
       return;
     }
     const sel = readSelection();
@@ -610,6 +630,8 @@
 <div class="rendered-view" role="document" aria-label="Rendered {path}" data-rendered-view tabindex="0" bind:this={scroller} onscroll={onScroll} onkeydown={onKeydown}>
   {#if dirty}
     <div class="notice"><Icon name="info" size={14} /><span>Unsaved edits are shown; comment highlights may be misplaced and new comments wait until you save.</span></div>
+  {:else if !offsets}
+    <div class="notice"><Icon name="info" size={14} /><span>{UNMATCHED_MESSAGE}</span></div>
   {/if}
   <div class="page">
     <div class="doc-column" bind:this={docColumn}>

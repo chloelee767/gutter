@@ -141,6 +141,7 @@
         <RenderedDoc
           source={editors.renderedSource.source}
           contentHash={editors.renderedSource.contentHash}
+          offsets={editors.renderedSource.offsets}
           path={view.loc.path}
           threads={app.review?.threads ?? []}
           {dirty}

@@ -234,7 +234,21 @@ describe('char-precise threads', () => {
     await expect(
       comments.createThread(ctx, { path: 'emoji.md', side: 'new', start: 0, end: insidePair, contentHash: sha256Hex(emoji), body: 'b', author: 'a' }),
     ).rejects.toMatchObject({ code: 'INVALID' });
+    await expect(
+      comments.createThread(ctx, { path: 'emoji.md', side: 'new', start: insidePair, end: emoji.length - 1, contentHash: sha256Hex(emoji), body: 'b', author: 'a' }),
+    ).rejects.toMatchObject({ code: 'INVALID' });
     expect((await store.read('r1'))!.threads).toHaveLength(0);
+  });
+
+  it.each([
+    ['CRLF', '# Plan\r\n\r\nWe migrate the orders DB first.\r\nThen the rest.\r\n'],
+    ['a BOM', '\uFEFF# Plan\n\nWe migrate the orders DB first.\nThen the rest.\n'],
+    ['mixed line breaks', '# Plan\r\n\nWe migrate\rthe orders DB first.\nThen the rest.\r\n'],
+  ])('anchors on the text as it is on disk, with %s', async (_, content) => {
+    const { ctx } = await review('r1', { 'new:plan.md': content });
+    const at = content.indexOf('orders DB');
+    const thread = await addChars(ctx, content, at, at + 9);
+    expect(thread.resolution).toMatchObject({ state: 'anchored', start: at, end: at + 9, text: 'orders DB' });
   });
 
   it('keeps lines threads whole-line, without a granularity', async () => {

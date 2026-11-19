@@ -27,6 +27,7 @@ import {
 import { baseEditorOptions, diffEditorOptions, DIFF_SIZE_LIMIT, liveEditorOptions, monaco } from './monaco';
 import { settings, updateSettings } from './settings.svelte';
 import { app, notify, refreshReview, type Location } from './state.svelte';
+import type { TextOffsets } from './textoffsets';
 import { hunkRanges, hunkReveal, type Hunk } from './vim/hunks';
 import { registerVimEditor, setVimMode } from './vim/mode.svelte';
 import { moveCursorToShownLine, revealColumn, textLines } from './vim/view';
@@ -48,6 +49,13 @@ interface Shown {
   opened: OpenedFile | null;
   head: ModelEntry | null;
   base: ModelEntry | null;
+}
+
+/** The model's text (what is rendered) and the disk version comment offsets refer to. */
+export interface RenderedSource {
+  source: string;
+  contentHash: string | null;
+  offsets: TextOffsets | null;
 }
 
 export interface Captured {
@@ -145,7 +153,7 @@ class EditorController {
   private renderedDoc: RenderedDocHandle | null = null;
   private renderedScroll = new Map<string, number>(); // view-state key -> scrollTop of the rendered view
   /** Text the rendered view shows: the head model's, kept in sync (disk reloads replace the model content). */
-  renderedSource = $state.raw<{ source: string; contentHash: string } | null>(null);
+  renderedSource = $state.raw<RenderedSource | null>(null);
 
   mount(diffHost: HTMLElement, codeHost: HTMLElement): void {
     this.diffHost = diffHost;
@@ -827,8 +835,8 @@ class EditorController {
     return hasDiff(app.review) ? settings.markdownViewDiff : settings.markdownViewFiles;
   }
 
-  private sourceOf(entry: ModelEntry): { source: string; contentHash: string } {
-    return { source: entry.model.getValue(), contentHash: entry.diskHash ?? '' };
+  private sourceOf(entry: ModelEntry): RenderedSource {
+    return { source: entry.model.getValue(), contentHash: entry.diskHash, offsets: entry.diskOffsets };
   }
 
   /** The rendered view follows its model: disk reloads, saves (new hash) and edits made in the source view. */
