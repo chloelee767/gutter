@@ -1,6 +1,6 @@
 # gutter
 
-Review git diffs and GitHub PRs locally in the browser, with inline comment threads and IDE-grade code navigation (go to definition, references, hover, implementations, symbols) powered by language servers.
+Review git diffs and GitHub PRs locally in the browser, with inline comment threads and IDE-grade code navigation (go to definition, references, hover, implementations, symbols) powered by language servers. Also reviews plain files and folders (git optional), with a rendered markdown view you can comment on.
 
 Everything runs on your machine: a small local server (127.0.0.1 only) plus a CLI. Comments live in `~/.gutter`, never in your repo.
 
@@ -23,7 +23,11 @@ gutter a..b               # commit range (head checked out read-only in a manage
 gutter a...b              # same, diffed against merge-base(a, b)
 gutter pr 123             # a PR of the current repo's GitHub remote (upstream, then origin)
 gutter https://github.com/owner/repo/pull/123   # any PR; clones the repo (blobless) if needed
+gutter docs/plan.md       # files review: a file or folder as it is, no diff (git optional); `./main` if a revision has the same name
+gutter . --root ~/notes   # files review rooted at ~/notes instead of the default root
 ```
+
+A path opens a **files review** rooted at an existing files review covering it, else its git repo, else its folder (`/` and your home directory are refused). `gutter` prints the root on stderr. A lazy folder tree replaces the diff file list (git-ignored files are hidden in git roots; hidden and junk folders such as `node_modules` in plain folders). Markdown files open in a rendered view with a comment rail: select text and comment on that exact range. `Mod+Shift+V` toggles rendered / source (rendered is the default in files reviews, source in diff reviews).
 
 `gutter` registers the review, reuses a running server or starts one in the foreground (port 4488, or the next free one), and opens `http://127.0.0.1:<port>/r/<review-id>`. `--no-open` only prints the URL; `--port` picks the port; `gutter serve` just runs the server. Ctrl-C stops the server and its language servers.
 
@@ -33,7 +37,8 @@ In the UI press `?` for the keyboard shortcuts (file navigation, viewed state, c
 
 ```sh
 gutter comments [target] [--all] [--json]      # open threads with file:line and the code they are on
-gutter add <path>:<line>[-<line>] -m "..." [--side old] [target]
+gutter comments <path>|. [--root D]            # a files review, filtered to that file or folder (never creates a review)
+gutter add <path>:<line>[-<line>] -m "..." [--side old] [target]   # target `.` or a path: comment in the files review
 gutter reply <thread-id> -m "..."              # -m - reads stdin
 gutter resolve <thread-id> [-m "..."]
 gutter reopen <thread-id>
