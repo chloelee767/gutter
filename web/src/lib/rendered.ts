@@ -56,7 +56,9 @@ export function linkTarget(headRoot: string, docRelPath: string, href: string): 
     return null; // malformed escape (`%zz`)
   }
   const rel = abs.startsWith(`${root}/`) ? abs.slice(root.length + 1).replace(/\/+$/, '') : '';
-  return rel ? { kind: 'review-file', path: rel } : null;
+  // URL resolution leaves encoded `/` and `\` alone and decodes them only afterwards: `x%2F..` would escape the root.
+  const unsafe = rel.split('/').some((seg) => seg === '' || seg === '.' || seg === '..' || seg.includes('\0') || seg.includes('\\'));
+  return rel && !unsafe ? { kind: 'review-file', path: rel } : null;
 }
 
 /** Keys that move the rendered view (vim NORMAL keys, which move the cursor in Monaco). */

@@ -135,13 +135,16 @@
     <div class="host" class:hidden={view.kind !== 'single'} bind:this={codeHost}></div>
 
     {#if view.kind === 'rendered' && editors.renderedSource && view.loc.kind === 'review-file'}
-      <RenderedDoc
-        source={editors.renderedSource.source}
-        contentHash={editors.renderedSource.contentHash}
-        path={view.loc.path}
-        threads={app.review?.threads ?? []}
-        {dirty}
-      />
+      <!-- One instance per document: highlights, cards and open details belong to the file. -->
+      {#key view.loc.path}
+        <RenderedDoc
+          source={editors.renderedSource.source}
+          contentHash={editors.renderedSource.contentHash}
+          path={view.loc.path}
+          threads={app.review?.threads ?? []}
+          {dirty}
+        />
+      {/key}
     {:else if view.kind === 'placeholder'}
       <div class="overlay">
         <div class="placeholder">

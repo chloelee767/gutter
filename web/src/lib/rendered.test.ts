@@ -78,6 +78,13 @@ describe('linkTarget', () => {
     expect(linkTarget('/notes', 'a.md', '../notes-other/x.md')).toBeNull();
   });
 
+  it('refuses encoded slashes, dot segments and NUL that would escape or confuse the root check', () => {
+    expect(linkTarget('/notes', 'a.md', 'x%2F..%2F..%2Fetc%2Fpasswd')).toBeNull();
+    expect(linkTarget('/notes', 'a.md', 'x%2F..%2Fb.md')).toBeNull();
+    expect(linkTarget('/notes', 'a.md', 'a%00.md')).toBeNull();
+    expect(linkTarget('/notes', 'a.md', 'x%5C..%5Cb.md')).toBeNull();
+  });
+
   it('refuses links to the root itself or to nothing', () => {
     expect(linkTarget('/notes', 'a.md', '#top')).toBeNull();
     expect(linkTarget('/notes', 'docs/a.md', '..')).toBeNull();

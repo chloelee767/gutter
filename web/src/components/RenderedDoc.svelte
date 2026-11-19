@@ -6,7 +6,9 @@
   import type { ResolvedThread } from '../../../src/shared/types';
   import { api } from '../lib/api';
   import { ZONE_CONTEXT, type ZoneContext } from '../lib/comments/context';
+  import { commentsFilter } from '../lib/comments/filter.svelte';
   import { plural } from '../lib/comments/format';
+  import { matchesStatusFilter } from '../lib/comments/panel';
   import { threadUi } from '../lib/comments/ui.svelte';
   import { editors } from '../lib/editors.svelte';
   import { replaceHashWithCurrent } from '../lib/navigation';
@@ -55,8 +57,10 @@
   const zone: ZoneContext = { focusEditor: () => scroller?.focus({ preventScroll: true }) };
   setContext(ZONE_CONTEXT, zone);
 
-  const highlights = $derived(highlightsFor(threads, path));
-  const fileThreads = $derived(threads.filter((t) => t.path === path && t.side === 'new'));
+  /** The Comments tab filter's open/resolved choice applies here too. */
+  const shownThreads = $derived(threads.filter((t) => matchesStatusFilter(t, commentsFilter.value)));
+  const highlights = $derived(highlightsFor(shownThreads, path));
+  const fileThreads = $derived(shownThreads.filter((t) => t.path === path && t.side === 'new'));
   /** Threads with a highlight, in document order. */
   const railThreads = $derived.by(() => {
     const byId = new Map(fileThreads.map((t) => [t.id, t]));
@@ -186,7 +190,12 @@
   function trackHeight(node: HTMLElement, id: string) {
     const ro = new ResizeObserver(() => (heights[id] = node.offsetHeight));
     ro.observe(node);
-    return { destroy: () => ro.disconnect() };
+    return {
+      destroy: () => {
+        ro.disconnect();
+        delete heights[id];
+      },
+    };
   }
 
   // ---------- geometry ----------
@@ -265,7 +274,7 @@
     activate(id);
     if (orphans.includes(thread)) {
       bannerOpen = true;
-      requestAnimationFrame(() => scroller.querySelector(`#rendered-card-${CSS.escape(id)}`)?.scrollIntoView({ block: 'nearest' }));
+      requestAnimationFrame(() => scroller?.querySelector(`#rendered-card-${CSS.escape(id)}`)?.scrollIntoView({ block: 'nearest' }));
     } else {
       const mark = revealMark(id);
       if (mark) scrollBy(viewportTop(mark) - scroller.clientHeight / 3);
@@ -433,7 +442,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div class="rendered-view" role="document" aria-label="Rendered {path}" data-rendered-view tabindex="0" bind:this={scroller} onscroll={onScroll} onkeydown={onKeydown}>
   {#if dirty}
-    <div class="notice"><Icon name="info" size={14} /><span>Unsaved edits are shown; comment highlights follow the saved file.</span></div>
+    <div class="notice"><Icon name="info" size={14} /><span>Unsaved edits are shown; comment highlights may be misplaced until you save.</span></div>
   {/if}
   <div class="page">
     <div class="doc-column">

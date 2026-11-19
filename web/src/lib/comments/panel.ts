@@ -25,6 +25,16 @@ export function matchesFilter(t: ResolvedThread, filter: ThreadFilter): boolean 
   }
 }
 
+/**
+ * The part of the Comments filter that applies inside one document (the rendered view): open or resolved. "Outdated"
+ * would hide every thread that still has a place in the text, so there it shows all of them.
+ */
+export function matchesStatusFilter(t: ResolvedThread, filter: ThreadFilter): boolean {
+  if (filter === 'open') return t.status === 'open';
+  if (filter === 'resolved') return t.status === 'resolved';
+  return true;
+}
+
 export function filterCounts(threads: readonly ResolvedThread[]): Record<ThreadFilter, number> {
   const counts: Record<ThreadFilter, number> = { open: 0, resolved: 0, outdated: 0, all: threads.length };
   for (const t of threads) {

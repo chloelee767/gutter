@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FileEntry } from '../../../../src/shared/types';
-import { filterCounts, groupThreads } from './panel';
+import { filterCounts, groupThreads, matchesStatusFilter } from './panel';
 import { thread } from './testdata';
 
 function file(path: string, oldPath?: string): FileEntry {
@@ -57,5 +57,16 @@ describe('groupThreads in a files review', () => {
       ['my notes/a.md', true, ['t-a1', 't-a2']],
       ['z.md', true, ['t-z']],
     ]);
+  });
+});
+
+describe('matchesStatusFilter', () => {
+  it('applies only the open/resolved dimension', () => {
+    const open = thread('t-open');
+    const resolved = thread('t-done', { status: 'resolved' });
+    expect([open, resolved].filter((t) => matchesStatusFilter(t, 'open')).map((t) => t.id)).toEqual(['t-open']);
+    expect([open, resolved].filter((t) => matchesStatusFilter(t, 'resolved')).map((t) => t.id)).toEqual(['t-done']);
+    expect([open, resolved].filter((t) => matchesStatusFilter(t, 'outdated')).map((t) => t.id)).toEqual(['t-open', 't-done']);
+    expect([open, resolved].filter((t) => matchesStatusFilter(t, 'all')).map((t) => t.id)).toEqual(['t-open', 't-done']);
   });
 });
