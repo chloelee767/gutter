@@ -84,6 +84,17 @@ describe('plain folders', () => {
       message: `refusing to open ${userHome} (your home directory) as a files review root; move the file into a folder, or pass --root <subfolder>`,
     });
   });
+
+  it('refuses a folder containing the home directory, as a path, as --root and on register', async () => {
+    mkdirSync(join(dir, 'user-home'));
+    const refusal = {
+      code: 'INVALID',
+      message: `refusing to open ${dir} (a folder containing your home directory) as a files review root; move the file into a folder, or pass --root <subfolder>`,
+    };
+    await expect(service.parseTarget(dir, ['.'])).rejects.toMatchObject(refusal);
+    await expect(service.parseTarget(dir, [join(notes, 'top.md')], { root: dir })).rejects.toMatchObject(refusal);
+    await expect(service.register(dir, { kind: 'files' })).rejects.toMatchObject({ code: 'INVALID' });
+  });
 });
 
 describe('git repositories', () => {

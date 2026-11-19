@@ -94,7 +94,7 @@ gutter reply|resolve ...             # unchanged: thread ids work across reviews
 ```
 
 - Every command that resolves a files target prints the review root on stderr: `gutter: files review: /home/me/notes`. Check it: that is where your comments went.
-- Root: an existing files review covering the path (the nearest one), else the path's git repo, else its folder (a lone file: its parent folder). `--root <dir>` forces it (the path must be inside; not combinable with `--review`). `/` and `$HOME` are refused as roots.
+- Root: an existing files review covering the path (the nearest one), else the path's git repo, else its folder (a lone file: its parent folder). `--root <dir>` forces it (the path must be inside; not combinable with `--review`). `/`, `$HOME` and any folder containing `$HOME` are refused as roots.
 - `gutter comments <path>` never creates a review: with none covering the path it exits 2 (`No files review covers <path>; open one with ...`). `gutter add ... <path>` creates it if needed.
 - Output has no base/head, side or "not in diff" notes. The header is `Review <id>: <root> -- files review`; when you passed a file or folder, `showing threads under: <path>`. In `--json` that is `filter` (`null` for the whole root).
 - Files reviews have no old side: `--side old` is an error. Paths are relative to the cwd or the root.

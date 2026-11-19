@@ -11,10 +11,18 @@ export function isUnder(path: string, root: string): boolean {
   return path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
 }
 
-/** Refuses files review roots that would expose everything below them: `/` and the user's home itself. */
+/** Refuses files review roots that would expose everything below them: `/`, the user's home, or any folder containing it. */
 export function assertAllowedFilesRoot(root: string, home: string): void {
   const abs = resolve(root);
-  const what = dirname(abs) === abs ? 'the filesystem root' : abs === resolve(home) ? 'your home directory' : null;
+  const homeAbs = resolve(home);
+  const what =
+    dirname(abs) === abs
+      ? 'the filesystem root'
+      : abs === homeAbs
+        ? 'your home directory'
+        : isUnder(homeAbs, abs)
+          ? 'a folder containing your home directory'
+          : null;
   if (what) {
     throw new GutterError('INVALID', `refusing to open ${root} (${what}) as a files review root; move the file into a folder, or pass --root <subfolder>`);
   }
