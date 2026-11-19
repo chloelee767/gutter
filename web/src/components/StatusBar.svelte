@@ -21,7 +21,7 @@
     return lang?.aliases?.[0] ?? id;
   });
   const dirtyCount = $derived(Object.keys(workspace.dirty).length);
-  const fileView = $derived(['diff', 'single', 'placeholder', 'error'].includes(workspace.view.kind));
+  const fileView = $derived(['diff', 'single', 'rendered', 'placeholder', 'error'].includes(workspace.view.kind));
 </script>
 
 <footer class="statusbar">

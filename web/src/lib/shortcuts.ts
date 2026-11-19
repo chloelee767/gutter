@@ -67,6 +67,12 @@ function handle(e: KeyboardEvent, onSave: () => void): boolean {
   if (handleVimSearchKey(e) || handleVimTreeFilterKey(e)) return true;
   if (foreign) return false;
 
+  // Only for a markdown file that can switch: elsewhere the key stays the browser's paste-as-plain-text.
+  if (mod && e.shiftKey && !e.altKey && code === 'KeyV' && editors.canToggleMarkdownView()) {
+    void editors.toggleMarkdownView();
+    return true;
+  }
+
   if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
     if (code === 'KeyJ') {
       nextFile(1);

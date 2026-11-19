@@ -7,6 +7,8 @@ import { monaco } from '../monaco';
 import { settings } from '../settings.svelte';
 import { app } from '../state.svelte';
 import { IS_MAC } from '../shortcuts';
+import { jump } from '../navigation';
+import { isRenderedScroll } from '../rendered';
 import { pushToast, pushToastThrottled } from '../toasts.svelte';
 import { workspace, type MainView } from '../workspace.svelte';
 import {
@@ -49,7 +51,7 @@ interface KeyTarget extends VimTarget {
 }
 
 const PENDING_TIMEOUT_MS = 1000;
-const FILE_VIEWS: ReadonlySet<MainView['kind']> = new Set(['diff', 'single', 'placeholder', 'error']);
+const FILE_VIEWS: ReadonlySet<MainView['kind']> = new Set(['diff', 'single', 'rendered', 'placeholder', 'error']);
 const EDITOR_VIEWS: ReadonlySet<MainView['kind']> = new Set(['diff', 'single']);
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn']);
 const TEXT_INPUT = '.native-edit-context, .ime-text-area, textarea.inputarea';
@@ -116,6 +118,7 @@ function resolveTarget(e: KeyboardEvent): { target: KeyTarget | null; hiddenFocu
   const el = e.target instanceof Element ? e.target : null;
   if (!hiddenFocus && el?.closest(TREE_PANE_SELECTOR)) return { target: { context: 'tree', editor: null, focused: false }, hiddenFocus };
   const kind = workspace.view.kind;
+  if (kind === 'rendered' && el?.closest('[data-rendered-view]')) return { target: { context: 'normal', editor: null, focused: false }, hiddenFocus };
   if ((hiddenFocus || e.target === document.body) && FILE_VIEWS.has(kind)) {
     return { target: { context: 'normal', editor: EDITOR_VIEWS.has(kind) ? editors.activeEditor() : null, focused: false }, hiddenFocus };
   }
@@ -157,6 +160,15 @@ async function runInEditor(command: VimCommand, count: number | null, target: Ke
 /** Commands not listed here run in the editor. */
 async function route(command: VimCommand, count: number | null, target: KeyTarget): Promise<void> {
   const n = count ?? 1;
+  const rendered = editors.renderedView();
+  if (rendered && isRenderedScroll(command)) {
+    rendered.scroll(command, count);
+    return;
+  }
+  if (rendered && (command === 'nextThread' || command === 'prevThread')) {
+    await jump(() => rendered.stepThread(command === 'nextThread' ? 1 : -1, n));
+    return;
+  }
   switch (command) {
     case 'back':
       back();
@@ -288,6 +300,8 @@ export function handleVimKey(e: KeyboardEvent): boolean {
       return true;
     case 'hint':
     case 'swallow':
+      // The rendered view has no editing keys to explain; unbound keys keep their browser meaning (Space scrolls).
+      if (workspace.view.kind === 'rendered') return false;
       if (!e.repeat) blockedFeedback(result, target);
       return true;
     case 'command':

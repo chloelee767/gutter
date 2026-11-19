@@ -1,6 +1,7 @@
 // User preferences persisted in localStorage (best effort: storage may be unavailable).
 
 export type SidebarTab = 'files' | 'comments' | 'overview';
+export type MarkdownView = 'rendered' | 'source';
 
 export interface Settings {
   diffMode: 'side-by-side' | 'inline';
@@ -14,6 +15,9 @@ export interface Settings {
   sidebarCollapsed: boolean;
   sidebarTab: SidebarTab;
   vimKeys: boolean;
+  /** How markdown files open, remembered separately for files reviews and diff reviews. */
+  markdownViewFiles: MarkdownView;
+  markdownViewDiff: MarkdownView;
 }
 
 const KEY = 'gutter.settings.v1';
@@ -30,6 +34,8 @@ const DEFAULTS: Settings = {
   sidebarCollapsed: false,
   sidebarTab: 'files',
   vimKeys: true,
+  markdownViewFiles: 'rendered',
+  markdownViewDiff: 'source',
 };
 
 function load(): Settings {

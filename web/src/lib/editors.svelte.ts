@@ -8,6 +8,7 @@ import { hasDiff } from './features';
 import { findEntry } from './files';
 import { linkBaseModel, lspDidClose, lspDidSave, scheduleDidChange } from './lsp';
 import { oldLineToModifiedAnchor } from './linemap';
+import { isMarkdownPath, type RenderedDocHandle } from './rendered';
 import {
   allEntries,
   applyEditability,
@@ -24,7 +25,7 @@ import {
   type ModelEntry,
 } from './models';
 import { baseEditorOptions, diffEditorOptions, DIFF_SIZE_LIMIT, liveEditorOptions, monaco } from './monaco';
-import { settings } from './settings.svelte';
+import { settings, updateSettings } from './settings.svelte';
 import { app, notify, refreshReview, type Location } from './state.svelte';
 import { hunkRanges, hunkReveal, type Hunk } from './vim/hunks';
 import { registerVimEditor, setVimMode } from './vim/mode.svelte';
@@ -41,6 +42,8 @@ interface Shown {
   loc: Location;
   layout: 'diff' | 'single';
   side: 'old' | 'new'; // single layout: which side is shown
+  /** Single layout: a markdown file shown rendered instead of in the code editor (which keeps its model). */
+  rendered: boolean;
   file: FileDiff | null;
   opened: OpenedFile | null;
   head: ModelEntry | null;
@@ -56,6 +59,15 @@ export interface HunkView {
   path: string;
   hunks: Hunk[];
   cursorLine: number;
+}
+
+/** History view state of a rendered view (Monaco's view states are opaque objects without this key). */
+interface RenderedViewState {
+  renderedScrollTop: number;
+}
+
+function isRenderedViewState(state: unknown): state is RenderedViewState {
+  return typeof state === 'object' && state !== null && 'renderedScrollTop' in state;
 }
 
 export interface ShowOptions {
@@ -129,6 +141,10 @@ class EditorController {
   private saveChains = new Map<ModelEntry, Promise<void>>();
   private resizeObserver: ResizeObserver | null = null;
   private hostWidth = 0;
+  private renderedDoc: RenderedDocHandle | null = null;
+  private renderedScroll = new Map<string, number>(); // view-state key -> scrollTop of the rendered view
+  /** Text the rendered view shows: the head model's, kept in sync (disk reloads replace the model content). */
+  renderedSource = $state.raw<{ source: string; contentHash: string } | null>(null);
 
   mount(diffHost: HTMLElement, codeHost: HTMLElement): void {
     this.diffHost = diffHost;
@@ -209,7 +225,7 @@ class EditorController {
   /** The editor the user works in (for cursor capture, save, palette @-symbols). */
   activeEditor(): ICodeEditor | null {
     if (!this.shown) return null;
-    if (this.shown.layout === 'single') return this.code;
+    if (this.shown.layout === 'single') return this.shown.rendered ? null : this.code;
     const d = this.diff;
     if (!d) return null;
     if (this.active === d.getOriginalEditor() && !workspace.inline) return this.active;
@@ -217,7 +233,8 @@ class EditorController {
   }
 
   focus(): void {
-    this.activeEditor()?.focus();
+    if (this.shown?.rendered) this.renderedDoc?.focus();
+    else this.activeEditor()?.focus();
   }
 
   /** Side of the main editor with keyboard focus ('new' for the single code editor). */
@@ -312,6 +329,10 @@ class EditorController {
   private saveViewState(): void {
     const s = this.shown;
     if (!s) return;
+    if (s.rendered) {
+      if (this.renderedDoc) this.renderedScroll.set(s.key, this.renderedDoc.scrollTop());
+      return;
+    }
     const state = s.layout === 'diff' ? this.diff?.saveViewState() : this.code?.saveViewState();
     if (state) this.viewStates.set(s.key, state);
   }
@@ -324,6 +345,12 @@ class EditorController {
     const s = this.shown;
     if (!s || this.loading) return null;
     if (expected && this.keyOf(this.resolve(expected).loc) !== s.key) return null;
+    if (s.rendered) {
+      const doc = this.renderedDoc;
+      if (!doc || s.loc.kind !== 'review-file') return null;
+      const viewState: RenderedViewState = { renderedScrollTop: doc.scrollTop() };
+      return { loc: { kind: 'review-file', path: s.loc.path, line: doc.topLine() }, viewState };
+    }
     const editor = this.activeEditor();
     const pos = editor?.getPosition();
     const viewState = s.layout === 'diff' ? this.diff?.saveViewState() : this.code?.saveViewState();
@@ -372,7 +399,7 @@ class EditorController {
     this.detach();
     const s = this.shown;
     const review = app.review;
-    if (!s || !review) return;
+    if (!s || !review || s.rendered) return;
     const head = s.head;
     const headOpts = (path: string): AttachOptions => ({
       path,
@@ -535,7 +562,7 @@ class EditorController {
     this.setShown(next);
     this.shownView = view;
     workspace.currentHeadUri = next.head?.model.uri.toString() ?? null;
-    const sameModels = reload && prev && prev.key === next.key && prev.layout === next.layout && prev.head === next.head && prev.base === next.base && prev.side === next.side;
+    const sameModels = reload && prev && prev.key === next.key && prev.layout === next.layout && prev.head === next.head && prev.base === next.base && prev.side === next.side && prev.rendered === next.rendered;
     if (sameModels) {
       // Background reload (disk change): keep zones, open composers and focus.
       prev.file = next.file;
@@ -599,7 +626,7 @@ class EditorController {
       }
       applyEditability(diff.getModifiedEditor());
       this.perFile.push(linkBaseModel(base!.model, { modified: () => head!.model, lineChanges: () => diff.getLineChanges() }));
-      this.commit({ key, loc, layout: 'diff', side: 'new', file, opened: null, head, base }, view, !!opts.reload);
+      this.commit({ key, loc, layout: 'diff', side: 'new', rendered: false, file, opened: null, head, base }, view, !!opts.reload);
       this.reveal(loc, opts, key);
       return;
     }
@@ -615,7 +642,11 @@ class EditorController {
     this.disposePerFile();
     if (code.getModel() !== entryShown.model) code.setModel(entryShown.model);
     applyEditability(code);
-    this.commit({ key, loc, layout: 'single', side, file, opened: null, head: side === 'new' ? head : null, base: side === 'old' ? base : null }, view, !!opts.reload);
+    this.commit(
+      { key, loc, layout: 'single', side, rendered: false, file, opened: null, head: side === 'new' ? head : null, base: side === 'old' ? base : null },
+      view,
+      !!opts.reload,
+    );
     this.reveal(loc, opts, key);
   }
 
@@ -652,15 +683,19 @@ class EditorController {
       entry = ensureHeadModel(absPath, opened.content, opened.hash, languageFor(absPath, opened.languageId), opened.editable);
       opened = { ...opened, content: '' }; // don't keep a second copy of big files in state
     }
-    const view: MainView = { kind: 'single', loc, file: null, opened, side: 'new', notice: null };
+    const rendered = this.canRender(loc) && this.markdownView() === 'rendered';
+    const view: MainView = rendered ? { kind: 'rendered', loc, opened, notice: null } : { kind: 'single', loc, file: null, opened, side: 'new', notice: null };
+    if (rendered) this.renderedSource = this.sourceOf(entry);
     workspace.view = view;
     await tick();
     if (token !== this.seq) return;
     const code = this.ensureCode();
     this.disposePerFile();
+    if (rendered) this.followRenderedSource(entry);
+    // Rendered too: the hidden code editor keeps the model alive and switching to the source is instant.
     if (code.getModel() !== entry.model) code.setModel(entry.model);
     applyEditability(code);
-    this.commit({ key, loc, layout: 'single', side: 'new', file: null, opened, head: entry, base: null }, view, !!opts.reload);
+    this.commit({ key, loc, layout: 'single', side: 'new', rendered, file: null, opened, head: entry, base: null }, view, !!opts.reload);
     this.reveal(loc, opts, key);
     // A reused model may predate a disk change we were not told about (e.g. a checkout): check it.
     if (reused) void this.revalidate(entry);
@@ -670,7 +705,7 @@ class EditorController {
     this.initialReveal = false; // the page's first file had no editor: later files are not "opening the review"
     this.detach();
     this.disposePerFile();
-    this.setShown({ key, loc, layout: 'single', side: 'new', file, opened: null, head: null, base: null });
+    this.setShown({ key, loc, layout: 'single', side: 'new', rendered: false, file, opened: null, head: null, base: null });
     workspace.currentHeadUri = null;
   }
 
@@ -681,6 +716,12 @@ class EditorController {
   private reveal(loc: Location, opts: ShowOptions, key: string): void {
     const s = this.shown;
     if (!s) return;
+    if (s.rendered) {
+      this.revealRendered(loc, opts, key);
+      return;
+    }
+    // A history entry left while the file was rendered: its line positions the editor instead.
+    if (isRenderedViewState(opts.viewState)) opts = { ...opts, viewState: undefined };
     const editor =
       s.layout === 'diff' && this.diff
         ? loc.kind === 'review-file' && loc.side === 'old' && !workspace.inline
@@ -747,8 +788,121 @@ class EditorController {
   private focusInMainArea(): boolean {
     const el = document.activeElement;
     if (!el || el === document.body) return true;
-    if (el.closest('.view-zones')) return false;
-    return !!(this.diffHost?.contains(el) || this.codeHost?.contains(el));
+    if (el.closest('.view-zones, [data-rendered-rail]')) return false;
+    return !!(this.diffHost?.contains(el) || this.codeHost?.contains(el) || el.closest('[data-rendered-view]'));
+  }
+
+  // ---------- rendered markdown ----------
+
+  /** Rendered view for this location (files reviews; diff reviews come later). */
+  private canRender(loc: Location): loc is Extract<Location, { kind: 'review-file' }> {
+    return loc.kind === 'review-file' && !hasDiff(app.review) && isMarkdownPath(loc.path);
+  }
+
+  private markdownView(): 'rendered' | 'source' {
+    return hasDiff(app.review) ? settings.markdownViewDiff : settings.markdownViewFiles;
+  }
+
+  private sourceOf(entry: ModelEntry): { source: string; contentHash: string } {
+    return { source: entry.model.getValue(), contentHash: entry.diskHash ?? '' };
+  }
+
+  /** The rendered view follows its model: disk reloads, saves (new hash) and edits made in the source view. */
+  private syncRenderedSource(entry: ModelEntry): void {
+    if (this.shown?.rendered && this.shown.head === entry) this.renderedSource = this.sourceOf(entry);
+  }
+
+  private followRenderedSource(entry: ModelEntry): void {
+    this.perFile.push(entry.model.onDidChangeContent(() => this.syncRenderedSource(entry)));
+  }
+
+  private pendingRenderedReveal: { loc: Location; opts: ShowOptions; key: string } | null = null;
+
+  /** RenderedDoc.svelte registers itself while mounted; a reveal requested before it mounted runs now. */
+  attachRenderedDoc(doc: RenderedDocHandle): void {
+    this.renderedDoc = doc;
+    const pending = this.pendingRenderedReveal;
+    this.pendingRenderedReveal = null;
+    if (pending && this.shown?.rendered && this.shown.key === pending.key) this.revealRendered(pending.loc, pending.opts, pending.key);
+  }
+
+  detachRenderedDoc(doc: RenderedDocHandle): void {
+    if (this.renderedDoc === doc) this.renderedDoc = null;
+  }
+
+  /** The rendered view on screen, if any (vim keys, `]t`). */
+  renderedView(): RenderedDocHandle | null {
+    return this.shown?.rendered && workspace.view.kind === 'rendered' ? this.renderedDoc : null;
+  }
+
+  /** Like reveal(): history scroll, then the location's line, then the scroll remembered for this file. */
+  private revealRendered(loc: Location, opts: ShowOptions, key: string): void {
+    this.initialReveal = false;
+    workspace.languageId = this.shown?.head?.model.getLanguageId() ?? null;
+    workspace.cursor = null;
+    const doc = this.renderedDoc;
+    if (!doc) {
+      this.pendingRenderedReveal = { loc, opts, key };
+      return;
+    }
+    const remembered = this.renderedScroll.get(key);
+    if (isRenderedViewState(opts.viewState)) doc.setScrollTop(opts.viewState.renderedScrollTop);
+    else if (opts.reload) {
+      // keep the current scroll
+    } else if (loc.line) doc.revealLine(loc.line);
+    else doc.setScrollTop(remembered ?? 0);
+    const threadId = (loc.kind === 'review-file' ? loc.threadId : undefined) ?? opts.threadId;
+    if (threadId) doc.revealThread(threadId);
+    else if (!opts.reload && this.focusInMainArea()) doc.focus();
+  }
+
+  /** A markdown file is shown that can switch between rendered and source. */
+  canToggleMarkdownView(): boolean {
+    const kind = workspace.view.kind;
+    return !!this.shown && (kind === 'single' || kind === 'rendered') && this.canRender(this.shown.loc);
+  }
+
+  /** `Rendered | Source` (header, Mod+Shift+V, palette): remembered per review kind; keeps the place in the file. */
+  async toggleMarkdownView(): Promise<void> {
+    const s = this.shown;
+    const kind = workspace.view.kind;
+    if (!s || this.loading || !s.head || !s.opened || (kind !== 'single' && kind !== 'rendered') || !this.canRender(s.loc)) {
+      notify(hasDiff(app.review) ? 'Rendered markdown is only available in files reviews' : 'Not a markdown file');
+      return;
+    }
+    const rendered = !s.rendered;
+    updateSettings(hasDiff(app.review) ? { markdownViewDiff: rendered ? 'rendered' : 'source' } : { markdownViewFiles: rendered ? 'rendered' : 'source' });
+    const code = this.ensureCode();
+    const line = s.rendered ? this.renderedDoc?.topLine() : code.getVisibleRanges()[0]?.startLineNumber;
+    this.saveViewState();
+    const loc: Location = { kind: 'review-file', path: s.loc.path, line };
+    const view: MainView = rendered ? { kind: 'rendered', loc, opened: s.opened, notice: null } : { kind: 'single', loc, file: null, opened: s.opened, side: 'new', notice: null };
+    s.rendered = rendered;
+    s.loc = loc;
+    this.disposePerFile();
+    if (rendered) {
+      this.renderedSource = this.sourceOf(s.head);
+      this.followRenderedSource(s.head);
+    }
+    workspace.view = view;
+    this.shownView = view;
+    const token = this.seq;
+    await tick();
+    if (token !== this.seq || this.shown !== s) return;
+    this.attachForShown();
+    if (rendered) {
+      this.revealRendered(loc, {}, s.key);
+      this.renderedDoc?.focus();
+      return;
+    }
+    code.layout();
+    if (line) {
+      code.setPosition({ lineNumber: line, column: 1 });
+      code.setScrollTop(code.getTopForLineNumber(line), monaco.editor.ScrollType.Immediate);
+    }
+    this.active = code;
+    this.updateStatus(code);
+    code.focus();
   }
 
   /**
@@ -840,6 +994,7 @@ class EditorController {
       return;
     }
     replaceContent(entry, disk.content, disk.hash);
+    this.syncRenderedSource(entry);
     if (this.shown?.head === entry) for (const a of this.attachments) a.refresh();
   }
 
@@ -897,6 +1052,7 @@ class EditorController {
     try {
       const { hash } = await api.saveFile(review.id, path, content, baseHash);
       markSaved(entry, hash, version);
+      this.syncRenderedSource(entry);
       this.fileCache.delete(path);
       if (this.shown?.file && this.shown.head === entry) {
         this.shown.file = { ...this.shown.file, new: { content: '', hash, size: content.length } };
@@ -941,6 +1097,7 @@ class EditorController {
         return;
       }
       replaceContent(entry, disk.content, disk.hash);
+      this.syncRenderedSource(entry);
       lspDidClose(uri);
       for (const a of this.attachments) a.refresh();
       void refreshReview().catch(() => {});
@@ -1078,6 +1235,11 @@ class EditorController {
 
   /** Palette `:N` on a model without a file location; vim: first non-blank, never a hidden line (like `NG`). */
   revealLine(line: number): void {
+    if (this.shown?.rendered) {
+      this.renderedDoc?.revealLine(line);
+      this.renderedDoc?.focus();
+      return;
+    }
     const editor = this.activeEditor();
     const model = editor?.getModel();
     if (!editor || !model) return;

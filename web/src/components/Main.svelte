@@ -6,12 +6,14 @@
   import { findEntry, setViewed } from '../lib/files';
   import { statusLetter, statusWord } from '../lib/format';
   import { formatPathLabel, labelPath } from '../lib/paths';
+  import { isMarkdownPath } from '../lib/rendered';
   import { settings } from '../lib/settings.svelte';
   import { formatKeys } from '../lib/shortcuts';
   import { app } from '../lib/state.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import Icon from './Icon.svelte';
   import Overview from './Overview.svelte';
+  import RenderedDoc from './RenderedDoc.svelte';
 
   let { onready }: { onready: () => void } = $props();
 
@@ -24,7 +26,10 @@
   const entry = $derived(workspace.currentPath ? findEntry(workspace.currentPath, app.review) : null);
   const dirty = $derived(!!(workspace.currentHeadUri && workspace.dirty[workspace.currentHeadUri]));
   const diskChanged = $derived(!!(workspace.currentHeadUri && workspace.diskChanged[workspace.currentHeadUri]));
-  const opened = $derived(view.kind === 'single' ? view.opened : null);
+  const opened = $derived(view.kind === 'single' || view.kind === 'rendered' ? view.opened : null);
+  const markdownToggle = $derived(
+    !diffReview && (view.kind === 'rendered' || (view.kind === 'single' && view.loc.kind === 'review-file' && isMarkdownPath(view.loc.path))),
+  );
   const fsLabel = $derived(opened ? labelPath(opened.absPath, { headRoot: app.review?.headRoot, repoRoot: app.review?.repoRoot }) : null);
   const readOnly = $derived(
     view.kind === 'diff' ? !app.review?.editable : view.kind === 'single' ? (view.opened ? !view.opened.editable : view.side === 'old' || !app.review?.editable) : false,
@@ -89,6 +94,12 @@
         <span class="path static">{view.loc.kind === 'review-file' ? view.loc.path : formatPathLabel(labelPath(view.loc.absPath, { headRoot: app.review?.headRoot }))}</span>
       {/if}
       {#if readOnly && (view.kind === 'diff' || view.kind === 'single')}<span class="chip faint-chip" title="Edits are disabled for this file">read-only</span>{/if}
+      {#if markdownToggle}
+        <div class="seg" role="group" aria-label="Markdown view" title={`Toggle rendered markdown (${formatKeys('Mod+Shift+V')})`}>
+          <button class:active={view.kind === 'rendered'} aria-pressed={view.kind === 'rendered'} onclick={() => view.kind !== 'rendered' && editors.toggleMarkdownView()}>Rendered</button>
+          <button class:active={view.kind === 'single'} aria-pressed={view.kind === 'single'} onclick={() => view.kind !== 'single' && editors.toggleMarkdownView()}>Source</button>
+        </div>
+      {/if}
 
       <span class="spacer"></span>
 
@@ -115,7 +126,7 @@
       <button class="btn" onclick={() => editors.keepMine(uri)}>Keep my edits</button>
     </div>
   {/if}
-  {#if (view.kind === 'diff' || view.kind === 'single') && view.notice}
+  {#if (view.kind === 'diff' || view.kind === 'single' || view.kind === 'rendered') && view.notice}
     <div class="banner info"><Icon name="info" size={14} /><span>{view.notice}</span></div>
   {/if}
 
@@ -123,7 +134,15 @@
     <div class="host" class:hidden={view.kind !== 'diff'} class:inline={workspace.inline} bind:this={diffHost}></div>
     <div class="host" class:hidden={view.kind !== 'single'} bind:this={codeHost}></div>
 
-    {#if view.kind === 'placeholder'}
+    {#if view.kind === 'rendered' && editors.renderedSource && view.loc.kind === 'review-file'}
+      <RenderedDoc
+        source={editors.renderedSource.source}
+        contentHash={editors.renderedSource.contentHash}
+        path={view.loc.path}
+        threads={app.review?.threads ?? []}
+        {dirty}
+      />
+    {:else if view.kind === 'placeholder'}
       <div class="overlay">
         <div class="placeholder">
           <Icon name="file" size={28} />
@@ -239,6 +258,33 @@
   }
   .spacer {
     flex: 1;
+  }
+  .seg {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .seg button {
+    height: 22px;
+    padding: 0 8px;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: var(--fs-small);
+    cursor: pointer;
+  }
+  .seg button + button {
+    border-left: 1px solid var(--border);
+  }
+  .seg button:hover:not(.active) {
+    background: var(--bg-hover);
+  }
+  .seg button.active {
+    background: var(--bg-active);
+    color: var(--text);
+    cursor: default;
   }
   .small {
     font-size: 11px;

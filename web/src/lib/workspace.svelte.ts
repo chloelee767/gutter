@@ -7,6 +7,8 @@ export type MainView =
   | { kind: 'loading'; loc: Location }
   | { kind: 'diff'; loc: Location; file: FileDiff; notice: string | null }
   | { kind: 'single'; loc: Location; file: FileDiff | null; opened: OpenedFile | null; side: 'old' | 'new'; notice: string | null }
+  /** A markdown file shown rendered (its head model stays loaded, so switching to the source keeps edits). */
+  | { kind: 'rendered'; loc: Location; opened: OpenedFile; notice: string | null }
   | { kind: 'placeholder'; loc: Location; file: FileDiff | null; title: string; detail: string }
   | { kind: 'error'; loc: Location; message: string };
 

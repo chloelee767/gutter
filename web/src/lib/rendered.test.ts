@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+import { thread } from './comments/testdata';
+import { highlightsFor, isMarkdownPath, lineToOffset, linkTarget } from './rendered';
+
+describe('isMarkdownPath', () => {
+  it('accepts .md, .markdown and .mdx in any case', () => {
+    expect(isMarkdownPath('A.MD')).toBe(true);
+    expect(isMarkdownPath('docs/plan.markdown')).toBe(true);
+    expect(isMarkdownPath('page.Mdx')).toBe(true);
+  });
+
+  it('rejects other files', () => {
+    expect(isMarkdownPath('a.txt')).toBe(false);
+    expect(isMarkdownPath('md')).toBe(false);
+    expect(isMarkdownPath('notes.md.bak')).toBe(false);
+  });
+});
+
+describe('highlightsFor', () => {
+  it('includes anchored and changed threads of both granularities on the new side of the path', () => {
+    const threads = [
+      thread('t_line', { path: 'doc.md', resolution: { start: 0, end: 10 } }),
+      thread('t_chars', { path: 'doc.md', granularity: 'chars', resolution: { state: 'changed', start: 3, end: 5 } }),
+    ];
+    expect(highlightsFor(threads, 'doc.md')).toEqual([
+      { id: 't_line', start: 0, end: 10, className: 'm-anchored' },
+      { id: 't_chars', start: 3, end: 5, className: 'm-changed' },
+    ]);
+  });
+
+  it('marks resolved threads', () => {
+    const threads = [thread('t_done', { path: 'doc.md', status: 'resolved', resolution: { start: 0, end: 4 } })];
+    expect(highlightsFor(threads, 'doc.md')).toEqual([{ id: 't_done', start: 0, end: 4, className: 'm-anchored m-resolved' }]);
+  });
+
+  it('excludes orphaned, old-side and other-path threads', () => {
+    const threads = [
+      thread('t_orphan', { path: 'doc.md', resolution: { state: 'orphaned', start: null, end: null, startLine: null, endLine: null } }),
+      thread('t_old', { path: 'doc.md', side: 'old', resolution: { start: 0, end: 4 } }),
+      thread('t_other', { path: 'other.md', resolution: { start: 0, end: 4 } }),
+    ];
+    expect(highlightsFor(threads, 'doc.md')).toEqual([]);
+  });
+});
+
+describe('lineToOffset', () => {
+  it('returns the offset where a 1-based line starts', () => {
+    expect(lineToOffset('a\nb\nc', 1)).toBe(0);
+    expect(lineToOffset('a\nb\nc', 3)).toBe(4);
+  });
+
+  it('clamps lines past the end to the end of the text', () => {
+    expect(lineToOffset('a\nb', 9)).toBe(3);
+  });
+});
+
+describe('linkTarget', () => {
+  it('resolves a relative link against the document folder, dropping the fragment', () => {
+    expect(linkTarget('/notes', 'docs/a.md', '../b.md#x')).toEqual({ kind: 'review-file', path: 'b.md' });
+    expect(linkTarget('/notes', 'docs/a.md', 'sub/c.md')).toEqual({ kind: 'review-file', path: 'docs/sub/c.md' });
+  });
+
+  it('decodes escaped paths', () => {
+    expect(linkTarget('/notes', 'a.md', 'my%20notes/plan%20v2.md')).toEqual({ kind: 'review-file', path: 'my notes/plan v2.md' });
+  });
+
+  it('resolves a leading slash from the root', () => {
+    expect(linkTarget('/notes', 'docs/a.md', '/README.md')).toEqual({ kind: 'review-file', path: 'README.md' });
+  });
+
+  it('treats URLs with a scheme as external', () => {
+    expect(linkTarget('/notes', 'a.md', 'https://x')).toEqual({ kind: 'external' });
+    expect(linkTarget('/notes', 'a.md', 'mailto:me@example.com')).toEqual({ kind: 'external' });
+  });
+
+  it('refuses paths escaping the root', () => {
+    expect(linkTarget('/notes', 'docs/a.md', '../../etc/passwd')).toBeNull();
+    expect(linkTarget('/notes', 'a.md', '../notes-other/x.md')).toBeNull();
+  });
+
+  it('refuses links to the root itself or to nothing', () => {
+    expect(linkTarget('/notes', 'a.md', '#top')).toBeNull();
+    expect(linkTarget('/notes', 'docs/a.md', '..')).toBeNull();
+  });
+});

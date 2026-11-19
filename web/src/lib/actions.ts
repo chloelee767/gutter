@@ -25,9 +25,16 @@ export function openFile(path: string, opts: { focusEditor?: boolean } = {}): vo
   });
 }
 
-/** Binary, too-large and error views have no editor: body focus is where vim's review-level keys work. */
+/**
+ * Views without a code editor: binary, too-large and error views leave focus on body, where vim's review-level keys
+ * work; the rendered markdown view takes it.
+ */
 export function focusEditorlessView(): void {
   const kind = workspace.view.kind;
+  if (kind === 'rendered') {
+    editors.focus();
+    return;
+  }
   if ((kind === 'placeholder' || kind === 'error') && document.activeElement instanceof HTMLElement) document.activeElement.blur();
 }
 
