@@ -68,8 +68,12 @@ export interface ReviewStore {
 /** ReviewService implementation is constructed with `{ store: ReviewStore, comments: CommentService }`;
  *  `view()` calls `comments.resolveAll(ctx)` to fill `ReviewView.threads` / `FileEntry.threadCount`. */
 export interface ReviewService {
-  /** Parse a CLI target string ("", "main", "a..b", "a...b", "pr 12", a PR URL) relative to cwd's repo. */
-  parseTarget(cwd: string, args: string[]): Promise<{ repoRoot: string; target: Target }>;
+  /**
+   * Parse a CLI target string ("", "main", "a..b", "a...b", "pr 12", a PR URL) relative to cwd's repo.
+   * A single word naming a path is a files target; `path` is then root-relative ('' for the root), else null.
+   * `root` (`--root`) overrides the files review root; it must contain the path.
+   */
+  parseTarget(cwd: string, args: string[], opts?: { root?: string }): Promise<{ repoRoot: string; target: Target; path: string | null }>;
   /** Create (or find) the review record; returns its id. Does not fetch/create worktrees. */
   register(repoRoot: string, target: Target): Promise<string>;
   list(): Promise<ReviewSummary[]>;

@@ -31,7 +31,6 @@ import {
   ZERO_OID,
   allWorkTreeFiles,
   checkAttr,
-  commonDir,
   countLines,
   diffEntries,
   git,
@@ -47,8 +46,9 @@ import {
   untrackedFiles,
 } from './git.js';
 import { cloneRepo, githubRemoteUrls, pickRemote, viewPullRequest, type PullRequestDetails, type RepoRef } from './github.js';
-import { clonesDir, isValidRelPath, validateRelPath, worktreesDir } from './paths.js';
-import { defaultTitle, parseTargetArgs, reviewIdFor, validateTarget } from './targets.js';
+import { clonesDir, isValidRelPath, validateRelPath } from './paths.js';
+import { assertAllowedFilesRoot, findFilesRoot, gitRepoRoot, isUnder, mainRepoRoot } from './roots.js';
+import { defaultTitle, forcesPath, parseTargetArgs, reviewIdFor, validateTarget } from './targets.js';
 import { ensureWorktree, listManagedWorktrees, realpathOrSelf, removeWorktree, withDirLock, worktreePath } from './worktrees.js';
 
 export const MAX_SIDE_BYTES = 50 * 1024 * 1024;
@@ -154,22 +154,9 @@ function shortOid(oid: string | null): string | null {
   return oid ? oid.slice(0, 7) : null;
 }
 
-function isUnder(path: string, root: string): boolean {
-  return path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
-}
-
 function errorMessage(err: unknown): string {
   if (err instanceof CommandError) return err.stderr.trim().split('\n').at(-1) || err.message;
   return err instanceof Error ? err.message : String(err);
-}
-
-/** Refuses files review roots that would expose everything below them: `/` and the user's home itself. */
-export function assertAllowedFilesRoot(root: string, home: string): void {
-  const abs = resolve(root);
-  const what = dirname(abs) === abs ? 'the filesystem root' : abs === resolve(home) ? 'your home directory' : null;
-  if (what) {
-    throw new GutterError('INVALID', `refusing to open ${root} (${what}) as a files review root; move the file into a folder, or pass --root <subfolder>`);
-  }
 }
 
 function isGitDirPath(relPath: string): boolean {
@@ -177,7 +164,7 @@ function isGitDirPath(relPath: string): boolean {
   return relPath.split(/[\\/]/).some((segment) => segment.toLowerCase() === '.git');
 }
 
-export { validateRelPath };
+export { assertAllowedFilesRoot, validateRelPath };
 
 const STATUS_BY_LETTER: Record<string, FileStatus> = {
   A: 'added',
@@ -244,13 +231,6 @@ function realpathOfNearest(path: string): string {
   }
 }
 
-/** Main repository of a work tree (the owner of linked worktrees). */
-async function mainRepoRoot(workTree: string): Promise<string> {
-  const common = await commonDir(workTree);
-  // A bare repository with linked worktrees has no main work tree: the work tree itself is the repo.
-  return basename(common) === '.git' ? dirname(common) : workTree;
-}
-
 export class LocalReviewService implements GutterReviewService {
   readonly home: string;
   private readonly store: ReviewStore;
@@ -275,12 +255,45 @@ export class LocalReviewService implements GutterReviewService {
 
   // ------------------------------------------------------------ targets & registration
 
-  async parseTarget(cwd: string, args: string[]): Promise<{ repoRoot: string; target: Target }> {
+  async parseTarget(cwd: string, args: string[], opts: { root?: string } = {}): Promise<{ repoRoot: string; target: Target; path: string | null }> {
+    const pathWord = await this.pathTargetWord(cwd, args);
+    if (pathWord !== null) {
+      const existingRoots = (await this.store.list()).filter((r) => r.target.kind === 'files').map((r) => r.repoRoot);
+      const { root, path } = await findFilesRoot(resolve(cwd, pathWord), {
+        explicitRoot: opts.root === undefined ? undefined : resolve(cwd, opts.root),
+        existingRoots,
+        home: this.userHome,
+        gutterHome: this.home,
+      });
+      return { repoRoot: root, target: { kind: 'files' }, path };
+    }
+    if (opts.root !== undefined) throw new GutterError('INVALID', '--root needs a path target, e.g. gutter --root <dir> <path>');
+    return { ...(await this.parseDiffTarget(cwd, args)), path: null };
+  }
+
+  /** The single target word when it names a path (`./x`, `../x`, `/x`, `.`, `..`, or an existing path that is not also a revision). */
+  private async pathTargetWord(cwd: string, args: string[]): Promise<string | null> {
+    const words = args.map((a) => a.trim()).filter((a) => a !== '');
+    if (words.length !== 1) return null;
+    const word = words[0]!;
+    const exists = existsSync(resolve(cwd, word));
+    if (forcesPath(word)) {
+      if (!exists) throw new GutterError('INVALID', `does not exist: ${word}`);
+      return word;
+    }
+    if (!exists) return null;
+    const repo = await toplevel(cwd).catch(() => null);
+    if (repo && (await tryResolveCommit(repo, word).catch(() => null))) {
+      throw new GutterError('AMBIGUOUS', `\`${word}\` is both a revision and a path; use \`./${word}\` for the path`);
+    }
+    return word;
+  }
+
+  private async parseDiffTarget(cwd: string, args: string[]): Promise<{ repoRoot: string; target: Target }> {
     const spec = parseTargetArgs(args);
     if (spec.kind === 'pr') return this.parsePrTarget(cwd, spec);
 
-    let repoRoot = realpathOrSelf(await toplevel(cwd));
-    if (isUnder(repoRoot, realpathOrSelf(worktreesDir(this.home)))) repoRoot = realpathOrSelf(await mainRepoRoot(repoRoot));
+    const { repoRoot } = await gitRepoRoot(cwd, this.home);
     if (spec.kind === 'local') {
       if (!(await tryResolveCommit(repoRoot, spec.base)) && !(spec.base === 'HEAD' && !(await tryResolveCommit(repoRoot, 'HEAD')))) {
         throw new GutterError('INVALID', `unknown revision: ${spec.base}`);

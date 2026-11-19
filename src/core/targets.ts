@@ -20,6 +20,11 @@ function parsePrRef(value: string): TargetSpec {
   return { kind: 'pr', number: Number(match[1]) };
 }
 
+/** Words that always mean a path, never a revision: `.`, `..`, and `./`, `../`, `/` prefixes. */
+export function forcesPath(word: string): boolean {
+  return word === '.' || word === '..' || word.startsWith('./') || word.startsWith('../') || word.startsWith('/');
+}
+
 export function parseTargetArgs(args: string[]): TargetSpec {
   const words = args.map((a) => a.trim()).filter((a) => a !== '');
   if (words.length === 0) return { kind: 'local', base: 'HEAD', mergeBase: false };
