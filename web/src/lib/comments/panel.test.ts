@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FileEntry } from '../../../../src/shared/types';
-import { filterCounts, groupThreads, matchesStatusFilter } from './panel';
+import { filterCounts, groupThreads, matchesStatusFilter, shownInDocument } from './panel';
 import { thread } from './testdata';
 
 function file(path: string, oldPath?: string): FileEntry {
@@ -68,5 +68,15 @@ describe('matchesStatusFilter', () => {
     expect([open, resolved].filter((t) => matchesStatusFilter(t, 'resolved')).map((t) => t.id)).toEqual(['t-done']);
     expect([open, resolved].filter((t) => matchesStatusFilter(t, 'outdated')).map((t) => t.id)).toEqual(['t-open', 't-done']);
     expect([open, resolved].filter((t) => matchesStatusFilter(t, 'all')).map((t) => t.id)).toEqual(['t-open', 't-done']);
+  });
+});
+
+describe('shownInDocument', () => {
+  it('applies the open/resolved filter but always shows the revealed thread', () => {
+    const open = thread('t-open');
+    const resolved = thread('t-done', { status: 'resolved' });
+    expect(shownInDocument([open, resolved], 'open', null).map((t) => t.id)).toEqual(['t-open']);
+    expect(shownInDocument([open, resolved], 'open', 't-done').map((t) => t.id)).toEqual(['t-open', 't-done']);
+    expect(shownInDocument([open, resolved], 'resolved', 't-open').map((t) => t.id)).toEqual(['t-open', 't-done']);
   });
 });

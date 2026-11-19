@@ -15,9 +15,8 @@ export const FILTERS: { id: ThreadFilter; label: string }[] = [
 export function matchesFilter(t: ResolvedThread, filter: ThreadFilter): boolean {
   switch (filter) {
     case 'open':
-      return t.status === 'open';
     case 'resolved':
-      return t.status === 'resolved';
+      return matchesStatusFilter(t, filter);
     case 'outdated':
       return t.resolution.state === 'orphaned';
     case 'all':
@@ -33,6 +32,11 @@ export function matchesStatusFilter(t: ResolvedThread, filter: ThreadFilter): bo
   if (filter === 'open') return t.status === 'open';
   if (filter === 'resolved') return t.status === 'resolved';
   return true;
+}
+
+/** Threads shown in one document: the filtered ones, plus the one navigated to (it must show, as in Monaco). */
+export function shownInDocument(threads: readonly ResolvedThread[], filter: ThreadFilter, revealedId: string | null): ResolvedThread[] {
+  return threads.filter((t) => t.id === revealedId || matchesStatusFilter(t, filter));
 }
 
 export function filterCounts(threads: readonly ResolvedThread[]): Record<ThreadFilter, number> {

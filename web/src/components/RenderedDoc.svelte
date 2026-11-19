@@ -11,7 +11,7 @@
   import { commentsFilter } from '../lib/comments/filter.svelte';
   import { drafts } from '../lib/comments/drafts';
   import { plural } from '../lib/comments/format';
-  import { matchesStatusFilter } from '../lib/comments/panel';
+  import { shownInDocument } from '../lib/comments/panel';
   import { addCommentKeys, threadUi } from '../lib/comments/ui.svelte';
   import { editors } from '../lib/editors.svelte';
   import { replaceHashWithCurrent } from '../lib/navigation';
@@ -87,8 +87,10 @@
   const zone: ZoneContext = { focusEditor: () => scroller?.focus({ preventScroll: true }) };
   setContext(ZONE_CONTEXT, zone);
 
+  /** Shown despite the filter until the next navigation to a thread. */
+  let revealedId = $state<string | null>(null);
   /** The Comments tab filter's open/resolved choice applies here too. */
-  const shownThreads = $derived(threads.filter((t) => matchesStatusFilter(t, commentsFilter.value)));
+  const shownThreads = $derived(shownInDocument(threads, commentsFilter.value, revealedId));
   const threadHighlights = $derived(highlightsFor(shownThreads, path));
   /** Composers whose offsets are in the shown text get a pending highlight. */
   const highlights = $derived<HighlightRange[]>([
@@ -307,6 +309,7 @@
   }
 
   function revealThread(id: string): boolean {
+    revealedId = id;
     sync();
     const thread = fileThreads.find((t) => t.id === id);
     if (!thread) return false;
