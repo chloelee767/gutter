@@ -1,5 +1,6 @@
 <script lang="ts">
   import { copyText, refresh, toggleDiffMode, toggleSidebar, openPalette } from '../lib/actions';
+  import { hasDiff } from '../lib/features';
   import { settings } from '../lib/settings.svelte';
   import { formatKeys } from '../lib/shortcuts';
   import { app } from '../lib/state.svelte';
@@ -30,15 +31,22 @@
   <span class="repo" title={review.repoRoot}>{review.repoName}</span>
 
   <span class="revs">
-    <button class="rev" title={`${review.base.label}${review.base.oid ? ` -- ${review.base.oid} (click to copy)` : ''}`} onclick={() => review.base.oid && copyText(review.base.oid, 'Copied')}>
-      <span class="label">{review.base.label}</span>
-      {#if review.base.shortOid}<span class="oid mono">{review.base.shortOid}</span>{/if}
-    </button>
-    <span class="arrow">▸</span>
-    <button class="rev" title={`${review.head.label}${review.head.oid ? ` -- ${review.head.oid} (click to copy)` : ''}`} onclick={() => review.head.oid && copyText(review.head.oid, 'Copied')}>
-      <span class="label">{review.head.label}</span>
-      {#if review.head.shortOid}<span class="oid mono">{review.head.shortOid}</span>{/if}
-    </button>
+    {#if !hasDiff(review)}
+      <span class="rev" title={review.headRoot}><span class="label">Files</span></span>
+    {:else}
+      {#if review.base}
+        {@const base = review.base}
+        <button class="rev" title={`${base.label}${base.oid ? ` -- ${base.oid} (click to copy)` : ''}`} onclick={() => base.oid && copyText(base.oid, 'Copied')}>
+          <span class="label">{base.label}</span>
+          {#if base.shortOid}<span class="oid mono">{base.shortOid}</span>{/if}
+        </button>
+        <span class="arrow">▸</span>
+      {/if}
+      <button class="rev" title={`${review.head.label}${review.head.oid ? ` -- ${review.head.oid} (click to copy)` : ''}`} onclick={() => review.head.oid && copyText(review.head.oid, 'Copied')}>
+        <span class="label">{review.head.label}</span>
+        {#if review.head.shortOid}<span class="oid mono">{review.head.shortOid}</span>{/if}
+      </button>
+    {/if}
   </span>
 
   {#if review.pr}
@@ -64,9 +72,11 @@
     <kbd>{formatKeys('Mod+P')}</kbd>
   </button>
   <LspPill />
-  <button class="icon-btn" onclick={toggleDiffMode} title={workspace.inline ? 'Switch to side-by-side' : 'Switch to inline'} aria-label="Toggle diff layout">
-    <Icon name={workspace.inline ? 'rows' : 'columns'} />
-  </button>
+  {#if hasDiff(review)}
+    <button class="icon-btn" onclick={toggleDiffMode} title={workspace.inline ? 'Switch to side-by-side' : 'Switch to inline'} aria-label="Toggle diff layout">
+      <Icon name={workspace.inline ? 'rows' : 'columns'} />
+    </button>
+  {/if}
   <button class="icon-btn" onclick={doRefresh} disabled={refreshing} title={review.target.kind === 'pr' ? 'Refresh (fetch the PR again)' : 'Refresh'} aria-label="Refresh">
     <span class:spin={refreshing}><Icon name="refresh" /></span>
   </button>

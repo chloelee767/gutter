@@ -7,10 +7,12 @@ Sibling of [margin](https://github.com/chloelee767/margin) (comments on markdown
 ## 1. Goals / non-goals
 
 **Goals (P0)**
+- Review without a diff: `gutter <path>` opens a file or folder as it is (a **files review**), git optional.
 - View diffs: local changes (working tree + index + untracked vs `HEAD`), branch vs base (`gutter main`), arbitrary ranges (`a..b`, `a...b`), GitHub PRs (`gutter pr 123`, or a PR URL).
 - Comment: line / line-range threads on either side of a diff, reply, resolve, edit, delete; comments survive edits and rebases (re-anchoring), and show as *outdated* when their code is gone.
 - LSP navigation on any language with an LSP server; **Go (gopls) must work well**: hover, definition, type definition, implementation, references, document symbols, workspace symbols, document highlights, semantic tokens. Navigation works across files, into files not in the diff, and into dependencies (Go module cache, GOROOT). Back/forward history.
 - Edit files (local mode), save to disk, LSP sees edits. Must cope with large files (multi-MB).
+- Comment on rendered markdown: select text in a rendered `.md` and comment on that exact range (**char-precise threads**), in files and diff reviews.
 - CLI usable by humans and AI agents: open the UI, list/add/reply/resolve comments (so an agent can address review comments).
 
 **P1** (after P0 is solid): show existing GitHub PR review comments (read-only), PR description/overview, file-level and review-level comments.
@@ -38,7 +40,11 @@ Sibling of [margin](https://github.com/chloelee767/margin) (comments on markdown
   - `{ kind: 'local', base: string }` -- base rev spec, default `HEAD`; head = working tree. `gutter main` = `{ kind:'local', base:'main', mergeBase:true }`: base is `merge-base(main, HEAD)`.
   - `{ kind: 'range', base: string, head: string, mergeBase: boolean }` -- `a..b` (mergeBase false) / `a...b` (true). If `head` resolves to the commit checked out in the working tree *and* the tree is clean, still use a managed worktree (keeps it stable/read-only). 
   - `{ kind: 'pr', owner, repo, number }` -- resolved with `gh pr view`; fetch `refs/pull/N/head` and the base branch from the remote matching `owner/repo`; base = `merge-base(baseOid, headOid)` (GitHub's three-dot), head = managed worktree at `headOid`. Refreshing updates the worktree (`git checkout --detach --force <newOid>`).
+  - `{ kind: 'files' }` -- no diff and no base: the files under the review's root, as they are (head = the root itself, editable; no `git` calls for non-git roots). One per root; `targetKey = 'files'`, `ReviewRecord.repoRoot` holds the root (git toplevel, or a plain folder). `schemaVersion` stays 1 (all changes are additive). Title `Files`.
 - **Review**: a target in a repo. `reviewId = sha1(repoRoot + "\0" + targetKey).slice(0, 16)`; `targetKey`: `local:<base>[:mb]`, `range:<base>..<head>` / `range:<base>...<head>`, `pr:<owner>/<repo>#<n>`. Base/head oids are re-resolved on every load (HEAD moves; PRs get pushes); comments re-anchor.
+- **Files root** (`findFilesRoot` in `src/core/roots.ts`, returns `{ root, path }`, `path` relative to the root, `''` for the root itself): for a path (a file starts from its folder), (1) `--root <dir>` if given (must contain the path; needs a path target; INVALID with `--review`), else (2) in a git work tree: the nearest existing files review root containing the path at or below the git toplevel, else the toplevel (a managed worktree maps to its main repo); a review of a folder above the repo never takes the repo's paths, else (3) outside git: the nearest existing files review root containing the path, else its folder. Roots are compared on realpaths. `/`, `$HOME` and any folder containing it are refused (`INVALID`) because `/api/fs` reads anything under the root. A path that is also a revision name is `AMBIGUOUS`; `./name` forces the path.
+- **Known limitation**: if a files review exists for `~/notes/proj` and the user later opens `~/notes`, two reviews overlap (the new outer one does not absorb the inner one). The CLI keeps picking the nearest.
+- **Known limitation**: a non-git review (`~/notes`) still shows a nested git repo (`~/notes/proj`) and takes comments on its files, but the CLI run for a path in the repo never picks it (rule 2). So the same file's comments can split across `~/notes` and `~/notes/proj`. The CLI points at the outer review instead of hiding it: `gutter comments` names it (with its open threads under the path and a `--root` hint) when the repo has no review, and an `add` that starts the repo's review warns. (Possible follow-up: show a nested repo in a non-git tree as an entry that opens its own review.)
 - **Head root**: absolute dir where head files live (working tree or managed worktree). LSP workspace root = head root.
 - **Side**: `'old'` (base) or `'new'` (head).
 
@@ -76,6 +82,10 @@ interface Thread {
 - Resolving (every review load): for each thread, take the current content of `path` on `side` (renames: the thread's path is matched against `path` and `oldPath` of file entries; old side uses `oldPath`), run margin's `resolveAnchor`, then convert the resolved char range to lines. States: `anchored`, `changed` (text differs: still shown at the new place, marked "code changed"), `orphaned` (shown as **outdated**: in the comments panel and, if `nearLine` is known, as a collapsed outdated thread at that line). File no longer in the diff -> thread is still listed, state from resolving against the file at head (if it exists), with a "not in diff" note.
 - `current` is persisted after resolution (sticky tracking), `original` only changes on explicit reattach (P1).
 
+- **Char-precise threads** (`granularity: 'chars'`, set when the create body carries `{ start, end }` instead of `{ startLine, endLine }`): the anchor is the exact selected char range, not whole lines. Offsets are UTF-16 into the content the user saw (validated: `0 <= start < end <= length`, not splitting a surrogate pair, not all whitespace). Resolution keeps the exact resolved range; `startLine`/`endLine` are the lines it touches (an `end` at a line start belongs to the previous line) and `text` is the exact range. Absent `granularity` means `'lines'`: today's behaviour, range widened to whole lines.
+- `Resolution.start` / `Resolution.end` are the char offsets (UTF-16) into the current content for both granularities; `null` when orphaned. The rendered markdown view highlights from them. Offsets are always into the file as on disk; the web translates them to and from Monaco's model text, which drops a leading BOM and normalises mixed line breaks (`web/src/lib/textoffsets.ts`). If the two cannot be matched, the web refuses char comments and skips char highlights rather than mis-anchor.
+- **Known limitation**: the server splits lines on `\n` only, while Monaco also breaks on a lone `\r`. In a file with lone-`\r` line breaks, line numbers (line threads, `startLine`/`endLine`, CLI code context) disagree with the UI; char ranges and quotes are exact.
+
 Authors: `--author`, else `$GUTTER_AUTHOR`, else `git config user.name`, else `$USER`. Comment bodies are markdown.
 
 ## 6. Server
@@ -89,15 +99,17 @@ Authors: `--author`, else `$GUTTER_AUTHOR`, else `git config user.name`, else `$
 | GET | `/api/health` | | `{ ok, version, pid }` |
 | GET | `/api/me` | | `{ name }` |
 | GET | `/api/reviews` | | `ReviewSummary[]` (known reviews, newest first) |
-| POST | `/api/reviews` | `{ repoRoot, target }` | `{ id }` -- register (CLI uses this) |
+| POST | `/api/reviews` | `{ repoRoot, target }` (target may be `{ kind: 'files' }`, `repoRoot` the root) | `{ id }` -- register (CLI uses this) |
 | GET | `/api/reviews/:id` | | `ReviewView` (re-resolves base/head, file list, all threads) |
 | DELETE | `/api/reviews/:id` | | `{ ok }` -- deletes the record and its managed worktree (snapshots are left to GC) |
 | POST | `/api/reviews/:id/refresh` | | `ReviewView` (PR: re-fetch + update worktree) |
 | GET | `/api/reviews/:id/file` | `?path=` | `FileDiff` (both sides' content; snapshots served versions) |
 | PUT | `/api/reviews/:id/file` | `{ path, content, baseHash }` (body limit 200MB) | `{ hash }`; 409 if disk hash != baseHash; 400 if head not editable |
 | GET | `/api/reviews/:id/files/all` | | `{ paths: string[] }` all tracked + untracked-not-ignored files at head (quick open) |
+| GET | `/api/reviews/:id/tree` | `?dir=<root-relative>` (default root) | `TreeListing` `{ dir, entries: { name, path, kind: 'dir'\|'file' }[], truncated }`, dirs first; files reviews' lazy folder tree. Git roots drop `.git` and git-ignored entries; plain folders skip hidden entries and a junk list (`node_modules`, `.venv`, `venv`, `__pycache__`, `target`, `dist`, `build`, ...); cap 5000 entries per directory (`truncated`); symlinks shown only if they stay under the root |
+| GET | `/api/reviews/:id/asset` | `?path=<root-relative>` | image bytes (png, jpg, jpeg, gif, webp, svg) for rendered markdown `<img>`; stricter than `/api/fs`: only files under the head root (no repo root, GOROOT or LSP paths), never `.git`, also after realpath; svg gets `Content-Security-Policy: sandbox` |
 | GET | `/api/fs` | `?review=&path=<abs>` | `OpenedFile` (allowlist, §2) |
-| POST | `/api/reviews/:id/threads` | `{ path, side, startLine, endLine, contentHash, body, author? }` | `ResolvedThread` |
+| POST | `/api/reviews/:id/threads` | `{ path, side, contentHash, body, author? }` plus `{ startLine, endLine }` (lines) or `{ start, end }` (char range, `granularity: 'chars'`) | `ResolvedThread` |
 | POST | `/api/threads/:id/replies` | `{ body, author? }` | `ResolvedThread` |
 | POST | `/api/threads/:id/status` | `{ status, author? }` | `ResolvedThread` |
 | PATCH | `/api/comments/:id` | `{ body }` | `ResolvedThread` |
@@ -108,13 +120,15 @@ Authors: `--author`, else `$GUTTER_AUTHOR`, else `git config user.name`, else `$
 | GET | `/api/reviews/:id/lsp/status` | | `LspStatus[]` |
 | GET | `/api/reviews/:id/events` | | SSE: `files` (head files changed on disk: `{ paths }`), `threads` (store changed), `lsp` (`LspStatus`), heartbeat every 15s |
 
+Files reviews: `ReviewView.features = { diff, viewed, git }` is `{ false, false, <root is git> }` (all true for diff targets), `base` is `null`, `head.label` is `working tree` (git root) or `folder`, `files` is `[]`. `/file` (diff) is `INVALID` ("files reviews have no diff; use /api/fs"); `/files/all` is the quick-open list (git: tracked + untracked-not-ignored; plain folders: a bounded walk, cap 50,000). Web components read `features`, not `target.kind`.
+
 Static: `dist/web`, SPA fallback; the SPA route is `/r/<reviewId>`.
 
 ### 6.2 Git (`src/core/git.ts`)
 All via `git` subprocesses (`execFile`, `maxBuffer` large, `-c core.quotepath=false`, NUL-separated output `-z`). Key operations: resolve rev, merge-base, `diff --name-status -z -M` + `--numstat -z` between base oid and (working tree | head oid), untracked files (`ls-files --others --exclude-standard -z`), `cat-file --batch` / `show <oid>:<path>` for old content, binary detection (numstat `-`, or NUL byte in first 8KB), *generated* detection (`.gitattributes` `linguist-generated`, first 1KB contains `Code generated` + `DO NOT EDIT`, well-known names: `go.sum`, `*.pb.go`, `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `*.min.js`). Generated files are collapsed (not auto-opened, not counted as unviewed) but viewable.
 
 ### 6.3 File watching
-Per head root with an open SSE client: `fs.watch(root, { recursive: true })`, ignoring `.git/` except `HEAD`, `index`, `refs/`; debounce 300ms; emit `files` with changed repo-relative paths; also forwards to the LSP hub (`workspace/didChangeWatchedFiles`). Fallback polling if `fs.watch` throws.
+Per head root with an open SSE client: `fs.watch(root, { recursive: true })`, ignoring `.git/` except `HEAD`, `index`, `refs/`; debounce 300ms; emit `files` with changed root-relative paths; also forwards to the LSP hub (`workspace/didChangeWatchedFiles`). Fallback polling if `fs.watch` throws. Non-git roots also ignore the junk list in events, and their polling fallback stats only the files the server has served (it never walks the root).
 
 ### 6.4 LSP hub (`src/lsp/`)
 - `LspHub.get(headRoot, languageId)` -> lazily spawned `LspServer` (one per root+server config). Idle shutdown after 30 min without requests; restart on crash (max 3 times / 5 min, then status `error`).
@@ -149,6 +163,9 @@ Per head root with an open SSE client: `fs.watch(root, { recursive: true })`, ig
 └──────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 - **Landing (`/`)**: list of known reviews (repo, target, open comment count, updated). Opening a review: `/r/<id>`; current file in the URL hash (`#f=<path>&l=<line>`), so reload/back works.
+- **Files review shell** (`features.diff` false): top bar shows the root name and `Files` in place of `base > head`. The Files tab is a lazy folder tree (`/tree`, expanded folders remembered per review in `localStorage`, open-comment counts rolled up onto folders, a notice when `truncated`, filter = fuzzy over the quick-open list fetched on first keystroke). Files open as plain head-side files (`#f=<path>`, folders `#d=<path>`, which `gutter <path>` sets); LSP jumps into the root stay in the review. Header: path, dirty dot, rendered/source toggle for markdown; no status letters, +/- counts, Viewed or "not in diff". Status bar shows open-comment counts instead of viewed counts; the landing list tags files reviews. Diff-only settings and help (viewed, change navigation, unchanged regions) are hidden; `Alt+J/K` and `]f/[f` step through files with open comments; `Alt+V`, `]u/[u`, `]c/[c` and `zR/zM` only say there is no diff.
+- **Rendered markdown view** (ported from margin: `web/src/lib/render/{markdown,sourcemap}.ts`, `web/src/lib/rail.ts`, kept close to margin's for diffing; shown by `RenderedDoc.svelte`): for `.md` / `.markdown` / `.mdx` shown as a single head-side file, a document column plus a right comment rail inside one scroller. The text is the editor model's, so disk reloads re-render and keep scroll. Every anchored or changed thread on the file with a resolved `start/end` (either granularity) highlights its range (a line thread lights the whole item); cards align to their highlight (`layoutRail`, collisions stack, the active card is pinned). Orphaned threads are listed in a banner ("N comments lost their place") with their original text. Resolved threads follow the Comments tab's open/resolved filter. Commenting: select text, then the floating "Comment" bubble or `Mod+Alt+C`, opens a composer card in the rail; `selectionToSource` maps the selection to a source char range, sent as `{ start, end }` with the hash of that source (a selection that maps to no source text, or only whitespace, is refused). Disabled with a notice while the file has unsaved edits. Cards reuse the Monaco thread components (reply, resolve, edit, delete, drafts keyed by range). Keys: `j/k`, `Ctrl-d/u`, `gg/G` scroll; `]t/[t` next/previous thread. Links and images: `markdown.ts` takes a `rewriteUrl` hook; images load from `/asset`, links to files under the root navigate within the app, external links open in a new tab. A `data-gutter-path` attribute written in a document is stripped by sanitising; in-app links get it only from the hook. Dangerous HTML (scripts, `<style>`, event handlers) is sanitised.
+- **Rendered vs source**: header toggle `Rendered | Source`, `Mod+Shift+V` (only for a markdown file that can switch), remembered separately for files reviews (default `rendered`) and diff reviews (default `source`). In diff reviews the rendered view shows the head (new) side; old-side threads do not appear in it and navigating to one opens the diff. Navigating by line or thread keeps the current view. In Monaco, a `chars` thread's card sits under its last line and its exact range gets an inline highlight.
 - **File tree**: compressed directories, status letter (A/M/D/R/U), +/- counts, comment count, viewed check; generated files dimmed and collapsed under "Generated"; filter box (fuzzy). First file opens automatically.
 - **Diff view**: Monaco DiffEditor; `hideUnchangedRegions` on (toggle), side-by-side by default (inline below 1000px or by toggle), ignore-whitespace toggle, word-wrap toggle; light/dark follows the system. New side editable in local mode only (dirty dot, Mod+S saves, 409 -> conflict dialog: reload or overwrite). On a disk change: clean editor reloads keeping view state; dirty editor shows a banner. Binary / too-large (> 50MB) files show a placeholder; > 5MB diff computation is skipped (new-side only, notice). Deleted file: old side only; added: new side only.
 - **Comments**: hovering the line-number area shows a "+" glyph; click (or drag across lines, or select and press Mod+Alt+C / context menu "Add comment") opens a composer as a view zone below the last line. Threads render as view zones (Svelte components mounted into the zone DOM node; height tracked with ResizeObserver). Thread: comments (author, relative time, markdown via `marked` + `DOMPurify`), reply, resolve/reopen, edit/delete own comments, collapse; resolved threads collapsed to a one-line summary. Changed/outdated badges. Drafts saved to `localStorage` per review+anchor and restored. Comments tab lists all threads by file (filter: open/resolved/outdated), click jumps.
@@ -162,25 +179,34 @@ Per head root with an open SSE client: `fs.watch(root, { recursive: true })`, ig
 
 ```
 gutter [target] [--no-open] [--port N]   open the UI for a review (starts the server in the foreground if none)
-       target: (none) | <rev> | <a>..<b> | <a>...<b> | pr <n|url> | <github PR url>
+       target: (none) | <rev> | <a>..<b> | <a>...<b> | pr <n|url> | <github PR url> | <path>
+       a single target word that is an existing path is a files target (`./x`, `/x`, `.`, `..` always mean a path; a word that is
+       both a path and a revision is AMBIGUOUS, exit 3: use `./name`); `gutter <path>` opens the UI at that file (#f=) or folder (#d=)
+       --root <dir>   files root for a path target (on gutter, comments, add); errors without a path target or with --review
 gutter serve [--port 4488]
 gutter reviews [--json]                  known reviews
 gutter reviews rm <id>                   delete a review and its managed worktree
 gutter comments [target] [--all] [--json]   threads with file:line and code context (agent view)
-gutter add <path>:<line>[-<line>] -m <body> [--side old] [target]
+gutter comments <path>|. [--root D]      a files target: that root's files review filtered to the file/folder; never creates a record
+                                         (none covers it: exit 2, "No files review covers <path>; open one with `gutter <path>`")
+gutter add <path>:<line>[-<line>] -m <body> [--side old] [target]   target `.`/path: comment in the files review (creates it if needed; an existing files review nearer the commented file wins; a refused add leaves no new review behind)
 gutter reply <thread-id> -m <body>       (-m - reads stdin)
 gutter resolve <thread-id> [-m <body>] / gutter reopen <thread-id>
 gutter edit <comment-id> -m <body> / gutter rm <thread-id|comment-id>
 gutter worktrees [--prune]               managed worktrees
 gutter guide                             agent guide (docs/AGENT_GUIDE.md)
 ```
+- Every command that resolves a files target prints `gutter: files review: <root>` on stderr.
+- `comments --json` gains `filter` (`<path>` or `null`) and, for char-precise threads, `quote`; the human view prints `on: "<quote>"` under the thread header and, for files reviews, the header `<root> -- files review` with no base/head or "not in diff" notes. `--side old` in a files review is `INVALID`.
+- `add` without a files target refuses a file that is not in the review's diff (exit 1): `foo.md is not in local changes; to comment on the file as-is, add \`.\` (files review): gutter add foo.md:3 -m ... .` (the web UI still allows non-diff comments in diff reviews).
+
 CLI works without a running server (reads/writes the store directly; locks make it safe). Ids accept unique prefixes. Exit codes: 0 ok, 1 usage/validation, 2 not found, 3 conflict/ambiguous.
 
 ## 9. Code layout
 
 ```
 src/shared/types.ts     API + store types (imported by server and web)
-src/core/               git.ts, targets.ts, review.ts (ReviewService), github.ts, worktrees.ts,
+src/core/               roots.ts (files root finding), tree.ts (lazy directory listing), git.ts, targets.ts, review.ts (ReviewService), github.ts, worktrees.ts,
                         store.ts, anchor.ts, diff.ts, text.ts (ported from margin), comments.ts, config.ts, paths.ts
 src/lsp/                hub.ts, server.ts (one LSP process), configs.ts, documents.ts, status.ts
 src/server/             index.ts, http.ts, api.ts, events.ts, watch.ts, static.ts

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { renderMarkdown } from '../lib/comments/markdown';
+  import { hasDiff, openThreadCount } from '../lib/features';
   import { viewedProgress } from '../lib/files';
   import { targetLabel } from '../lib/format';
+  import { formatKeys } from '../lib/shortcuts';
   import { app } from '../lib/state.svelte';
 
   const review = $derived(app.review!);
@@ -17,6 +19,10 @@
     }
     return { add, del, generated };
   });
+  const threadCounts = $derived.by(() => {
+    const open = openThreadCount(review);
+    return { open, resolved: review.threads.length - open };
+  });
   const body = $derived(review.pr?.body?.trim() ? renderMarkdown(review.pr.body) : null);
 </script>
 
@@ -30,21 +36,37 @@
     </div>
   {:else}
     <h2>{review.title}</h2>
-    <div class="meta"><span class="mono faint">{targetLabel(review.target)}</span></div>
+    <div class="meta">
+      {#if hasDiff(review)}<span class="mono faint">{targetLabel(review.target)}</span>{:else}<span class="faint">Files as they are on disk, no diff</span>{/if}
+    </div>
   {/if}
 
-  <dl class="facts">
-    <dt>Files</dt>
-    <dd>{review.files.length}{stats.generated ? ` (${stats.generated} generated)` : ''} · <span class="add-count">+{stats.add}</span> <span class="del-count">−{stats.del}</span></dd>
-    <dt>Viewed</dt>
-    <dd>{progress.viewed} / {progress.total}</dd>
-    <dt>Base</dt>
-    <dd class="mono">{review.base.label} {review.base.shortOid ?? ''}</dd>
-    <dt>Head</dt>
-    <dd class="mono">{review.head.label} {review.head.shortOid ?? ''}</dd>
-    <dt>Checkout</dt>
-    <dd class="mono path" title={review.headRoot}>{review.headRoot}{review.editable ? '' : ' (read-only)'}</dd>
-  </dl>
+  {#if !hasDiff(review)}
+    <dl class="facts">
+      <dt>Root</dt>
+      <dd class="mono path" title={review.headRoot}>{review.headRoot}{review.editable ? '' : ' (read-only)'}</dd>
+      <dt>Git</dt>
+      <dd>{review.features.git ? 'git repository' : 'not a git repository'}</dd>
+      <dt>Comments</dt>
+      <dd>{threadCounts.open} open · {threadCounts.resolved} resolved</dd>
+    </dl>
+    <p class="faint">Browse the folder in the Files tab, or open any file with {formatKeys('Mod+P')}.</p>
+  {:else}
+    <dl class="facts">
+      <dt>Files</dt>
+      <dd>{review.files.length}{stats.generated ? ` (${stats.generated} generated)` : ''} · <span class="add-count">+{stats.add}</span> <span class="del-count">−{stats.del}</span></dd>
+      <dt>Viewed</dt>
+      <dd>{progress.viewed} / {progress.total}</dd>
+      {#if review.base}
+        <dt>Base</dt>
+        <dd class="mono">{review.base.label} {review.base.shortOid ?? ''}</dd>
+      {/if}
+      <dt>Head</dt>
+      <dd class="mono">{review.head.label} {review.head.shortOid ?? ''}</dd>
+      <dt>Checkout</dt>
+      <dd class="mono path" title={review.headRoot}>{review.headRoot}{review.editable ? '' : ' (read-only)'}</dd>
+    </dl>
+  {/if}
 
   {#if review.warnings.length > 0}
     <div class="warnings">

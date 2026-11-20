@@ -3,33 +3,16 @@
   import '../../lib/comments/comments.css';
   import { firstLine, plural, relativeTime, threadLineLabel } from '../../lib/comments/format';
   import { FILTERS, filterCounts, groupThreads, type ThreadFilter } from '../../lib/comments/panel';
+  import { commentsFilter, setCommentsFilter } from '../../lib/comments/filter.svelte';
   import { addCommentKeys, clock } from '../../lib/comments/ui.svelte';
+  import { hasDiff } from '../../lib/features';
   import { app, openLocation } from '../../lib/state.svelte';
 
-  const FILTER_KEY = 'gutter:comments-filter';
-
-  function loadFilter(): ThreadFilter {
-    try {
-      const v = localStorage.getItem(FILTER_KEY);
-      if (v && FILTERS.some((f) => f.id === v)) return v as ThreadFilter;
-    } catch {
-      // ignore
-    }
-    return 'open';
-  }
-
-  let filter = $state<ThreadFilter>(loadFilter());
-  $effect(() => {
-    try {
-      localStorage.setItem(FILTER_KEY, filter);
-    } catch {
-      // ignore
-    }
-  });
+  const filter = $derived(commentsFilter.value);
 
   const threads = $derived(app.review?.threads ?? []);
   const counts = $derived(filterCounts(threads));
-  const groups = $derived(groupThreads(threads, app.review?.files ?? [], filter));
+  const groups = $derived(groupThreads(threads, app.review?.files ?? [], filter, { diff: hasDiff(app.review) }));
   const firstNotInDiff = $derived(groups.findIndex((g) => !g.inDiff));
 
   let list = $state<HTMLElement>();
@@ -78,7 +61,7 @@
     }
     if (next == null) return;
     e.preventDefault();
-    filter = FILTERS[next]!.id;
+    setCommentsFilter(FILTERS[next]!.id);
     (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-filter="${filter}"]`)?.focus();
   }
 
@@ -96,7 +79,7 @@
         aria-selected={filter === f.id}
         tabindex={filter === f.id ? 0 : -1}
         class:active={filter === f.id}
-        onclick={() => (filter = f.id)}
+        onclick={() => setCommentsFilter(f.id)}
       >
         {f.label}<span class="n">{counts[f.id]}</span>
       </button>
@@ -111,7 +94,7 @@
   {:else if groups.length === 0}
     <div class="empty">
       <p>No {filter === 'all' ? '' : filter} threads.</p>
-      {#if filter !== 'all'}<button type="button" class="gc-link" onclick={() => (filter = 'all')}>Show all {counts.all}</button>{/if}
+      {#if filter !== 'all'}<button type="button" class="gc-link" onclick={() => setCommentsFilter('all')}>Show all {counts.all}</button>{/if}
     </div>
   {:else}
     <!-- svelte-ignore a11y_no_static_element_interactions -->

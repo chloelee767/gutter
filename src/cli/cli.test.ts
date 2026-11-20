@@ -3,11 +3,14 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { sha256Hex } from '../core/hash.js';
 import { gitSync, initRepo, isolateGitConfig, tempDir, writeFiles } from '../core/test-repo.js';
+import { createCoreServices } from '../server/services.js';
 import type { RunningServer } from '../server/index.js';
 import type { ResolvedThread, ReviewSummary } from '../shared/types.js';
 import type { AgentReview } from './agent-view.js';
 import { parseLocation, runCli } from './program.js';
+import { filesLocationHash } from './serve.js';
 
 beforeAll(() => isolateGitConfig());
 
@@ -133,6 +136,7 @@ describe('comments', () => {
   });
 
   it('resolves paths relative to the cwd', async () => {
+    writeFiles(repo, { 'pkg/util.go': 'package pkg\n\nfunc Util() { _ = 1 }\n' });
     const thread = await gutterJson<ResolvedThread>(['add', 'util.go:3', '-m', 'x'], { cwd: join(repo, 'pkg') });
     expect(thread.path).toBe('pkg/util.go');
   });
@@ -228,6 +232,213 @@ describe('comments', () => {
     const [review] = await gutterJson<ReviewSummary[]>(['reviews']);
     const view = await gutterJson<AgentReview>(['comments', '--review', review!.id.slice(0, 6)], { cwd: dir });
     expect(view.threads.map((t) => t.id)).toEqual([thread.id]);
+  });
+});
+
+describe('add refusal outside the diff', () => {
+  it('refuses a file that is not in local changes', async () => {
+    expect(await gutter(['add', 'pkg/util.go:1', '-m', 'x'])).toMatchObject({
+      code: 1,
+      stderr: 'gutter: pkg/util.go is not in local changes; to comment on the file as-is, add `.` (files review): gutter add pkg/util.go:1 -m ... .',
+    });
+    expect((await gutter(['add', 'main.go:1', '-m', 'x'])).code).toBe(0);
+  });
+
+  it('does not register a review when the add is refused', async () => {
+    expect((await gutter(['add', 'pkg/util.go:1', '-m', 'x'])).code).toBe(1);
+    expect((await gutter(['add', 'missing.md:1', '-m', 'x', '.'])).code).toBe(2);
+    expect(await gutterJson<ReviewSummary[]>(['reviews'])).toEqual([]);
+  });
+
+  it('names the diff of other reviews', async () => {
+    gitSync(repo, 'commit', '-qam', 'second');
+    const { code, stderr } = await gutter(['add', 'pkg/util.go:1', '-m', 'x', 'HEAD~1']);
+    expect(code).toBe(1);
+    expect(stderr).toMatch(/^gutter: pkg\/util.go is not in the diff of .+; to comment on the file as-is, add `.` \(files review\): gutter add pkg\/util.go:1 -m \.\.\. \.$/);
+  });
+
+  it('comments on the unchanged file in the files review with `.`', async () => {
+    const { code, stderr } = await gutter(['add', 'pkg/util.go:1', '-m', 'x', '.']);
+    expect(code, stderr).toBe(0);
+    expect(stderr).toBe(`gutter: files review: ${repo}`);
+  });
+});
+
+describe('files reviews', () => {
+  let notes: string;
+
+  beforeEach(() => {
+    notes = join(dir, 'notes');
+    mkdirSync(join(notes, 'sub'), { recursive: true });
+    writeFiles(notes, { 'plan.md': '# Plan\n\nShip it.\n', 'sub/x.md': 'x\n' });
+  });
+
+  it('opens a file or folder with a location hash and prints the root', async () => {
+    const file = await gutter(['notes/plan.md', '--no-open'], { cwd: dir });
+    expect(file.code, file.stderr).toBe(0);
+    expect(file.stdout.split('\n').at(-1)).toMatch(/\/r\/[0-9a-f]{16}#f=plan\.md$/);
+    expect(file.stderr).toContain(`gutter: files review: ${notes}`);
+    const folder = await gutter(['notes/sub', '--no-open'], { cwd: dir });
+    expect(folder.stdout.split('\n').at(-1)).toMatch(/\/r\/[0-9a-f]{16}#d=sub$/);
+  });
+
+  it('opens the root without a hash', async () => {
+    const { stdout } = await gutter(['.', '--no-open'], { cwd: notes });
+    expect(stdout.split('\n').at(-1)).toMatch(/\/r\/[0-9a-f]{16}$/);
+  });
+
+  it('does not create a review when listing comments', async () => {
+    const { code, stdout, stderr } = await gutter(['comments', '.'], { cwd: notes });
+    expect(code).toBe(2);
+    expect(stdout + stderr).toContain('No files review covers .; open one with `gutter .`');
+    expect(await gutterJson<ReviewSummary[]>(['reviews'])).toEqual([]);
+  });
+
+  it('adds and lists comments filtered to a file or folder', async () => {
+    const added = await gutter(['add', 'plan.md:1', '-m', 'hi', '.'], { cwd: notes });
+    expect(added.code, added.stderr).toBe(0);
+    expect(added.stderr).toBe(`gutter: files review: ${notes}`);
+
+    const onPlan = await gutterJson<AgentReview>(['comments', 'plan.md'], { cwd: notes });
+    expect(onPlan.filter).toBe('plan.md');
+    expect(onPlan.threads).toHaveLength(1);
+    expect(onPlan.review.base).toBeNull();
+    expect(onPlan.threads[0]!.quote).toBeNull();
+    expect((await gutterJson<AgentReview>(['comments', 'sub'], { cwd: notes })).threads).toHaveLength(0);
+
+    const all = await gutterJson<AgentReview>(['comments', '.'], { cwd: notes });
+    expect(all.filter).toBeNull();
+    expect(all.threads).toHaveLength(1);
+
+    const fromSub = await gutterJson<AgentReview>(['comments', '.'], { cwd: join(notes, 'sub') });
+    expect(fromSub.review.id).toBe(onPlan.review.id);
+    expect(fromSub.filter).toBe('sub');
+  });
+
+  it('shows a files review header without base or diff notes', async () => {
+    await gutter(['add', 'plan.md:3', '-m', 'hi', '.'], { cwd: notes });
+    const { stdout, stderr } = await gutter(['comments', '.'], { cwd: notes });
+    expect(stderr).toBe(`gutter: files review: ${notes}`);
+    expect(stdout).toContain(`${notes} -- files review`);
+    expect(stdout).not.toContain('base:');
+    expect(stdout).not.toContain('no longer part of the diff');
+    expect(stdout).not.toContain('new side:');
+    expect(stdout).toContain('  > 3 │ Ship it.');
+  });
+
+  it('adds to the nearest review of the commented file, not of the target word', async () => {
+    const opened = await gutter(['sub', '--no-open'], { cwd: notes });
+    expect(opened.stderr).toContain(`gutter: files review: ${join(notes, 'sub')}`);
+
+    const added = await gutter(['add', 'sub/x.md:1', '-m', 'hi', '.'], { cwd: notes });
+    expect(added.code, added.stderr).toBe(0);
+    expect(added.stderr).toBe(`gutter: files review: ${join(notes, 'sub')}`);
+    const reviews = await gutterJson<ReviewSummary[]>(['reviews']);
+    expect(reviews.map((r) => [r.repoRoot, r.openThreads])).toEqual([[join(notes, 'sub'), 1]]);
+  });
+
+  it('adds to the review of the commented file even when the target word has no allowed root', async () => {
+    await gutter(['.', '--no-open'], { cwd: notes });
+    const added = await gutter(['add', 'notes/plan.md:1', '-m', 'hi', '/'], { cwd: dir });
+    expect(added.code, added.stderr).toBe(0);
+    expect(added.stderr).toBe(`gutter: files review: ${notes}`);
+  });
+
+  describe('a git repo inside a files review', () => {
+    let proj: string;
+
+    beforeEach(async () => {
+      proj = join(notes, 'proj');
+      mkdirSync(proj);
+      initRepo(proj, { 'plan.md': 'step 1\nstep 2\n', 'other.md': 'x\n' });
+      expect((await gutter(['add', 'proj/plan.md:1', '-m', 'hi', '.'], { cwd: notes })).stderr).toBe(`gutter: files review: ${notes}`);
+    });
+
+    it('points comments at the outer review that has its threads', async () => {
+      expect(await gutter(['comments', 'plan.md'], { cwd: proj })).toMatchObject({
+        code: 2,
+        stderr: [
+          `gutter: files review: ${proj}`,
+          `gutter: No files review covers plan.md in ${proj}; ${notes} (files review) also covers it, with 1 open thread under proj/plan.md: gutter comments --root ${notes} plan.md`,
+        ].join('\n'),
+      });
+      expect((await gutter(['comments', 'other.md'], { cwd: proj })).stderr).toContain('with 0 open threads under proj/other.md');
+    });
+
+    it('warns when add creates a review inside the outer one', async () => {
+      const added = await gutter(['add', 'plan.md:2', '-m', 'x', '.'], { cwd: proj });
+      expect(added.code, added.stderr).toBe(0);
+      expect(added.stderr).toBe(
+        [
+          `gutter: files review: ${proj}`,
+          `gutter: warning: this comment starts a new files review at ${proj}, but ${notes} (files review) also covers it, with 1 open thread under proj; to comment there instead, pass --root ${notes}`,
+        ].join('\n'),
+      );
+      expect((await gutter(['add', 'plan.md:2', '-m', 'x', '.'], { cwd: proj })).stderr).toBe(`gutter: files review: ${proj}`);
+    });
+  });
+
+  it('refuses the old side', async () => {
+    expect((await gutter(['add', 'plan.md:1', '-m', 'x', '--side', 'old', '.'], { cwd: notes })).code).toBe(1);
+  });
+
+  it('does not match a sibling folder sharing the filter as a prefix', async () => {
+    writeFiles(notes, { 'subway/x.md': 'y\n' });
+    await gutter(['add', 'subway/x.md:1', '-m', 'x', '.'], { cwd: notes });
+    expect((await gutterJson<AgentReview>(['comments', 'sub'], { cwd: notes })).threads).toHaveLength(0);
+    expect((await gutterJson<AgentReview>(['comments', 'subway'], { cwd: notes })).threads).toHaveLength(1);
+  });
+
+  it('refuses --root together with --review', async () => {
+    await gutter(['add', 'plan.md:1', '-m', 'x', '.'], { cwd: notes });
+    const [review] = await gutterJson<ReviewSummary[]>(['reviews']);
+    expect(await gutter(['comments', '--review', review!.id, '--root', '.'], { cwd: notes })).toMatchObject({
+      code: 1,
+      stderr: 'gutter: --root and --review cannot be used together; --review already names the review',
+    });
+    expect((await gutter(['add', 'plan.md:1', '-m', 'x', '--review', review!.id, '--root', '.'], { cwd: notes })).code).toBe(1);
+  });
+
+  it('takes --root', async () => {
+    const { code, stderr } = await gutter(['add', 'x.md:1', '-m', 'x', '--root', '..', '.'], { cwd: join(notes, 'sub') });
+    expect(code, stderr).toBe(0);
+    expect(stderr).toBe(`gutter: files review: ${notes}`);
+    const view = await gutterJson<AgentReview>(['comments', '--root', 'notes', 'notes/sub'], { cwd: dir });
+    expect(view.threads.map((t) => t.path)).toEqual(['sub/x.md']);
+    expect((await gutter(['--root', 'notes', 'notes/sub/x.md', '--no-open'], { cwd: dir })).stdout).toMatch(/#f=sub\/x\.md$/);
+  });
+
+  it('encodes unicode paths in the hash like the web UI', async () => {
+    writeFiles(notes, { '日本語 plan.md': 'x\n' });
+    const { stdout } = await gutter(['notes/日本語 plan.md', '--no-open'], { cwd: dir });
+    expect(stdout.split('\n').at(-1)).toMatch(/#f=%E6%97%A5%E6%9C%AC%E8%AA%9E%20plan\.md$/);
+    expect(filesLocationHash('a b/@x/日.md', false)).toBe('#f=a%20b/@x/%E6%97%A5.md');
+    expect(filesLocationHash('a b', true)).toBe('#d=a%20b');
+  });
+
+  it('handles paths with spaces', async () => {
+    const spaced = join(dir, 'my notes');
+    mkdirSync(spaced);
+    writeFiles(spaced, { 'plan v2.md': 'one\ntwo\n' });
+    const { stdout } = await gutter(['my notes/plan v2.md', '--no-open'], { cwd: dir });
+    expect(stdout.split('\n').at(-1)).toMatch(/#f=plan%20v2\.md$/);
+    const added = await gutter(['add', 'plan v2.md:1', '-m', 'x', '.'], { cwd: spaced });
+    expect(added.code, added.stderr).toBe(0);
+    expect(added.stdout).toContain('plan v2.md:1');
+  });
+
+  it('quotes the text of char-precise threads', async () => {
+    await gutter(['add', 'plan.md:1', '-m', 'x', '.'], { cwd: notes });
+    const core = createCoreServices({ home: join(dir, 'home') });
+    const [review] = await core.reviews.list();
+    const ctx = await core.reviews.context(review!.id);
+    const content = (await ctx.getContent('plan.md', 'new'))!;
+    await core.comments.createThread(ctx, { path: 'plan.md', side: 'new', start: 8, end: 12, contentHash: sha256Hex(content), body: 'why?', author: 't' });
+
+    const { stdout } = await gutter(['comments', 'plan.md'], { cwd: notes });
+    expect(stdout).toContain('on: "Ship"');
+    const view = await gutterJson<AgentReview>(['comments', 'plan.md'], { cwd: notes });
+    expect(view.threads.map((t) => t.quote)).toEqual([null, 'Ship']);
   });
 });
 

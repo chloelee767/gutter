@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { ResolvedThread, Side } from '../../../../src/shared/types';
+  import type { ResolvedThread } from '../../../../src/shared/types';
   import * as actions from '../../lib/comments/actions';
-  import { draftKeys, drafts } from '../../lib/comments/drafts';
+  import { draftKeys, drafts, type CharRangeDraftRef, type LineDraftRef } from '../../lib/comments/drafts';
   import { lineLabel } from '../../lib/comments/format';
   import { app, notify } from '../../lib/state.svelte';
   import Composer from './Composer.svelte';
@@ -9,11 +9,8 @@
   let {
     model,
   }: {
-    model: {
-      path: string;
-      side: Side;
-      startLine: number;
-      endLine: number;
+    /** path, side and lines (Monaco) or a char range (`range`, e.g. a selection in a rendered view). */
+    model: (LineDraftRef | CharRangeDraftRef) & {
       /** Hash of the content when the composer opened (sent with the comment). */
       contentHash: string | null;
       /** The restored draft was written against a different version of the file. */
@@ -35,8 +32,7 @@
 
   async function submit(body: string) {
     if (model.isDirty()) {
-      // Line numbers of an unsaved buffer don't match the file the server anchors to.
-      notify('Save the file before commenting', 'error');
+      notify(actions.DIRTY_MESSAGE, 'error');
       return;
     }
     busy = true;
@@ -44,8 +40,7 @@
       const thread = await actions.createThread({
         path: model.path,
         side: model.side,
-        startLine: model.startLine,
-        endLine: model.endLine,
+        ...('range' in model ? { start: model.range.start, end: model.range.end } : { startLine: model.startLine, endLine: model.endLine }),
         contentHash: model.contentHash,
         body,
       });
@@ -67,9 +62,9 @@
 <div class="gc-card gc-new">
   <div class="head">
     <span class="title">New comment</span>
-    <span class="where">{model.showSide ? `${model.side} ` : ''}{lineLabel(model.startLine, model.endLine)}</span>
+    <span class="where">{model.showSide ? `${model.side} ` : ''}{'range' in model ? 'selection' : lineLabel(model.startLine, model.endLine)}</span>
     {#if model.staleDraft}
-      <span class="gc-badge warn" title="This draft was written against another version of the file; check the lines">restored draft -- file changed</span>
+      <span class="gc-badge warn" title="This draft was written against another version of the file; check the {'range' in model ? 'selection' : 'lines'}">restored draft -- file changed</span>
     {/if}
   </div>
   <Composer

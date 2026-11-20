@@ -3,15 +3,17 @@ import { request } from '../http';
 
 const enc = encodeURIComponent;
 
-export interface CreateThreadInput {
+/** Lines (1-based, inclusive) or char offsets [start, end) into the content `contentHash` names. */
+export type ThreadSpan = { startLine: number; endLine: number } | { start: number; end: number };
+
+export type NewThreadInput = {
   path: string;
   side: Side;
-  startLine: number;
-  endLine: number;
   contentHash: string | null;
   body: string;
-  author?: string;
-}
+} & ThreadSpan;
+
+export type CreateThreadInput = NewThreadInput & { author?: string };
 
 export const commentsApi = {
   createThread: (reviewId: string, input: CreateThreadInput) => request<ResolvedThread>('POST', `/api/reviews/${enc(reviewId)}/threads`, input),

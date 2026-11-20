@@ -1,19 +1,25 @@
 <script lang="ts">
   import { changeFontSize, toggleDiffMode, toggleSetting, toggleVimKeys } from '../lib/actions';
+  import { hasDiff } from '../lib/features';
   import { clickOutside } from '../lib/outside';
   import { settings } from '../lib/settings.svelte';
+  import { app } from '../lib/state.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import Icon from './Icon.svelte';
 
   let open = $state(false);
 
-  const toggles = [
+  const diffToggles = [
     { key: 'hideUnchanged', label: 'Hide unchanged regions' },
     { key: 'ignoreWhitespace', label: 'Ignore whitespace changes' },
+  ] as const;
+  const editorToggles = [
     { key: 'wordWrap', label: 'Word wrap' },
     { key: 'semanticHighlighting', label: 'Semantic highlighting (LSP)' },
     { key: 'minimap', label: 'Minimap' },
   ] as const;
+  const diff = $derived(hasDiff(app.review));
+  const toggles = $derived(diff ? [...diffToggles, ...editorToggles] : editorToggles);
 </script>
 
 <div class="wrap">
@@ -22,11 +28,13 @@
   </button>
   {#if open}
     <div class="popover menu" role="menu" use:clickOutside={() => (open = false)}>
-      <button class="row" role="menuitemcheckbox" aria-checked={!workspace.inline} onclick={toggleDiffMode}>
-        <span class="check">{#if settings.diffMode === 'side-by-side'}<Icon name="check" size={14} />{/if}</span>
-        Side-by-side diff
-        {#if settings.diffMode === 'side-by-side' && workspace.inline}<span class="faint note">narrow window</span>{/if}
-      </button>
+      {#if diff}
+        <button class="row" role="menuitemcheckbox" aria-checked={!workspace.inline} onclick={toggleDiffMode}>
+          <span class="check">{#if settings.diffMode === 'side-by-side'}<Icon name="check" size={14} />{/if}</span>
+          Side-by-side diff
+          {#if settings.diffMode === 'side-by-side' && workspace.inline}<span class="faint note">narrow window</span>{/if}
+        </button>
+      {/if}
       {#each toggles as t (t.key)}
         <button class="row" role="menuitemcheckbox" aria-checked={settings[t.key]} onclick={() => toggleSetting(t.key)}>
           <span class="check">{#if settings[t.key]}<Icon name="check" size={14} />{/if}</span>

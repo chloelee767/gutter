@@ -1,13 +1,14 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { isAbsolute, join } from 'node:path';
+import { extname, isAbsolute, join } from 'node:path';
 import { defaultAuthor } from '../core/author.js';
-import { GutterError, type CommentService, type LspHub } from '../core/contracts.js';
+import { GutterError, type CommentService, type CreateThreadInput, type LspHub } from '../core/contracts.js';
 import { packageVersion } from '../core/package-root.js';
 import type { GutterReviewService } from '../core/review.js';
 import { validateTarget } from '../core/targets.js';
 import type { LspRequest, ReviewView, Side, ThreadStatus } from '../shared/types.js';
 import type { EventHub } from './events.js';
 import { optionalString, readJsonBody, requireBoolean, requireInteger, requireString, requireText, sendJson } from './http.js';
+import { mimeType } from './mime.js';
 
 export const FILE_BODY_LIMIT = 200 * 1024 * 1024;
 
@@ -48,6 +49,7 @@ function authorFrom(body: Record<string, unknown>): string {
 
 /** Start language servers for the review's languages early, so indexing overlaps with reading. */
 function warm(ctx: ApiContext, view: ReviewView): ReviewView {
+  if (!view.features.diff) return view;
   try {
     const languages = new Set<string>();
     for (const file of view.files) {
@@ -60,6 +62,34 @@ function warm(ctx: ApiContext, view: ReviewView): ReviewView {
     console.error('gutter: could not start language servers:', err);
   }
   return view;
+}
+
+/** Exactly one of `{startLine, endLine}` (lines) or `{start, end}` (chars). */
+function threadRange(body: Record<string, unknown>): { startLine: number; endLine: number } | { start: number; end: number } {
+  const lines = body.startLine !== undefined || body.endLine !== undefined;
+  const chars = body.start !== undefined || body.end !== undefined;
+  if (lines === chars) throw new GutterError('INVALID', 'give either "startLine"/"endLine" or "start"/"end"');
+  if (lines) return { startLine: requireInteger(body.startLine, 'startLine'), endLine: requireInteger(body.endLine, 'endLine') };
+  return { start: requireInteger(body.start, 'start'), end: requireInteger(body.end, 'end') };
+}
+
+const ASSET_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg']);
+
+async function sendAsset({ res, params, url, ctx }: Request): Promise<undefined> {
+  const path = query(url, 'path');
+  const extension = extname(path).toLowerCase();
+  if (!ASSET_EXTENSIONS.has(extension)) throw new GutterError('INVALID', `not an image: ${path}`);
+  const data = await ctx.reviews.readAsset(params[0]!, path);
+  res.writeHead(200, {
+    'Content-Type': mimeType(path),
+    'Content-Length': data.length,
+    'Cache-Control': 'no-cache',
+    'X-Content-Type-Options': 'nosniff',
+    // An SVG opened directly must not run scripts with the API's origin.
+    ...(extension === '.svg' ? { 'Content-Security-Policy': 'sandbox' } : {}),
+  });
+  res.end(data);
+  return undefined;
 }
 
 async function threadMutation(ctx: ApiContext, result: Promise<{ reviewId: string; threadId: string }>) {
@@ -126,10 +156,20 @@ const routes: Route[] = [
   },
   {
     method: 'GET',
+    pattern: new RegExp(`^/api/reviews/${ID}/tree$`),
+    handler: ({ params, url, ctx }) => ctx.reviews.listTree(params[0]!, url.searchParams.get('dir') ?? ''),
+  },
+  { method: 'GET', pattern: new RegExp(`^/api/reviews/${ID}/asset$`), handler: sendAsset },
+  {
+    method: 'GET',
     pattern: /^\/api\/fs$/,
-    handler: ({ url, ctx }) => {
+    handler: async ({ url, ctx }) => {
       const reviewId = query(url, 'review');
-      return ctx.reviews.openFile(reviewId, query(url, 'path'), (abs) => ctx.hub.isAllowed(reviewId, abs));
+      const opened = await ctx.reviews.openFile(reviewId, query(url, 'path'), (abs) => ctx.hub.isAllowed(reviewId, abs));
+      if (opened.relPath !== null && !(await ctx.reviews.isGit(reviewId))) {
+        ctx.events.fileServed(await ctx.reviews.headRootOf(reviewId), opened.relPath);
+      }
+      return opened;
     },
   },
   {
@@ -137,16 +177,16 @@ const routes: Route[] = [
     pattern: new RegExp(`^/api/reviews/${ID}/threads$`),
     handler: async ({ req, params, ctx }) => {
       const body = await readJsonBody(req);
-      const reviewCtx = await ctx.reviews.context(params[0]!);
-      const thread = await ctx.comments.createThread(reviewCtx, {
+      const input: CreateThreadInput = {
         path: requireString(body.path, 'path'),
         side: requireString(body.side, 'side') as Side,
-        startLine: requireInteger(body.startLine, 'startLine'),
-        endLine: requireInteger(body.endLine, 'endLine'),
         contentHash: requireString(body.contentHash, 'contentHash'),
         body: requireString(body.body, 'body'),
         author: authorFrom(body),
-      });
+        ...threadRange(body),
+      };
+      const reviewCtx = await ctx.reviews.context(params[0]!);
+      const thread = await ctx.comments.createThread(reviewCtx, input);
       ctx.events.threadsChanged(params[0]!);
       return thread;
     },

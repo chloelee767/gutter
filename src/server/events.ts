@@ -4,7 +4,7 @@ import { readFileSync, unwatchFile, watchFile, type Stats } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { LspHub } from '../core/contracts.js';
-import { gitRaw, splitNul } from '../core/git.js';
+import { gitRaw, splitNul, statusUnder } from '../core/git.js';
 import { sha256Hex } from '../core/hash.js';
 import { reviewFile } from '../core/paths.js';
 import type { GutterReviewService } from '../core/review.js';
@@ -34,16 +34,11 @@ function threadSignature(file: string): string | null {
   }
 }
 
-/** HEAD oid and the repo-relative paths that differ from it (modified, deleted, untracked). */
+/** HEAD oid and the root-relative paths that differ from it (modified, deleted, untracked). */
 async function gitState(headRoot: string): Promise<{ head: string | null; dirty: string[] } | null> {
   try {
-    const [status, head] = await Promise.all([
-      gitRaw(headRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames']),
-      gitRaw(headRoot, ['rev-parse', '--verify', '-q', 'HEAD']),
-    ]);
-    if (status.code !== 0) return null;
-    const dirty = splitNul(status.stdout.toString('utf8')).map((entry) => entry.slice(3));
-    return { head: head.code === 0 ? head.stdout.toString('utf8').trim() : null, dirty };
+    const [entries, head] = await Promise.all([statusUnder(headRoot), gitRaw(headRoot, ['rev-parse', '--verify', '-q', 'HEAD'])]);
+    return { head: head.code === 0 ? head.stdout.toString('utf8').trim() : null, dirty: entries.map((e) => e.path) };
   } catch {
     return null;
   }
@@ -61,6 +56,7 @@ interface Channel {
 
 interface RootWatch {
   watcher: TreeWatcher;
+  git: boolean;
   channels: Set<Channel>;
   /** HEAD at the last rescan (null = unknown). */
   head: string | null;
@@ -73,6 +69,8 @@ export class EventHub {
   private readonly roots = new Map<string, RootWatch>();
   /** Git state of roots nobody watches any more: changes made meanwhile are caught up when watching resumes. */
   private readonly unwatched = new Map<string, Pick<RootWatch, 'head' | 'touched'>>();
+  /** Root-relative paths served to clients per head root: what the watcher polls without git. */
+  private readonly served = new Map<string, Set<string>>();
   private readonly heartbeat: NodeJS.Timeout;
   private readonly unsubscribeLsp: () => void;
 
@@ -90,6 +88,7 @@ export class EventHub {
   /** Throws (before any SSE headers are written) if the review does not exist. */
   async subscribe(reviewId: string, res: ServerResponse): Promise<void> {
     const headRoot = await this.opts.reviews.headRootOf(reviewId);
+    const git = await this.opts.reviews.isGit(reviewId);
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-store',
@@ -98,7 +97,7 @@ export class EventHub {
     });
     res.write(': connected\n\n');
 
-    const channel = this.channels.get(reviewId) ?? this.openChannel(reviewId, headRoot);
+    const channel = this.channels.get(reviewId) ?? this.openChannel(reviewId, headRoot, git);
     channel.clients.add(res);
     for (const status of this.opts.hub.status(headRoot)) this.write(res, { type: 'lsp', status });
 
@@ -114,6 +113,13 @@ export class EventHub {
     if (channel) this.checkThreads(channel);
   }
 
+  /** A file under a non-git `headRoot` was served to a client (`/api/fs`). */
+  fileServed(headRoot: string, relPath: string): void {
+    let paths = this.served.get(headRoot);
+    if (!paths) this.served.set(headRoot, (paths = new Set()));
+    paths.add(relPath);
+  }
+
   /** Number of SSE clients per review (for tests/diagnostics). */
   clientCount(reviewId: string): number {
     return this.channels.get(reviewId)?.clients.size ?? 0;
@@ -123,7 +129,7 @@ export class EventHub {
     return this.roots.get(headRoot)?.watcher.mode ?? null;
   }
 
-  private openChannel(reviewId: string, headRoot: string): Channel {
+  private openChannel(reviewId: string, headRoot: string, git: boolean): Channel {
     const recordFile = reviewFile(this.opts.home, reviewId);
     const channel: Channel = {
       reviewId,
@@ -143,9 +149,11 @@ export class EventHub {
 
     let root = this.roots.get(headRoot);
     if (!root) {
+      const watchOptions = { ...this.opts.watch, git, tracked: () => [...(this.served.get(headRoot) ?? [])] };
       const created: RootWatch = {
         channels: new Set(),
-        watcher: watchTree(headRoot, (paths) => this.onFilesChanged(created, headRoot, paths), this.opts.watch),
+        git,
+        watcher: watchTree(headRoot, (paths) => this.onFilesChanged(created, headRoot, paths), watchOptions),
         head: null,
         touched: new Set(),
       };
@@ -157,7 +165,7 @@ export class EventHub {
         created.head = previous.head;
         created.touched = previous.touched;
         void this.rescanForLsp(created, headRoot);
-      } else {
+      } else if (git) {
         void gitState(headRoot).then((state) => {
           if (!state || created.head !== null) return;
           created.head = state.head;
@@ -198,12 +206,13 @@ export class EventHub {
    * since language servers do not watch unopened files themselves.
    */
   private async rescanForLsp(root: RootWatch, headRoot: string): Promise<void> {
+    if (!root.git) return;
     try {
       const state = await gitState(headRoot);
       if (!state) return;
       const paths = new Set([...root.touched, ...state.dirty]);
       if (root.head && state.head && root.head !== state.head) {
-        const diff = await gitRaw(headRoot, ['diff', '--name-only', '--no-renames', '-z', root.head, state.head]);
+        const diff = await gitRaw(headRoot, ['diff', '--name-only', '--relative', '--no-renames', '-z', root.head, state.head]);
         if (diff.code === 0) for (const p of splitNul(diff.stdout.toString('utf8'))) paths.add(p);
       }
       root.head = state.head;

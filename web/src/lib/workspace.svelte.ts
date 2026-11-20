@@ -7,6 +7,11 @@ export type MainView =
   | { kind: 'loading'; loc: Location }
   | { kind: 'diff'; loc: Location; file: FileDiff; notice: string | null }
   | { kind: 'single'; loc: Location; file: FileDiff | null; opened: OpenedFile | null; side: 'old' | 'new'; notice: string | null }
+  /**
+   * A markdown file shown rendered (its head model stays loaded, so switching to the source keeps edits).
+   * `opened`: null for a diff review's file (rendered from its new side).
+   */
+  | { kind: 'rendered'; loc: Location; opened: OpenedFile | null; notice: string | null }
   | { kind: 'placeholder'; loc: Location; file: FileDiff | null; title: string; detail: string }
   | { kind: 'error'; loc: Location; message: string };
 
@@ -32,6 +37,10 @@ export const workspace = $state({
   paletteOpen: false,
   paletteInitial: '',
   helpOpen: false,
+  /** Files review: folder the tree expands to (`#d=<dir>` from the CLI), relative to the root. */
+  treeRevealDir: null as string | null,
+  /** Files changed on disk (SSE, coalesced like the review refetch); `paths: null` = unknown which. The folder tree refetches what they touch. */
+  diskChange: null as { paths: string[] | null } | null,
   /** The file tree takes focus once it is mounted (it may be opening with the sidebar). */
   treeFocusPending: false,
   conflict: null as ConflictState | null,

@@ -7,9 +7,11 @@ import { flushSync, mount, unmount, untrack } from 'svelte';
 import type { ResolvedThread } from '../../../../src/shared/types';
 import NewThreadComposer from '../../components/comments/NewThreadComposer.svelte';
 import ThreadGroup from '../../components/comments/ThreadGroup.svelte';
+import { getEntry } from '../models';
 import { settings } from '../settings.svelte';
 import { app, notify } from '../state.svelte';
 import './comments.css';
+import { DIRTY_MESSAGE } from './actions';
 import { ZONE_CONTEXT, type ZoneContext } from './context';
 import { drafts } from './drafts';
 import type { AttachOptions, CommentsAttachment } from './index';
@@ -19,7 +21,6 @@ import { threadUi } from './ui.svelte';
 
 type Editor = monaco.editor.ICodeEditor;
 
-const DIRTY_MESSAGE = 'Save the file before commenting';
 const MAX_CARD_WIDTH = 920;
 // Low ordinals put cards right under their line, before the diff editor's alignment spacers; old-side threads in an
 // inline diff go after the deleted-lines block (default ordinal 10000) that their line belongs to.
@@ -78,8 +79,11 @@ export class CommentsController implements CommentsAttachment {
   private readonly hover: monaco.editor.IEditorDecorationsCollection;
   private readonly pending: monaco.editor.IEditorDecorationsCollection;
   private readonly composerLines: monaco.editor.IEditorDecorationsCollection;
+  private readonly charHighlights: monaco.editor.IEditorDecorationsCollection;
   private trackerThreadIds: string[] = [];
   private readonly lastResolution = new Map<string, string>();
+  private charThreadIds: string[] = [];
+  private lastCharResolution = new Map<string, string>();
   private readonly tracker = new GutterRangeTracker();
   private readonly measureHost: HTMLElement;
   private readonly resizeObserver: ResizeObserver;
@@ -104,6 +108,7 @@ export class CommentsController implements CommentsAttachment {
     this.hover = editor.createDecorationsCollection();
     this.pending = editor.createDecorationsCollection();
     this.composerLines = editor.createDecorationsCollection();
+    this.charHighlights = editor.createDecorationsCollection();
     this.zoneContext = { focusEditor: () => this.focusEditorFromZone() };
 
     if (!editor.getOption(monaco.editor.EditorOption.glyphMargin)) editor.updateOptions({ glyphMargin: true });
@@ -278,6 +283,7 @@ export class CommentsController implements CommentsAttachment {
     this.hover.clear();
     this.pending.clear();
     this.composerLines.clear();
+    this.charHighlights.clear();
     this.measureHost.remove();
   }
 
@@ -324,6 +330,7 @@ export class CommentsController implements CommentsAttachment {
 
   private apply(placement: Placement | null): void {
     if (this.disposed) return;
+    const force = this.forceNext;
     this.forceNext = false;
     this.placement = placement;
     const model = this.editor.getModel();
@@ -331,6 +338,8 @@ export class CommentsController implements CommentsAttachment {
       this.scheduleZoneSync(new Map());
       this.trackers.clear();
       this.trackerThreadIds = [];
+      this.charHighlights.clear();
+      this.charThreadIds = [];
       return;
     }
 
@@ -358,6 +367,7 @@ export class CommentsController implements CommentsAttachment {
       }
     }
     this.trackers.set(tracked);
+    this.renderCharHighlights(placement, model, force);
     this.composerLines.set(
       [...this.composers.values()].map((c) => ({
         range: new monaco.Range(clampLine(c.startLine, model.getLineCount()), 1, clampLine(c.endLine, model.getLineCount()), 1),
@@ -373,6 +383,44 @@ export class CommentsController implements CommentsAttachment {
       desired.set(key, { afterLine: clampLine(c.endLine, model.getLineCount()), ordinal: ORDINAL.composer, composer: c });
     }
     this.scheduleZoneSync(desired);
+  }
+
+  /**
+   * Inline highlight over the exact range of each 'chars' thread. Like the line trackers, a highlight whose server
+   * resolution is unchanged keeps the range Monaco tracked through unsaved edits.
+   */
+  private renderCharHighlights(placement: Placement, model: monaco.editor.ITextModel, force: boolean): void {
+    const tracked = new Map<string, monaco.Range>();
+    if (!force) {
+      const ranges = this.charHighlights.getRanges();
+      this.charThreadIds.forEach((id, i) => ranges[i] && tracked.set(id, ranges[i]));
+    }
+    const decorations: monaco.editor.IModelDeltaDecoration[] = [];
+    const ids: string[] = [];
+    const keys = new Map<string, string>();
+    // Resolutions are offsets into the disk text, which the model may hold with its BOM dropped or EOLs changed.
+    const offsets = getEntry(model.uri)?.diskOffsets ?? null;
+    for (const p of placement.groups.flatMap((g) => g.threads)) {
+      const { thread } = p;
+      const { start, end } = thread.resolution;
+      if (thread.granularity !== 'chars' || p.mappedFromOld || start == null || end == null || !offsets) continue;
+      const key = resolutionKey(thread);
+      const range =
+        (this.lastCharResolution.get(thread.id) === key ? tracked.get(thread.id) : undefined) ??
+        monaco.Range.fromPositions(model.getPositionAt(offsets.toModel(start)), model.getPositionAt(offsets.toModel(end)));
+      decorations.push({
+        range,
+        options: {
+          inlineClassName: thread.status === 'open' ? 'gutter-c-chars' : 'gutter-c-chars resolved',
+          stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+        },
+      });
+      ids.push(thread.id);
+      keys.set(thread.id, key);
+    }
+    this.charHighlights.set(decorations);
+    this.charThreadIds = ids;
+    this.lastCharResolution = keys;
   }
 
   /**

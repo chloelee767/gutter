@@ -35,6 +35,13 @@ describe('draft keys', () => {
     expect(parseNewThreadKey(draftKeys.reply('r1', 't_abc'), 'r1')).toBeNull();
   });
 
+  it('round-trips char-range keys, distinct from line keys with the same numbers', () => {
+    const chars = { path: 'docs/my notes:v2.md', side: 'new' as const, range: { start: 3, end: 9 } };
+    const key = draftKeys.newThread('r1', chars);
+    expect(parseNewThreadKey(key, 'r1')).toEqual(chars);
+    expect(key).not.toBe(draftKeys.newThread('r1', { path: chars.path, side: 'new', startLine: 3, endLine: 9 }));
+  });
+
   it('separates replies and edits', () => {
     expect(draftKeys.reply('r1', 'x')).not.toBe(draftKeys.edit('r1', 'x'));
   });
@@ -64,6 +71,23 @@ describe('DraftStore', () => {
       [2, 4, 'first', undefined],
       [9, 9, 'second', 'h'],
     ]);
+  });
+
+  it('restores a char-range draft only for the same range and path; line drafts are unaffected', () => {
+    const storage = new MemoryStorage();
+    const store = new DraftStore(() => storage);
+    const range = { start: 10, end: 20 };
+    store.set(draftKeys.newThread('r1', { path: 'a.md', side: 'new', range }), 'chars draft', { contentHash: 'h' });
+    store.set(draftKeys.newThread('r1', { path: 'a.md', side: 'new', startLine: 10, endLine: 20 }), 'line draft');
+
+    expect(store.body(draftKeys.newThread('r1', { path: 'a.md', side: 'new', range: { start: 10, end: 20 } }))).toBe('chars draft');
+    expect(store.body(draftKeys.newThread('r1', { path: 'a.md', side: 'new', range: { start: 10, end: 21 } }))).toBe('');
+    expect(store.body(draftKeys.newThread('r1', { path: 'b.md', side: 'new', range }))).toBe('');
+    expect(store.body(draftKeys.newThread('r1', { path: 'a.md', side: 'new', startLine: 10, endLine: 20 }))).toBe('line draft');
+
+    expect(store.listNewThreads('r1', 'a.md', 'new').map((d) => [d.startLine, d.endLine, d.body])).toEqual([[10, 20, 'line draft']]);
+    expect(store.listCharRangeDrafts('r1', 'a.md', 'new').map((d) => [d.range, d.body, d.contentHash])).toEqual([[range, 'chars draft', 'h']]);
+    expect(store.listCharRangeDrafts('r1', 'b.md', 'new')).toEqual([]);
   });
 
   it('prunes drafts older than 30 days and unreadable entries', () => {

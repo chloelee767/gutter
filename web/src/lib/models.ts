@@ -4,6 +4,7 @@
 // Tracks the disk hash each head model was loaded from and whether it has unsaved edits.
 import { baseEditorOptions, monaco } from './monaco';
 import { settings } from './settings.svelte';
+import { SAME_TEXT, textOffsets, type TextOffsets } from './textoffsets';
 import { blocksTyping, isVimEditor, onVimModeChange, vim } from './vim/mode.svelte';
 import { workspace } from './workspace.svelte';
 
@@ -15,6 +16,8 @@ export interface ModelEntry {
   absPath: string | null; // head only
   diskHash: string | null; // hash of the content last loaded from / saved to disk
   savedVersion: number; // model.getAlternativeVersionId() at last load/save
+  /** Between the disk content and the model at `savedVersion`; null if they could not be matched. */
+  diskOffsets: TextOffsets | null;
   editable: boolean;
   lastUsed: number;
 }
@@ -81,7 +84,16 @@ export function languageFor(path: string, serverLanguage?: string | null): strin
 
 function create(uri: monaco.Uri, content: string, languageId: string, role: ModelEntry['role'], absPath: string | null, diskHash: string | null, editable: boolean): ModelEntry {
   const model = monaco.editor.createModel(content, languageId, uri);
-  const entry: ModelEntry = { model, role, absPath, diskHash, savedVersion: model.getAlternativeVersionId(), editable, lastUsed: Date.now() };
+  const entry: ModelEntry = {
+    model,
+    role,
+    absPath,
+    diskHash,
+    savedVersion: model.getAlternativeVersionId(),
+    diskOffsets: textOffsets(content, model.getValue()),
+    editable,
+    lastUsed: Date.now(),
+  };
   entries.set(uri.toString(), entry);
   model.onDidChangeContent(() => {
     syncDirtyFlag(entry);
@@ -114,6 +126,7 @@ export function replaceContent(entry: ModelEntry, content: string, diskHash: str
     });
   }
   entry.savedVersion = model.getAlternativeVersionId();
+  entry.diskOffsets = textOffsets(content, model.getValue());
   syncDirtyFlag(entry);
   delete workspace.diskChanged[model.uri.toString()];
 }
@@ -122,6 +135,7 @@ export function replaceContent(entry: ModelEntry, content: string, diskHash: str
 export function markSaved(entry: ModelEntry, diskHash: string, version = entry.model.getAlternativeVersionId()): void {
   entry.diskHash = diskHash;
   entry.savedVersion = version;
+  entry.diskOffsets = SAME_TEXT;
   syncDirtyFlag(entry);
   delete workspace.diskChanged[entry.model.uri.toString()];
 }

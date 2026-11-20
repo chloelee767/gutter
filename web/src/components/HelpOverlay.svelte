@@ -1,7 +1,10 @@
 <script lang="ts">
-  import { formatKeys, SHORTCUT_GROUPS, type ShortcutGroup } from '../lib/shortcuts';
+  import { formatKeys, shortcutGroups, type ShortcutGroup } from '../lib/shortcuts';
   import { settings } from '../lib/settings.svelte';
+  import { app } from '../lib/state.svelte';
   import { workspace } from '../lib/workspace.svelte';
+
+  const groups = $derived(shortcutGroups(app.review));
 
   // Take focus so keys do not reach the editor behind the overlay; give it back on close.
   const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -43,14 +46,14 @@
       {/each}
     {/snippet}
     <div class="groups">
-      {#each SHORTCUT_GROUPS.filter((g) => !g.vim) as group (group.title)}
+      {#each groups.filter((g) => !g.vim) as group (group.title)}
         <section>
           <h3>{group.title}</h3>
           {@render items(group)}
         </section>
       {/each}
     </div>
-    {#each SHORTCUT_GROUPS.filter((g) => g.vim) as group (group.title)}
+    {#each groups.filter((g) => g.vim) as group (group.title)}
       <!-- The vim group is long: its own row, in columns, so it fits without scrolling. -->
       <section class="vim">
         <h3>{settings.vimKeys ? group.title : `${group.title} (off -- turn on in View settings)`}</h3>

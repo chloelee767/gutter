@@ -1,6 +1,6 @@
 # gutter -- guide for AI agents
 
-gutter is a local code-review tool: a human reviews a git diff (local changes, a branch, a range or a GitHub PR) in the browser and leaves comment threads on lines. Threads live in gutter's store (`~/.gutter`, or `$GUTTER_HOME`), never in the repo. You read them with the CLI, change the code with your normal tools, and reply/resolve with the CLI. No server is needed for any of this.
+gutter is a local code-review tool: a human reviews a git diff (local changes, a branch, a range or a GitHub PR) in the browser and leaves comment threads on lines. It can also review plain files and folders with no diff (see "Files reviews"). Threads live in gutter's store (`~/.gutter`, or `$GUTTER_HOME`), never in the repo. You read them with the CLI, change the code with your normal tools, and reply/resolve with the CLI. No server is needed for any of this.
 
 Set `GUTTER_AUTHOR` (e.g. `export GUTTER_AUTHOR=claude`) so your replies are attributed to you.
 
@@ -82,6 +82,26 @@ Paths may be relative to the current directory or to the repo root. Bodies are m
 printf 'Line one\n\nLine two\n' | gutter reply t_8f2k3a -m -
 ```
 
+## Files reviews
+
+`gutter <path>` reviews a file or folder as it is, with no diff (git optional). Use `gutter comments <path>` for these; the human reviewed with `gutter <path>`.
+
+```
+gutter comments .                    # all threads of the files review covering the cwd
+gutter comments docs/plan.md         # only threads on that file (a folder: everything under it)
+gutter add docs/plan.md:12 -m "..." .      # comment on a line of a file in the files review
+gutter reply|resolve ...             # unchanged: thread ids work across reviews
+```
+
+- Every command that resolves a files target prints the review root on stderr: `gutter: files review: /home/me/notes`. Check it: that is where your comments went.
+- Root: in a git repo, the nearest existing files review covering the path inside the repo, else the repo. Outside git, the nearest existing files review covering the path, else its folder (a lone file: its parent folder). `--root <dir>` forces it (the path must be inside; not combinable with `--review`). `/`, `$HOME` and any folder containing `$HOME` are refused as roots.
+- `gutter comments <path>` never creates a review: with none covering the path it exits 2 (`No files review covers <path>; open one with ...`). `gutter add ... <path>` creates it if needed; an existing files review nearer the commented file than `<path>`'s root takes the comment. A refused `add` creates no review.
+- A non-git files review above a git repo can hold comments on the repo's files, but a path inside the repo resolves to the repo's own review. When `comments` or `add` notices such an outer review, it names it and the `--root <outer>` to pass to see or add to its threads.
+- Output has no base/head, side or "not in diff" notes. The header is `Review <id>: <root> -- files review`; when you passed a file or folder, `showing threads under: <path>`. In `--json` that is `filter` (`null` for the whole root).
+- Files reviews have no old side: `--side old` is an error. Paths are relative to the cwd or the root.
+- If `add` (no target) says `<file> is not in local changes; to comment on the file as-is, add \`.\``, the file has no diff: re-run with `.` appended to comment in the files review instead.
+- Threads made by selecting text in the rendered markdown view cover an exact character range, not whole lines. They show `on: "<quoted text>"` under the line span (`quote` in `--json`); address that text, not the whole line.
+
 ## Other commands
 
 | Command | Purpose |
@@ -91,7 +111,7 @@ printf 'Line one\n\nLine two\n' | gutter reply t_8f2k3a -m -
 | `gutter reopen <thread-id>` | reopen a resolved thread |
 | `gutter edit <comment-id> -m <body>` | replace a comment's body |
 | `gutter rm <thread-id\|comment-id>` | delete a thread, or one comment (deleting a thread's first comment deletes the thread) |
-| `gutter [target] [--no-open]` | open the review UI in the browser (for humans; starts a server if none runs) |
+| `gutter [target] [--no-open]` | open the review UI in the browser (for humans; starts a server if none runs); target may be a path (files review) |
 | `gutter worktrees [--prune]` | managed read-only checkouts used for range/PR heads |
 
 Ids: any unique prefix works, with or without `t_` / `c_`. `--json` works on comment commands (`add`, `reply`, `resolve`, `reopen`, `edit` print the resulting thread).

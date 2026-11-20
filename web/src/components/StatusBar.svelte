@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { plural } from '../lib/comments/format';
+  import { openThreadCount, viewedEnabled } from '../lib/features';
   import { viewedProgress } from '../lib/files';
   import { statusForLanguage } from '../lib/lsp';
   import { monaco } from '../lib/monaco';
@@ -10,6 +12,7 @@
   const MODE_LABELS: Record<VimMode, string> = { normal: 'NORMAL', insert: 'INSERT', visual: 'VISUAL', 'visual-line': 'V-LINE' };
 
   const progress = $derived(viewedProgress(app.review));
+  const openThreads = $derived(openThreadCount(app.review));
   const lsp = $derived(statusForLanguage(workspace.languageId));
   const languageName = $derived.by(() => {
     const id = workspace.languageId;
@@ -18,7 +21,7 @@
     return lang?.aliases?.[0] ?? id;
   });
   const dirtyCount = $derived(Object.keys(workspace.dirty).length);
-  const fileView = $derived(['diff', 'single', 'placeholder', 'error'].includes(workspace.view.kind));
+  const fileView = $derived(['diff', 'single', 'rendered', 'placeholder', 'error'].includes(workspace.view.kind));
 </script>
 
 <footer class="statusbar">
@@ -42,7 +45,11 @@
   {/if}
   <span class="spacer"></span>
   {#if !workspace.connected}<span class="offline">reconnecting…</span>{/if}
-  <span title="Viewed files (generated files not counted)">{progress.viewed}/{progress.total} viewed</span>
+  {#if viewedEnabled(app.review)}
+    <span title="Viewed files (generated files not counted)">{progress.viewed}/{progress.total} viewed</span>
+  {:else}
+    <span>{plural(openThreads, 'open comment')}</span>
+  {/if}
   <button class="help" onclick={() => (workspace.helpOpen = true)}><kbd>?</kbd> shortcuts</button>
 </footer>
 

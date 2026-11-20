@@ -230,10 +230,32 @@ export async function untrackedFiles(repo: string): Promise<string[]> {
   return splitNul(out).filter((p) => !p.endsWith('/'));
 }
 
+/**
+ * `git status` entries (changed, deleted, untracked) under `dir`, with paths relative to `dir`:
+ * porcelain paths are relative to the repo root, which differs when `dir` is a subfolder.
+ */
+export async function statusUnder(dir: string): Promise<{ xy: string; path: string }[]> {
+  const [status, prefix] = await Promise.all([
+    git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames', '--', '.']),
+    git(dir, ['rev-parse', '--show-prefix']),
+  ]);
+  const strip = prefix.trim();
+  return splitNul(status).map((entry) => ({ xy: entry.slice(0, 2), path: entry.slice(3 + strip.length) }));
+}
+
 /** Tracked + untracked-not-ignored files of a work tree. */
 export async function allWorkTreeFiles(root: string): Promise<string[]> {
   const out = await git(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z']);
   return [...new Set(splitNul(out).filter((p) => !p.endsWith('/')))];
+}
+
+/** Subset of `paths` (relative to `root`) that git ignores. Tracked files are never ignored. */
+export async function checkIgnored(root: string, paths: string[]): Promise<Set<string>> {
+  if (paths.length === 0) return new Set();
+  const result = await gitRaw(root, ['check-ignore', '--stdin', '-z'], paths.join('\0') + '\0');
+  // Exit 1 means none of the paths is ignored.
+  if (result.code !== 0 && result.code !== 1) throw new CommandError('git', ['check-ignore'], result.code, result.stderr);
+  return new Set(splitNul(result.stdout.toString('utf8')));
 }
 
 /** Value of one attribute for many paths ('set' | 'unset' | 'unspecified' | value). */

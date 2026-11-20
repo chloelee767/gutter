@@ -2,10 +2,11 @@
 // comment threads in the file (`]t [t`), commenting (`gcc`, VISUAL `gc`) and pane focus (`Ctrl-w`).
 import { adjacentFileTarget, focusEditorlessView, focusFileTree, markViewedTarget } from '../actions';
 import { editors } from '../editors.svelte';
+import { hasDiff, NO_DIFF_NOTICE } from '../features';
 import { reviewTree } from '../files';
 import { jump, navigate } from '../navigation';
 import { IS_MAC } from '../shortcuts';
-import { notify, type Location } from '../state.svelte';
+import { app, notify, type Location } from '../state.svelte';
 import { collapseVisual, forgetWantedColumn, moveVisualToLine, visualEditor } from './commands';
 import { hunkFileOrder, StepTimeout, walkHunks, type Hunk } from './hunks';
 import { userInputCount, vim, type VimMode } from './mode.svelte';
@@ -82,6 +83,10 @@ function reviewFile(path: string): Location {
 }
 
 export async function jumpHunk(direction: 1 | -1, count: number): Promise<void> {
+  if (!hasDiff(app.review)) {
+    notify(NO_DIFF_NOTICE);
+    return;
+  }
   if (hunkWalkInFlight) {
     queuedHunkSteps += direction * count;
     return;

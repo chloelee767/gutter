@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { defaultTitle, parseTargetArgs, reviewIdFor, targetKey, validateTarget } from './targets.js';
+import { sha1Hex } from './hash.js';
+import { defaultTitle, describeTarget, parseTargetArgs, reviewIdFor, targetKey, validateTarget } from './targets.js';
 
 describe('parseTargetArgs', () => {
   it('defaults to local changes vs HEAD', () => {
@@ -61,5 +62,18 @@ describe('keys and ids', () => {
     expect(() => validateTarget({ kind: 'local', base: '-x' })).toThrow();
     expect(() => validateTarget({ kind: 'pr', owner: 'a/b', repo: 'r', number: 1 })).toThrow();
     expect(() => validateTarget(null)).toThrow();
+  });
+});
+
+describe('files target', () => {
+  it('keys, ids, titles and describes files reviews', () => {
+    expect(targetKey({ kind: 'files' })).toBe('files');
+    expect(reviewIdFor('/r', { kind: 'files' })).toBe(sha1Hex('/r\0files').slice(0, 16));
+    expect(defaultTitle({ kind: 'files' })).toBe('Files');
+    expect(describeTarget({ kind: 'files' })).toBe('files');
+  });
+
+  it('validates a files target, dropping extra fields', () => {
+    expect(validateTarget({ kind: 'files', extra: 1 })).toEqual({ kind: 'files' });
   });
 });

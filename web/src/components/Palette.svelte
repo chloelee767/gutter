@@ -4,10 +4,11 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
   import type { FileEntry } from '../../../src/shared/types';
-  import { api } from '../lib/api';
   import { saveWithFeedback } from '../lib/actions';
   import { commands, type Command } from '../lib/commands';
   import { editors } from '../lib/editors.svelte';
+  import { hasDiff } from '../lib/features';
+  import { ensureAllFiles } from '../lib/files';
   import { statusLetter } from '../lib/format';
   import { fuzzyFilter, highlightSegments, rankSymbols } from '../lib/fuzzy';
   import { documentSymbols, workspaceSymbols, type WorkspaceSymbol } from '../lib/lsp';
@@ -106,19 +107,6 @@
     }, 200);
   });
 
-  async function ensureAllFiles() {
-    const review = app.review;
-    if (!review) return;
-    if (allFiles.paths && Date.now() - allFiles.fetchedAt < 60_000) return;
-    try {
-      const { paths } = await api.allFiles(review.id);
-      allFiles.paths = paths;
-      allFiles.fetchedAt = Date.now();
-    } catch {
-      // review files still work
-    }
-  }
-
   // Built once per file list, not per keystroke.
   const fileCandidates = $derived.by(() => {
     const files = app.review?.files ?? [];
@@ -174,7 +162,7 @@
     const review = app.review!;
     switch (item.kind) {
       case 'file':
-        if (item.entry) navigate({ kind: 'review-file', path: item.path });
+        if (item.entry || !hasDiff(review)) navigate({ kind: 'review-file', path: item.path });
         else navigate({ kind: 'file', absPath: `${review.headRoot.replace(/\/$/, '')}/${item.path}` });
         break;
       case 'command':

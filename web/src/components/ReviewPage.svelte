@@ -39,7 +39,10 @@
       changedPaths.clear();
       unknownChanges = false;
       void refreshReview().catch(() => {});
-      if (paths === null || paths.length > 0) void editors.onFilesChanged(paths);
+      if (paths === null || paths.length > 0) {
+        void editors.onFilesChanged(paths);
+        workspace.diskChange = { paths };
+      }
     }, 300);
   }
 

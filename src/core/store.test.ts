@@ -90,6 +90,15 @@ describe('FileReviewStore', () => {
     await expect(store.remove('r1')).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
+  it('keeps a record that has threads when removing only without threads', async () => {
+    await store.ensure(record('r1'));
+    expect(await store.remove('r1', { onlyWithoutThreads: true })).toBe(true);
+    expect(await store.read('r1')).toBeNull();
+    await store.ensure(record('r2', [thread('t_a')]));
+    expect(await store.remove('r2', { onlyWithoutThreads: true })).toBe(false);
+    expect(await store.read('r2')).not.toBeNull();
+  });
+
   it('update throws NOT_FOUND for a missing record', async () => {
     await expect(store.update('missing', () => undefined)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });

@@ -2,6 +2,7 @@
 import type { FileEntry } from '../../../src/shared/types';
 import { api } from './api';
 import { editors } from './editors.svelte';
+import { adjacentCommentedFile, commentedFiles, hasDiff, NO_DIFF_NOTICE, viewedEnabled } from './features';
 import { adjacentFile, findEntry, setViewed } from './files';
 import { back, forward, navigate } from './navigation';
 import { monaco } from './monaco';
@@ -24,9 +25,16 @@ export function openFile(path: string, opts: { focusEditor?: boolean } = {}): vo
   });
 }
 
-/** Binary, too-large and error views have no editor: body focus is where vim's review-level keys work. */
+/**
+ * Views without a code editor: binary, too-large and error views leave focus on body, where vim's review-level keys
+ * work; the rendered markdown view takes it.
+ */
 export function focusEditorlessView(): void {
   const kind = workspace.view.kind;
+  if (kind === 'rendered') {
+    editors.focus();
+    return;
+  }
   if ((kind === 'placeholder' || kind === 'error') && document.activeElement instanceof HTMLElement) document.activeElement.blur();
 }
 
@@ -42,9 +50,10 @@ function noAdjacentFileMessage(direction: 1 | -1, unviewedOnly: boolean): string
 
 /**
  * The file `count` steps away in review order (Alt+J/K, `]f [f ]u [u`), or null with a toast. Plain steps stop at
- * the ends; unviewed steps wrap.
+ * the ends; unviewed steps wrap. Files reviews step through the files with open comments.
  */
 export function adjacentFileTarget(direction: 1 | -1, count = 1, opts: { unviewedOnly?: boolean; quiet?: boolean } = {}): string | null {
+  if (!hasDiff(app.review)) return adjacentCommentedTarget(direction, count, opts);
   let target: string | null = null;
   let from = workspace.currentPath;
   for (let i = 0; i < count; i++) {
@@ -53,6 +62,19 @@ export function adjacentFileTarget(direction: 1 | -1, count = 1, opts: { unviewe
     target = from = next.path;
   }
   if (!target && !opts.quiet) notify(noAdjacentFileMessage(direction, !!opts.unviewedOnly));
+  return target;
+}
+
+function adjacentCommentedTarget(direction: 1 | -1, count: number, opts: { unviewedOnly?: boolean; quiet?: boolean }): string | null {
+  if (opts.unviewedOnly) {
+    if (!opts.quiet) notify(NO_DIFF_NOTICE);
+    return null;
+  }
+  const paths = commentedFiles(app.review);
+  const target = adjacentCommentedFile(paths, workspace.currentPath, direction, count);
+  if (!target && !opts.quiet) {
+    notify(paths.length === 0 ? 'No files with open comments' : direction === 1 ? 'Last file with open comments' : 'First file with open comments');
+  }
   return target;
 }
 
@@ -68,6 +90,10 @@ export function nextUnviewedFile(): void {
 
 /** Marks the shown review file viewed (a plain file has nothing to mark); returns the next unviewed file to open. */
 export async function markViewedTarget(): Promise<string | null> {
+  if (!viewedEnabled(app.review)) {
+    notify(NO_DIFF_NOTICE);
+    return null;
+  }
   const entry = currentEntry();
   if (entry && !entry.viewed) await setViewed(entry, true);
   return adjacentFileTarget(1, 1, { unviewedOnly: true });
@@ -75,6 +101,10 @@ export async function markViewedTarget(): Promise<string | null> {
 
 /** Alt+V: mark the current file viewed and move on (quietly at the end); on an already viewed file, unmark it. */
 export async function toggleViewedAndAdvance(): Promise<void> {
+  if (!viewedEnabled(app.review)) {
+    notify(NO_DIFF_NOTICE);
+    return;
+  }
   const entry = currentEntry();
   if (!entry) return;
   if (entry.viewed) {
@@ -88,6 +118,10 @@ export async function toggleViewedAndAdvance(): Promise<void> {
 
 /** vim `M`: never toggles. */
 export async function markUnviewed(): Promise<void> {
+  if (!viewedEnabled(app.review)) {
+    notify(NO_DIFF_NOTICE);
+    return;
+  }
   const entry = currentEntry();
   if (!entry) return;
   if (entry.viewed) await setViewed(entry, false);

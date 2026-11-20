@@ -2,14 +2,18 @@
   import { onDestroy, onMount } from 'svelte';
   import { back, copyText, forward, nextFile } from '../lib/actions';
   import { editors } from '../lib/editors.svelte';
+  import { hasDiff } from '../lib/features';
   import { findEntry, setViewed } from '../lib/files';
   import { statusLetter, statusWord } from '../lib/format';
   import { formatPathLabel, labelPath } from '../lib/paths';
+  import { isMarkdownPath } from '../lib/rendered';
   import { settings } from '../lib/settings.svelte';
   import { formatKeys } from '../lib/shortcuts';
   import { app } from '../lib/state.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import Icon from './Icon.svelte';
+  import Overview from './Overview.svelte';
+  import RenderedDoc from './RenderedDoc.svelte';
 
   let { onready }: { onready: () => void } = $props();
 
@@ -17,10 +21,16 @@
   let codeHost: HTMLDivElement;
 
   const view = $derived(workspace.view);
+  const diffReview = $derived(hasDiff(app.review));
+  const fileStep = $derived(diffReview ? 'file' : 'file with comments');
   const entry = $derived(workspace.currentPath ? findEntry(workspace.currentPath, app.review) : null);
   const dirty = $derived(!!(workspace.currentHeadUri && workspace.dirty[workspace.currentHeadUri]));
   const diskChanged = $derived(!!(workspace.currentHeadUri && workspace.diskChanged[workspace.currentHeadUri]));
-  const opened = $derived(view.kind === 'single' ? view.opened : null);
+  const opened = $derived(view.kind === 'single' || view.kind === 'rendered' ? view.opened : null);
+  const markdownToggle = $derived(
+    view.kind === 'rendered' ||
+      ((view.kind === 'diff' || (view.kind === 'single' && view.side === 'new')) && view.loc.kind === 'review-file' && isMarkdownPath(view.loc.path)),
+  );
   const fsLabel = $derived(opened ? labelPath(opened.absPath, { headRoot: app.review?.headRoot, repoRoot: app.review?.repoRoot }) : null);
   const readOnly = $derived(
     view.kind === 'diff' ? !app.review?.editable : view.kind === 'single' ? (view.opened ? !view.opened.editable : view.side === 'old' || !app.review?.editable) : false,
@@ -80,11 +90,17 @@
           {#if fsLabel.prefix}<span class="prefix">{fsLabel.prefix}/</span>{/if}<span class="dir">{dirName(fsLabel.rest)}</span><span class="base">{baseName(fsLabel.rest)}</span>
         </button>
         {#if dirty}<span class="dirty" title="Unsaved changes">●</span>{/if}
-        <span class="chip">{opened.relPath ? 'not in diff' : 'outside the review'}</span>
+        {#if !opened.relPath}<span class="chip">outside the review</span>{:else if diffReview}<span class="chip">not in diff</span>{/if}
       {:else if view.kind === 'loading' || view.kind === 'error'}
         <span class="path static">{view.loc.kind === 'review-file' ? view.loc.path : formatPathLabel(labelPath(view.loc.absPath, { headRoot: app.review?.headRoot }))}</span>
       {/if}
       {#if readOnly && (view.kind === 'diff' || view.kind === 'single')}<span class="chip faint-chip" title="Edits are disabled for this file">read-only</span>{/if}
+      {#if markdownToggle}
+        <div class="seg" role="group" aria-label="Markdown view" title={`Toggle rendered markdown (${formatKeys('Mod+Shift+V')})`}>
+          <button class:active={view.kind === 'rendered'} aria-pressed={view.kind === 'rendered'} onclick={() => view.kind !== 'rendered' && editors.toggleMarkdownView()}>Rendered</button>
+          <button class:active={view.kind !== 'rendered'} aria-pressed={view.kind !== 'rendered'} onclick={() => view.kind === 'rendered' && editors.toggleMarkdownView()}>Source</button>
+        </div>
+      {/if}
 
       <span class="spacer"></span>
 
@@ -96,8 +112,8 @@
         </label>
       {/if}
       <div class="nav">
-        <button class="icon-btn" onclick={() => nextFile(-1)} title={`Previous file (${formatKeys('Alt+K')})`} aria-label="Previous file"><Icon name="up" /></button>
-        <button class="icon-btn" onclick={() => nextFile(1)} title={`Next file (${formatKeys('Alt+J')})`} aria-label="Next file"><Icon name="down" /></button>
+        <button class="icon-btn" onclick={() => nextFile(-1)} title={`Previous ${fileStep} (${formatKeys('Alt+K')})`} aria-label={`Previous ${fileStep}`}><Icon name="up" /></button>
+        <button class="icon-btn" onclick={() => nextFile(1)} title={`Next ${fileStep} (${formatKeys('Alt+J')})`} aria-label={`Next ${fileStep}`}><Icon name="down" /></button>
       </div>
     </div>
   {/if}
@@ -111,7 +127,7 @@
       <button class="btn" onclick={() => editors.keepMine(uri)}>Keep my edits</button>
     </div>
   {/if}
-  {#if (view.kind === 'diff' || view.kind === 'single') && view.notice}
+  {#if (view.kind === 'diff' || view.kind === 'single' || view.kind === 'rendered') && view.notice}
     <div class="banner info"><Icon name="info" size={14} /><span>{view.notice}</span></div>
   {/if}
 
@@ -119,7 +135,19 @@
     <div class="host" class:hidden={view.kind !== 'diff'} class:inline={workspace.inline} bind:this={diffHost}></div>
     <div class="host" class:hidden={view.kind !== 'single'} bind:this={codeHost}></div>
 
-    {#if view.kind === 'placeholder'}
+    {#if view.kind === 'rendered' && editors.renderedSource && view.loc.kind === 'review-file'}
+      <!-- One instance per document: highlights, cards and open details belong to the file. -->
+      {#key view.loc.path}
+        <RenderedDoc
+          source={editors.renderedSource.source}
+          contentHash={editors.renderedSource.contentHash}
+          offsets={editors.renderedSource.offsets}
+          path={view.loc.path}
+          threads={app.review?.threads ?? []}
+          {dirty}
+        />
+      {/key}
+    {:else if view.kind === 'placeholder'}
       <div class="overlay">
         <div class="placeholder">
           <Icon name="file" size={28} />
@@ -138,6 +166,8 @@
       </div>
     {:else if view.kind === 'loading'}
       <div class="overlay soft"><div class="muted">Loading…</div></div>
+    {:else if view.kind === 'empty' && !diffReview}
+      <div class="overlay scroll"><Overview /></div>
     {:else if view.kind === 'empty'}
       <div class="overlay">
         <div class="placeholder">
@@ -234,6 +264,33 @@
   .spacer {
     flex: 1;
   }
+  .seg {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .seg button {
+    height: 22px;
+    padding: 0 8px;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: var(--fs-small);
+    cursor: pointer;
+  }
+  .seg button + button {
+    border-left: 1px solid var(--border);
+  }
+  .seg button:hover:not(.active) {
+    background: var(--bg-hover);
+  }
+  .seg button.active {
+    background: var(--bg-active);
+    color: var(--text);
+    cursor: default;
+  }
   .small {
     font-size: 11px;
   }
@@ -301,6 +358,10 @@
     display: grid;
     place-items: center;
     background: var(--bg);
+  }
+  .overlay.scroll {
+    display: block;
+    overflow: auto;
   }
   .overlay.soft {
     background: color-mix(in srgb, var(--bg) 70%, transparent);

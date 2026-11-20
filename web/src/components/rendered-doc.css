@@ -1,0 +1,401 @@
+/* Rendered markdown (RenderedDoc.svelte): document typography, comment highlights and syntax colors, after margin's
+   app.css (rendered markdown, highlights, highlight.js) with gutter's tokens. Global because the document is
+   injected HTML; everything is scoped under .rendered-view. */
+
+.rendered-view {
+  --hl: rgba(255, 210, 40, 0.3);
+  --hl-hover: rgba(255, 200, 30, 0.45);
+  --hl-active: rgba(255, 190, 0, 0.62);
+  --hl-changed: #d68a00;
+  --hl-resolved: rgba(110, 110, 100, 0.13);
+  --hl-pending: rgba(47, 107, 237, 0.2);
+  --code-bg: var(--bg-elev);
+  --code-inline-bg: rgba(135, 131, 120, 0.13);
+  --code-inline-text: #c0392b;
+}
+
+@media (prefers-color-scheme: dark) {
+  .rendered-view {
+    --hl: rgba(250, 200, 50, 0.17);
+    --hl-hover: rgba(250, 200, 50, 0.27);
+    --hl-active: rgba(250, 196, 40, 0.38);
+    --hl-changed: #e9a53a;
+    --hl-resolved: rgba(200, 200, 190, 0.1);
+    --hl-pending: rgba(107, 155, 255, 0.26);
+    --code-inline-bg: rgba(160, 160, 170, 0.16);
+    --code-inline-text: #f08c7f;
+  }
+}
+
+/* ---------- highlights ---------- */
+
+.rendered-view mark.m-hl {
+  background: var(--hl);
+  color: inherit;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background 140ms ease;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.rendered-view mark.m-hl.m-hovered {
+  background: var(--hl-hover);
+}
+.rendered-view mark.m-hl.m-active {
+  background: var(--hl-active);
+}
+.rendered-view mark.m-hl.m-changed {
+  background: transparent;
+  text-decoration: underline dashed var(--hl-changed);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+.rendered-view mark.m-hl.m-changed.m-hovered,
+.rendered-view mark.m-hl.m-changed.m-active {
+  background: var(--warn-soft);
+}
+.rendered-view mark.m-hl.m-changed.m-active {
+  text-decoration-style: solid;
+}
+.rendered-view mark.m-hl.m-resolved {
+  background: var(--hl-resolved);
+  text-decoration: none;
+}
+.rendered-view mark.m-hl.m-resolved.m-active {
+  background: var(--hl-hover);
+}
+/* The text a comment being written is about. */
+.rendered-view mark.m-hl.m-pending,
+.rendered-view mark.m-hl.m-pending.m-active {
+  background: var(--hl-pending);
+  cursor: default;
+}
+.rendered-view mark.m-hl:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* A thread on markup that renders no text (code fence line, link definition, `---`, blank lines): a small flag in
+   the left margin of the nearest block. */
+.rendered-view mark.m-hl.m-anchor {
+  position: absolute;
+  left: -26px;
+  width: 16px;
+  height: 16px;
+  margin-top: 0.3em;
+  padding: 0;
+  border-radius: 5px 5px 5px 1px;
+  background: var(--hl-active);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--hl-changed) 35%, transparent);
+  text-decoration: none;
+}
+.rendered-view mark.m-hl.m-anchor::after {
+  content: '';
+  position: absolute;
+  inset: 4px 3px 5px;
+  border-top: 1.5px solid color-mix(in srgb, var(--text) 55%, transparent);
+  border-bottom: 1.5px solid color-mix(in srgb, var(--text) 55%, transparent);
+}
+.rendered-view mark.m-hl.m-anchor.m-hovered,
+.rendered-view mark.m-hl.m-anchor.m-active {
+  transform: scale(1.15);
+  box-shadow: 0 0 0 3px var(--hl-hover);
+}
+.rendered-view mark.m-hl.m-anchor.m-changed {
+  background: var(--warn-soft);
+  box-shadow: 0 0 0 1.5px var(--hl-changed);
+}
+.rendered-view mark.m-hl.m-anchor.m-resolved {
+  background: var(--hl-resolved);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+/* Blocks whose text changed on disk glow briefly after a reload. */
+.rendered-view .md > .m-flash {
+  animation: m-flash 1.6s ease;
+}
+@keyframes m-flash {
+  0%,
+  25% {
+    background-color: var(--accent-soft);
+    box-shadow: 0 0 0 6px var(--accent-soft);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rendered-view .md > .m-flash {
+    animation: none;
+  }
+}
+
+/* ---------- document ---------- */
+
+.rendered-view .md {
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--text);
+  overflow-wrap: break-word;
+}
+.rendered-view .md > :first-child {
+  margin-top: 0 !important;
+}
+.rendered-view .md > :last-child {
+  margin-bottom: 0 !important;
+}
+.rendered-view .md :is(p, ul, ol, blockquote, pre, table, details, hr, figure),
+.rendered-view .md > div {
+  margin: 0 0 1.05em;
+}
+.rendered-view .md :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.9em 0 0.6em;
+  line-height: 1.3;
+  font-weight: 650;
+  letter-spacing: -0.012em;
+}
+.rendered-view .md h1 {
+  font-size: 1.95em;
+  letter-spacing: -0.022em;
+  margin-top: 1.4em;
+}
+.rendered-view .md h2 {
+  font-size: 1.45em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border);
+}
+.rendered-view .md h3 {
+  font-size: 1.2em;
+}
+.rendered-view .md h4 {
+  font-size: 1.04em;
+}
+.rendered-view .md :is(h5, h6) {
+  font-size: 0.92em;
+  color: var(--text-muted);
+}
+.rendered-view .md h6 {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.rendered-view .md a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  text-underline-offset: 2px;
+}
+.rendered-view .md a:hover {
+  text-decoration-color: var(--accent);
+}
+.rendered-view .md strong {
+  font-weight: 650;
+}
+.rendered-view .md del {
+  color: var(--text-muted);
+}
+.rendered-view .md :is(ul, ol) {
+  padding-left: 1.6em;
+}
+.rendered-view .md li {
+  margin: 0.25em 0;
+}
+.rendered-view .md li > p {
+  margin: 0.4em 0;
+}
+.rendered-view .md li > :is(ul, ol) {
+  margin: 0.2em 0;
+}
+.rendered-view .md li::marker {
+  color: var(--text-faint);
+}
+.rendered-view .md ul.contains-task-list {
+  list-style: none;
+  padding-left: 0.4em;
+}
+.rendered-view .md li.task-list-item input[type='checkbox'] {
+  margin: 0 0.5em 0 0;
+  vertical-align: -0.1em;
+  accent-color: var(--accent);
+}
+.rendered-view .md blockquote {
+  padding: 0.1em 0 0.1em 1.1em;
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-muted);
+}
+.rendered-view .md hr {
+  height: 1px;
+  border: 0;
+  background: var(--border);
+  margin: 2.2em 0;
+}
+.rendered-view .md img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+}
+.rendered-view .md :is(code, kbd, samp, pre) {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+}
+.rendered-view .md :not(pre) > code {
+  padding: 0.15em 0.38em;
+  border-radius: 5px;
+  background: var(--code-inline-bg);
+  color: var(--code-inline-text);
+  font-size: 0.84em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.rendered-view .md kbd {
+  display: inline-block;
+  padding: 0.05em 0.45em;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--bg-elev);
+  font-size: 0.78em;
+  line-height: 1.5;
+  vertical-align: 0.1em;
+}
+.rendered-view .md pre {
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+  line-height: 1.6;
+  tab-size: 4;
+}
+.rendered-view .md pre code {
+  font-size: 0.92em;
+  background: none;
+  padding: 0;
+  color: var(--text);
+}
+.rendered-view .md pre.frontmatter {
+  background: transparent;
+  border-style: dashed;
+  color: var(--text-muted);
+  font-size: 0.82em;
+}
+.rendered-view .md pre.frontmatter code {
+  color: var(--text-muted);
+}
+.rendered-view .md table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 0.93em;
+  line-height: 1.55;
+}
+.rendered-view .md :is(th, td) {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  vertical-align: top;
+}
+.rendered-view .md :is(th, td):last-child {
+  border-right: none;
+}
+.rendered-view .md tbody tr:last-child td {
+  border-bottom: none;
+}
+.rendered-view .md th {
+  background: var(--bg-elev);
+  font-weight: 600;
+  text-align: left;
+}
+.rendered-view .md details {
+  padding: 0.5em 1em;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.rendered-view .md details > summary {
+  cursor: pointer;
+  font-weight: 550;
+  color: var(--text-muted);
+}
+.rendered-view .md details[open] > summary {
+  margin-bottom: 0.5em;
+}
+.rendered-view .md section.footnotes {
+  margin-top: 3em;
+  padding-top: 1.2em;
+  border-top: 1px solid var(--border);
+  font-size: 0.88em;
+  color: var(--text-muted);
+}
+.rendered-view .md sup {
+  line-height: 0;
+}
+.rendered-view .md mark:not(.m-hl) {
+  background: var(--warn-soft);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 0.1em;
+}
+
+/* ---------- syntax highlighting (highlight.js classes) ---------- */
+
+.rendered-view :is(.hljs-comment, .hljs-quote) {
+  color: #8a8a84;
+  font-style: italic;
+}
+.rendered-view :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-doctag, .hljs-section, .hljs-name) {
+  color: #b5338a;
+}
+.rendered-view :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-attribute) {
+  color: #2b8a3e;
+}
+.rendered-view :is(.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-link) {
+  color: #c25e00;
+}
+.rendered-view :is(.hljs-title, .hljs-title.function_, .hljs-title.class_) {
+  color: #2f5fc4;
+}
+.rendered-view :is(.hljs-built_in, .hljs-type) {
+  color: #8250df;
+}
+.rendered-view :is(.hljs-attr, .hljs-variable, .hljs-template-variable, .hljs-selector-attr, .hljs-selector-class, .hljs-selector-id, .hljs-property) {
+  color: #0b7285;
+}
+.rendered-view .hljs-deletion {
+  color: var(--deleted);
+}
+.rendered-view .hljs-emphasis {
+  font-style: italic;
+}
+.rendered-view .hljs-strong {
+  font-weight: 650;
+}
+
+@media (prefers-color-scheme: dark) {
+  .rendered-view :is(.hljs-comment, .hljs-quote) {
+    color: #7c7c86;
+  }
+  .rendered-view :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-doctag, .hljs-section, .hljs-name) {
+    color: #f28bc4;
+  }
+  .rendered-view :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-attribute) {
+    color: #8bd49c;
+  }
+  .rendered-view :is(.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-link) {
+    color: #f5b26b;
+  }
+  .rendered-view :is(.hljs-title, .hljs-title.function_, .hljs-title.class_) {
+    color: #82aaff;
+  }
+  .rendered-view :is(.hljs-built_in, .hljs-type) {
+    color: #c3a6ff;
+  }
+  .rendered-view :is(.hljs-attr, .hljs-variable, .hljs-template-variable, .hljs-selector-attr, .hljs-selector-class, .hljs-selector-id, .hljs-property) {
+    color: #6fd3e0;
+  }
+}

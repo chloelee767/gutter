@@ -66,7 +66,7 @@ function isLowSurrogate(code: number): boolean {
   return code >= 0xdc00 && code <= 0xdfff;
 }
 
-function splitsSurrogatePair(content: string, offset: number): boolean {
+export function splitsSurrogatePair(content: string, offset: number): boolean {
   return (
     offset > 0 &&
     offset < content.length &&

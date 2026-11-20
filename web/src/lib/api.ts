@@ -11,6 +11,7 @@ import type {
   Side,
   Target,
   ThreadStatus,
+  TreeListing,
 } from '../../../src/shared/types';
 import { request } from './http';
 
@@ -33,12 +34,18 @@ export const api = {
   saveFile: (id: string, path: string, content: string, baseHash: string) =>
     request<{ hash: string }>('PUT', `/api/reviews/${enc(id)}/file`, { path, content, baseHash }),
   allFiles: (id: string) => request<{ paths: string[] }>('GET', `/api/reviews/${enc(id)}/files/all`),
+  tree: (id: string, dir: string) => request<TreeListing>('GET', `/api/reviews/${enc(id)}/tree?dir=${enc(dir)}`),
+  /** URL of an image under the root (rendered markdown `<img>`). */
+  assetUrl: (id: string, path: string) => `/api/reviews/${enc(id)}/asset?path=${enc(path)}`,
   openFs: (id: string, absPath: string, opts?: Opts) =>
     request<OpenedFile>('GET', `/api/fs?review=${enc(id)}&path=${enc(absPath)}`, undefined, opts),
 
   createThread: (
     id: string,
-    input: { path: string; side: Side; startLine: number; endLine: number; contentHash: string; body: string; author?: string },
+    input: { path: string; side: Side; contentHash: string; body: string; author?: string } & (
+      | { startLine: number; endLine: number }
+      | { start: number; end: number }
+    ),
   ) => request<ResolvedThread>('POST', `/api/reviews/${enc(id)}/threads`, input),
   reply: (threadId: string, body: string, author?: string) =>
     request<ResolvedThread>('POST', `/api/threads/${enc(threadId)}/replies`, { body, author }),

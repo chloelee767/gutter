@@ -1,6 +1,7 @@
 // User preferences persisted in localStorage (best effort: storage may be unavailable).
 
 export type SidebarTab = 'files' | 'comments' | 'overview';
+export type MarkdownView = 'rendered' | 'source';
 
 export interface Settings {
   diffMode: 'side-by-side' | 'inline';
@@ -14,6 +15,9 @@ export interface Settings {
   sidebarCollapsed: boolean;
   sidebarTab: SidebarTab;
   vimKeys: boolean;
+  /** How markdown files open, remembered separately for files reviews and diff reviews. */
+  markdownViewFiles: MarkdownView;
+  markdownViewDiff: MarkdownView;
 }
 
 const KEY = 'gutter.settings.v1';
@@ -30,6 +34,8 @@ const DEFAULTS: Settings = {
   sidebarCollapsed: false,
   sidebarTab: 'files',
   vimKeys: true,
+  markdownViewFiles: 'rendered',
+  markdownViewDiff: 'source',
 };
 
 function load(): Settings {
@@ -51,21 +57,26 @@ export const settings = $state<Settings>(load());
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Persist after changes (debounced so dragging the sidebar does not hammer storage). */
-export function saveSettings(): void {
+function persist(): void {
   if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try {
-      localStorage.setItem(KEY, JSON.stringify($state.snapshot(settings)));
-    } catch {
-      // storage unavailable (private mode, quota): settings live for this session only
-    }
-  }, 200);
+  saveTimer = null;
+  try {
+    localStorage.setItem(KEY, JSON.stringify($state.snapshot(settings)));
+  } catch {
+    // storage unavailable (private mode, quota): settings live for this session only
+  }
 }
 
+/** Persist after direct mutations (debounced so dragging the sidebar does not hammer storage). */
+export function saveSettings(): void {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(persist, 200);
+}
+
+/** One-off changes (toggles) persist at once: leaving the page right after one must not lose it. */
 export function updateSettings(patch: Partial<Settings>): void {
   Object.assign(settings, patch);
-  saveSettings();
+  persist();
 }
 
 /** Small per-review UI memory (collapsed dirs etc.), also best effort. */

@@ -17,6 +17,7 @@ import type {
   Side,
   Target,
   ThreadStatus,
+  TreeListing,
 } from '../shared/types.js';
 
 export class GutterError extends Error {
@@ -35,8 +36,9 @@ export interface ReviewContext {
   repoRoot: string;
   headRoot: string;
   editable: boolean;
-  baseOid: string;
+  baseOid: string | null; // null: no base (files reviews)
   headOid: string | null; // null = working tree
+  git: boolean; // the root is inside a git work tree
   /** Content of a repo-relative path on a side at the current base/head; null if absent/binary/too large. */
   getContent(path: string, side: Side): Promise<string | null>;
   /** Whether (path, side) is part of the current diff (side 'old' matches FileEntry.oldPath ?? path). */
@@ -56,8 +58,11 @@ export interface ReviewStore {
   /** Create if missing (locked); returns the existing record otherwise. */
   ensure(record: ReviewRecord): Promise<ReviewRecord>;
   list(): Promise<ReviewRecord[]>;
-  /** Deletes the record (locked); throws NOT_FOUND if missing. Snapshots are left to GC. */
-  remove(reviewId: string): Promise<void>;
+  /**
+   * Deletes the record (locked); throws NOT_FOUND if missing. Snapshots are left to GC.
+   * `onlyWithoutThreads` keeps a record that has threads; resolves whether it was deleted.
+   */
+  remove(reviewId: string, opts?: { onlyWithoutThreads?: boolean }): Promise<boolean>;
   writeSnapshot(content: string): Promise<string /* sha256 hex */>;
   readSnapshot(hash: string): Promise<string | null>;
   /** Snapshot GC (unreferenced and older than 7 days), at most daily. */
@@ -67,8 +72,12 @@ export interface ReviewStore {
 /** ReviewService implementation is constructed with `{ store: ReviewStore, comments: CommentService }`;
  *  `view()` calls `comments.resolveAll(ctx)` to fill `ReviewView.threads` / `FileEntry.threadCount`. */
 export interface ReviewService {
-  /** Parse a CLI target string ("", "main", "a..b", "a...b", "pr 12", a PR URL) relative to cwd's repo. */
-  parseTarget(cwd: string, args: string[]): Promise<{ repoRoot: string; target: Target }>;
+  /**
+   * Parse a CLI target string ("", "main", "a..b", "a...b", "pr 12", a PR URL) relative to cwd's repo.
+   * A single word naming a path is a files target; `path` is then root-relative ('' for the root), else null.
+   * `root` (`--root`) overrides the files review root; it must contain the path.
+   */
+  parseTarget(cwd: string, args: string[], opts?: { root?: string }): Promise<{ repoRoot: string; target: Target; path: string | null }>;
   /** Create (or find) the review record; returns its id. Does not fetch/create worktrees. */
   register(repoRoot: string, target: Target): Promise<string>;
   list(): Promise<ReviewSummary[]>;
@@ -78,25 +87,36 @@ export interface ReviewService {
   fileDiff(reviewId: string, path: string): Promise<FileDiff>;
   saveFile(reviewId: string, path: string, content: string, baseHash: string): Promise<{ hash: string }>;
   allFiles(reviewId: string): Promise<string[]>;
+  /** One directory of the head root (`dir` root-relative, '' for the root), see design 4.4. */
+  listTree(reviewId: string, dir: string): Promise<TreeListing>;
   /** Read any allowed file (see DESIGN §2 Security). `extraAllowed` = LSP-returned paths. */
   openFile(reviewId: string, absPath: string, extraAllowed: (absPath: string) => boolean): Promise<OpenedFile>;
   setViewed(reviewId: string, path: string, viewed: boolean, hash: string): Promise<void>;
-  /** Deletes the review record and its managed worktree (if any); NOT_FOUND if missing. */
-  deleteReview(reviewId: string): Promise<void>;
+  /**
+   * Deletes the review record and its managed worktree (if any); NOT_FOUND if missing.
+   * `onlyWithoutThreads` keeps a review that has threads (e.g. one another process commented on meanwhile); resolves whether it was deleted.
+   */
+  deleteReview(reviewId: string, opts?: { onlyWithoutThreads?: boolean }): Promise<boolean>;
   /** Managed worktrees (for `gutter worktrees`). */
   listWorktrees(): Promise<{ path: string; reviewId: string | null; repoRoot: string | null }[]>;
   pruneWorktrees(): Promise<string[]>;
 }
+
+/** A thread is anchored either to whole lines or (rendered views) to an exact char range. */
+export type CreateThreadInput = {
+  path: string;
+  side: Side;
+  contentHash: string;
+  body: string;
+  author: string;
+} & ({ startLine: number; endLine: number } | { start: number; end: number });
 
 export interface CommentService {
   /** Resolve every thread of the review against current content; persists updated `current` anchors. */
   resolveAll(ctx: ReviewContext): Promise<ResolvedThread[]>;
   /** Resolve one thread of `ctx`'s review (read fresh from the store); NOT_FOUND if it is gone. */
   resolveThread(ctx: ReviewContext, threadId: string): Promise<ResolvedThread>;
-  createThread(
-    ctx: ReviewContext,
-    input: { path: string; side: Side; startLine: number; endLine: number; contentHash: string; body: string; author: string },
-  ): Promise<ResolvedThread>;
+  createThread(ctx: ReviewContext, input: CreateThreadInput): Promise<ResolvedThread>;
   reply(threadId: string, input: { body: string; author: string }): Promise<{ reviewId: string; threadId: string }>;
   setStatus(threadId: string, status: ThreadStatus, author: string): Promise<{ reviewId: string; threadId: string }>;
   editComment(commentId: string, body: string): Promise<{ reviewId: string; threadId: string }>;
