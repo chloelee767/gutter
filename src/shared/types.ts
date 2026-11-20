@@ -38,6 +38,20 @@ export interface RevInfo {
   shortOid: string | null;
 }
 
+export interface PermalinkRequest {
+  path: string; // as in the review (repo-relative; root-relative in files reviews)
+  side: Side;
+  startLine: number; // 1-based inclusive
+  endLine: number;
+}
+
+/** `exact`: the link points at the lines the user sees. Otherwise `reason` says why; `url` is a best-effort link, or null if none is possible. */
+export interface Permalink {
+  url: string | null;
+  exact: boolean;
+  reason?: string;
+}
+
 export interface PullRequestInfo {
   owner: string;
   repo: string;

@@ -156,6 +156,20 @@ const routes: Route[] = [
   },
   {
     method: 'GET',
+    pattern: new RegExp(`^/api/reviews/${ID}/permalink$`),
+    handler: ({ params, url, ctx }) => {
+      const side = query(url, 'side');
+      if (side !== 'old' && side !== 'new') throw new GutterError('INVALID', '"side" must be "old" or "new"');
+      return ctx.reviews.permalink(params[0]!, {
+        path: query(url, 'path'),
+        side,
+        startLine: requireInteger(Number(query(url, 'startLine')), 'startLine'),
+        endLine: requireInteger(Number(query(url, 'endLine')), 'endLine'),
+      });
+    },
+  },
+  {
+    method: 'GET',
     pattern: new RegExp(`^/api/reviews/${ID}/tree$`),
     handler: ({ params, url, ctx }) => ctx.reviews.listTree(params[0]!, url.searchParams.get('dir') ?? ''),
   },

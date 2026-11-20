@@ -12,6 +12,8 @@ import type {
   FileSide,
   FileStatus,
   OpenedFile,
+  Permalink,
+  PermalinkRequest,
   PullRequestInfo,
   ResolvedThread,
   ReviewRecord,
@@ -47,6 +49,7 @@ import {
   untrackedFiles,
 } from './git.js';
 import { cloneRepo, githubRemoteUrls, pickRemote, viewPullRequest, type PullRequestDetails, type RepoRef } from './github.js';
+import { githubPermalink } from './permalink.js';
 import { isGitDirPath, listDirectory, walkFiles } from './tree.js';
 import { clonesDir, isValidRelPath, validateRelPath } from './paths.js';
 import { assertAllowedFilesRoot, findFilesRoot, gitRepoRoot, isUnder, mainRepoRoot } from './roots.js';
@@ -1052,6 +1055,14 @@ export class LocalReviewService implements GutterReviewService {
       }
     });
     return files.filter((_, i) => present[i]).sort();
+  }
+
+  async permalink(reviewId: string, req: PermalinkRequest): Promise<Permalink> {
+    const r = await this.resolve(reviewId, false);
+    return githubPermalink(
+      { target: r.record.target, repoRoot: r.repoRoot, headRoot: r.headRoot, git: r.git, baseOid: r.baseOid, headOid: r.headOid },
+      req,
+    );
   }
 
   async listTree(reviewId: string, dir: string): Promise<TreeListing> {
