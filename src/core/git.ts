@@ -140,6 +140,11 @@ export async function objectExists(repo: string, oid: string): Promise<boolean> 
   return (await gitRaw(repo, ['cat-file', '-e', `${oid}^{commit}`])).code === 0;
 }
 
+/** Path of `dir` below its work tree root, with a trailing slash ('' at the root). Asked of git: comparing paths breaks on symlinks. */
+export async function showPrefix(dir: string): Promise<string> {
+  return (await git(dir, ['rev-parse', '--show-prefix'])).trim();
+}
+
 /** Whether a remote-tracking ref of `remote` contains `oid` (as of the last fetch). */
 export async function isOnRemote(repo: string, oid: string, remote: string): Promise<boolean> {
   const out = await git(repo, ['for-each-ref', '--contains', oid, '--count=1', '--format=%(refname)', `refs/remotes/${remote}/`]);

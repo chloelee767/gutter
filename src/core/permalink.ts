@@ -1,9 +1,9 @@
 // GitHub blob permalinks for a line range, only claimed exact when the lines on GitHub match what the user sees.
 
-import { posix, relative, sep } from 'node:path';
+import { posix } from 'node:path';
 import type { Permalink, PermalinkRequest, Target } from '../shared/types.js';
 import { GutterError } from './contracts.js';
-import { existsAtCommit, isOnRemote, modifiedVsHead, remoteUrls, resolveCommit, toplevel } from './git.js';
+import { existsAtCommit, isOnRemote, modifiedVsHead, remoteUrls, resolveCommit, showPrefix } from './git.js';
 import { githubRemoteUrls, pickRemote } from './github.js';
 import { validateRelPath } from './paths.js';
 
@@ -36,8 +36,7 @@ export async function githubPermalink(input: PermalinkInput, req: PermalinkReque
   }
 
   // A files review root may sit below the git toplevel; GitHub paths start at the toplevel.
-  const prefix = relative(await toplevel(headRoot), headRoot).split(sep).join('/');
-  const gitPath = posix.join(prefix, req.path);
+  const gitPath = posix.join(await showPrefix(headRoot), req.path);
   const encodedPath = gitPath.split('/').map(encodeURIComponent).join('/');
   const range = req.startLine === req.endLine ? `L${req.startLine}` : `L${req.startLine}-L${req.endLine}`;
   const url = `https://github.com/${remote.owner}/${remote.repo}/blob/${oid}/${encodedPath}#${range}`;

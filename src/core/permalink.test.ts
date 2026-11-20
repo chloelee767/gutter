@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createCommentService } from './comments.js';
@@ -132,6 +132,23 @@ describe('permalink', () => {
     const id = await service.register(repo, LOCAL);
     expect((await rejection(service.permalink(id, { path: DOC, side: 'new', startLine: 3, endLine: 2 }))).code).toBe('INVALID');
     expect((await rejection(service.permalink(id, { path: DOC, side: 'new', startLine: 0, endLine: 1 }))).code).toBe('INVALID');
+  });
+});
+
+describe('permalink: range review', () => {
+  it('is exact when the gutter home path goes through a symlink', async () => {
+    mkdirSync(join(dir, 'real-home'));
+    symlinkSync(join(dir, 'real-home'), join(dir, 'link-home'));
+    const store = createStore({ home: join(dir, 'link-home') });
+    const linked = createReviewService({ store, comments: createCommentService(store), userHome: join(dir, 'user-home') });
+    writeFiles(repo, { [DOC]: 'one\nTWO\nthree\n' });
+    const second = commitAll(repo, 'second');
+    gitSync(repo, 'update-ref', 'refs/remotes/origin/main', second);
+    const id = await linked.register(repo, { kind: 'range', base: 'HEAD~1', head: 'HEAD', mergeBase: false });
+    expect(await linked.permalink(id, { path: DOC, side: 'new', startLine: 2, endLine: 2 })).toEqual({
+      url: `https://github.com/acme/widget/blob/${second}/docs/my%20file%20%231.md#L2`,
+      exact: true,
+    });
   });
 });
 
