@@ -5,6 +5,8 @@ import type {
   LspResponse,
   LspStatus,
   OpenedFile,
+  Permalink,
+  PermalinkRequest,
   ResolvedThread,
   ReviewSummary,
   ReviewView,
@@ -34,6 +36,8 @@ export const api = {
   saveFile: (id: string, path: string, content: string, baseHash: string) =>
     request<{ hash: string }>('PUT', `/api/reviews/${enc(id)}/file`, { path, content, baseHash }),
   allFiles: (id: string) => request<{ paths: string[] }>('GET', `/api/reviews/${enc(id)}/files/all`),
+  permalink: (id: string, r: PermalinkRequest) =>
+    request<Permalink>('GET', `/api/reviews/${enc(id)}/permalink?path=${enc(r.path)}&side=${r.side}&startLine=${r.startLine}&endLine=${r.endLine}`),
   tree: (id: string, dir: string) => request<TreeListing>('GET', `/api/reviews/${enc(id)}/tree?dir=${enc(dir)}`),
   /** URL of an image under the root (rendered markdown `<img>`). */
   assetUrl: (id: string, path: string) => `/api/reviews/${enc(id)}/asset?path=${enc(path)}`,

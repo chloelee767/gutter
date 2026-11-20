@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createLspHub } from '../lsp/hub.js';
 import { sha256Hex } from '../core/hash.js';
-import { initRepo, isolateGitConfig, tempDir, writeFiles } from '../core/test-repo.js';
-import type { FileDiff, OpenedFile, ResolvedThread, ReviewSummary, ReviewView, TreeListing } from '../shared/types.js';
+import { gitSync, initRepo, isolateGitConfig, tempDir, writeFiles } from '../core/test-repo.js';
+import type { FileDiff, OpenedFile, Permalink, ResolvedThread, ReviewSummary, ReviewView, TreeListing } from '../shared/types.js';
 import { startServer, type RunningServer } from './index.js';
 import { createCoreServices, type CoreServices } from './services.js';
 
@@ -188,6 +188,19 @@ describe('reviews API', () => {
     expect((await api('/api/reviews/0000000000000000')).status).toBe(404);
     expect((await api(`/api/reviews/${reviewId}/file?path=..%2Fx`)).status).toBe(400);
     expect((await api(`/api/reviews/${reviewId}/refresh`, { method: 'POST' })).status).toBe(200);
+  });
+
+  it('serves GitHub permalinks and refuses when there is no GitHub remote', async () => {
+    const link = (path: string) => `/api/reviews/${reviewId}/permalink?path=${path}&side=new&startLine=1&endLine=2`;
+    expect((await api(link('notes.txt'))).status).toBe(503);
+
+    gitSync(repo, 'remote', 'add', 'origin', 'git@github.com:acme/widget.git');
+    gitSync(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    const sha = gitSync(repo, 'rev-parse', 'HEAD');
+    expect(await json<Permalink>(link('notes.txt'))).toEqual({ url: `https://github.com/acme/widget/blob/${sha}/notes.txt#L1-L2`, exact: true });
+    expect(await json<Permalink>(link('main.go'))).toMatchObject({ exact: false, url: `https://github.com/acme/widget/blob/${sha}/main.go#L1-L2` });
+    expect((await api(`/api/reviews/${reviewId}/permalink?path=notes.txt&side=middle&startLine=1&endLine=2`)).status).toBe(400);
+    expect((await api(`/api/reviews/${reviewId}/permalink?path=notes.txt&side=new&startLine=x&endLine=2`)).status).toBe(400);
   });
 
   it('saves files with conflict detection', async () => {
