@@ -39,6 +39,7 @@
     pointer-events: auto;
     display: flex;
     align-items: flex-start;
+    flex-wrap: wrap;
     gap: 8px;
     max-width: 440px;
     padding: 7px 6px 7px 10px;
@@ -61,11 +62,13 @@
     color: var(--danger);
   }
   .msg {
-    flex: 1;
+    flex: 1 1 200px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
   .toast .btn {
+    order: 3;
+    flex-basis: 100%;
     height: auto;
     padding: 2px 8px;
     white-space: normal;

@@ -15,7 +15,7 @@ async function deliver(url: string, mode: PermalinkMode): Promise<void> {
   }
   try {
     await navigator.clipboard.writeText(url);
-    notify(`Copied permalink: ${url.length > 80 ? url.slice(0, 77) + '...' : url}`);
+    notify(`Copied permalink: ${url}`);
   } catch {
     notify('Clipboard not available', 'error');
   }
