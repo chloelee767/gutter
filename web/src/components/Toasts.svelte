@@ -8,6 +8,16 @@
     <div class="toast" class:error={toast.kind === 'error'}>
       <Icon name={toast.kind === 'error' ? 'alert' : 'info'} size={14} />
       <span class="msg">{toast.message}{toast.count > 1 ? ` (${toast.count})` : ''}</span>
+      {#if toast.action}
+        {@const action = toast.action}
+        <button
+          class="btn"
+          onclick={() => {
+            dismissToast(toast.id);
+            action.run();
+          }}>{action.label}</button
+        >
+      {/if}
       <button class="icon-btn close" onclick={() => dismissToast(toast.id)} aria-label="Dismiss"><Icon name="x" size={12} /></button>
     </div>
   {/each}
@@ -54,6 +64,12 @@
     flex: 1;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  .toast .btn {
+    height: auto;
+    padding: 2px 8px;
+    white-space: normal;
+    text-align: left;
   }
   .close {
     width: 18px;

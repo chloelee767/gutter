@@ -4,7 +4,7 @@
 
 import type { ResolvedThread, ReviewView, Side } from '../../../src/shared/types';
 import { api } from './api';
-import { pushToast } from './toasts.svelte';
+import { pushToast, type ToastAction } from './toasts.svelte';
 
 export type Location =
   | { kind: 'review-file'; path: string; side?: Side; line?: number; column?: number; threadId?: string }
@@ -127,6 +127,6 @@ export function openLocation(loc: Location): void {
 }
 
 /** Transient notice in the UI (toast). */
-export function notify(message: string, kind: 'info' | 'error' = 'info'): void {
-  pushToast(message, kind);
+export function notify(message: string, kind: 'info' | 'error' = 'info', action?: ToastAction): void {
+  pushToast(message, kind, action);
 }

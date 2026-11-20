@@ -8,6 +8,7 @@ import type { ResolvedThread } from '../../../../src/shared/types';
 import NewThreadComposer from '../../components/comments/NewThreadComposer.svelte';
 import ThreadGroup from '../../components/comments/ThreadGroup.svelte';
 import { getEntry } from '../models';
+import { permalinkAt, UNSAVED_PERMALINK_MESSAGE, type PermalinkMode } from '../permalink';
 import { settings } from '../settings.svelte';
 import { app, notify } from '../state.svelte';
 import './comments.css';
@@ -147,6 +148,7 @@ export class CommentsController implements CommentsAttachment {
         if (e.isFlush) this.refresh();
       }),
       this.addCommentAction(),
+      ...this.permalinkActions(),
       undoNativeScroll(editor.getDomNode()),
     );
   }
@@ -173,6 +175,30 @@ export class CommentsController implements CommentsAttachment {
         run();
       }
     });
+  }
+
+  /** "Open / Copy GitHub permalink" in the context menu and the palette (which runs these by id), for the selected lines. */
+  private permalinkActions(): monaco.IDisposable[] {
+    const standalone = this.editor as Partial<monaco.editor.IStandaloneCodeEditor>;
+    if (typeof standalone.addAction !== 'function') return [];
+    const make = (mode: PermalinkMode, label: string, order: number) =>
+      standalone.addAction!({
+        id: `gutter.permalink.${mode}`,
+        label,
+        contextMenuGroupId: '1_modification',
+        contextMenuOrder: order,
+        run: () => {
+          const sel = this.editor.getSelection();
+          if (!sel) return;
+          // The server only sees the file on disk.
+          if (this.opts.side === 'new' && this.opts.isDirty()) {
+            notify(UNSAVED_PERMALINK_MESSAGE, 'error');
+            return;
+          }
+          void permalinkAt({ path: this.opts.path, side: this.opts.side, ...selectionToLines(sel) }, mode);
+        },
+      });
+    return [make('open', 'Open GitHub Permalink', 1), make('copy', 'Copy GitHub Permalink', 2)];
   }
 
   /** Leaving a zone with the keyboard (Esc, resolve, delete). */

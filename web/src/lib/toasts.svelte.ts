@@ -5,6 +5,12 @@ export interface Toast {
   message: string;
   kind: 'info' | 'error';
   count: number;
+  action?: ToastAction;
+}
+
+export interface ToastAction {
+  label: string;
+  run(): void;
 }
 
 export const toasts = $state<Toast[]>([]);
@@ -21,15 +27,16 @@ function schedule(id: number, kind: Toast['kind']): void {
   );
 }
 
-export function pushToast(message: string, kind: Toast['kind'] = 'info'): void {
-  const existing = toasts.find((t) => t.message === message && t.kind === kind);
+export function pushToast(message: string, kind: Toast['kind'] = 'info', action?: ToastAction): void {
+  // An action toast is never merged: the button must belong to this call's closure.
+  const existing = action ? undefined : toasts.find((t) => t.message === message && t.kind === kind && !t.action);
   if (existing) {
     existing.count++;
     schedule(existing.id, kind);
     return;
   }
   const id = nextId++;
-  toasts.push({ id, message, kind, count: 1 });
+  toasts.push({ id, message, kind, count: 1, ...(action ? { action } : {}) });
   if (toasts.length > 5) dismissToast(toasts[0].id);
   schedule(id, kind);
 }

@@ -60,6 +60,8 @@ export function commands(): Command[] {
     { id: 'tab-comments', label: 'Show comments', run: () => showSidebarTab('comments') },
     { id: 'tab-overview', label: app.review?.pr ? 'Show PR description' : 'Show overview', run: () => showSidebarTab('overview') },
     { id: 'copy-path', label: 'Copy file path', run: copyCurrentPath },
+    { id: 'permalink-open', label: 'Open GitHub permalink for selection', run: () => runEditorAction('gutter.permalink.open', true) },
+    { id: 'permalink-copy', label: 'Copy GitHub permalink for selection', run: () => runEditorAction('gutter.permalink.copy', true) },
     { id: 'markdown-view', label: 'Toggle rendered markdown', keys: 'Mod+Shift+V', run: () => void editors.toggleMarkdownView() },
     { id: 'save', label: 'Save file', keys: 'Mod+S', vimKeys: ':w', run: () => void saveWithFeedback() },
     { id: 'help', label: 'Show keyboard shortcuts', keys: '?', run: () => (workspace.helpOpen = true) },
@@ -75,10 +77,15 @@ export function commands(): Command[] {
   return hasDiff(app.review) ? list : list.filter((c) => !DIFF_ONLY.has(c.id));
 }
 
-function runEditorAction(id: string): void {
+function runEditorAction(id: string, registered = false): void {
   const editor = editors.activeEditor();
   if (!editor) return;
   editor.focus();
+  // Actions added with addAction() are found by getAction(); built-in navigation is only a command.
+  if (registered) {
+    void editor.getAction(id)?.run();
+    return;
+  }
   // Most navigation commands are registered as commands, not editor actions (getAction() returns null).
   editor.trigger('palette', id, null);
 }
