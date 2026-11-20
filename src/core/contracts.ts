@@ -10,6 +10,8 @@ import type {
   LspResponse,
   LspStatus,
   OpenedFile,
+  Permalink,
+  PermalinkRequest,
   ResolvedThread,
   ReviewRecord,
   ReviewSummary,
@@ -87,6 +89,8 @@ export interface ReviewService {
   fileDiff(reviewId: string, path: string): Promise<FileDiff>;
   saveFile(reviewId: string, path: string, content: string, baseHash: string): Promise<{ hash: string }>;
   allFiles(reviewId: string): Promise<string[]>;
+  /** GitHub permalink for a line range; `exact` is false when the lines on GitHub may differ from what the user sees. */
+  permalink(reviewId: string, req: PermalinkRequest): Promise<Permalink>;
   /** One directory of the head root (`dir` root-relative, '' for the root), see design 4.4. */
   listTree(reviewId: string, dir: string): Promise<TreeListing>;
   /** Read any allowed file (see DESIGN §2 Security). `extraAllowed` = LSP-returned paths. */
