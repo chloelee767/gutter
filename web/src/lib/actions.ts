@@ -4,6 +4,7 @@ import { api } from './api';
 import { editors } from './editors.svelte';
 import { adjacentCommentedFile, commentedFiles, hasDiff, NO_DIFF_NOTICE, viewedEnabled } from './features';
 import { adjacentFile, findEntry, setViewed } from './files';
+import { flow, flowEnabled, inStream, revealInStream, scrollToFile, streamAvailable } from './flow.svelte';
 import { back, forward, navigate } from './navigation';
 import { monaco } from './monaco';
 import { applyEditability } from './models';
@@ -13,6 +14,7 @@ import { app, applyReview, notify } from './state.svelte';
 import { workspace } from './workspace.svelte';
 
 export function openFile(path: string, opts: { focusEditor?: boolean } = {}): void {
+  if (revealInStream({ kind: 'review-file', path })) return;
   const shown = navigate({ kind: 'review-file', path });
   if (!opts.focusEditor) return;
   const navigations = editors.navigationCount();
@@ -186,12 +188,42 @@ export function toggleSidebar(): void {
 }
 
 export function showSidebarTab(tab: SidebarTab): void {
+  if (flowEnabled() && tab === 'comments') {
+    flow.commentsOpen = true;
+    return;
+  }
   updateSettings({ sidebarTab: tab, sidebarCollapsed: false });
 }
 
 export function focusFileTree(): void {
   showSidebarTab('files');
   workspace.treeFocusPending = true;
+}
+
+/** Flow layout: from the stream into the single-file view at the stream's file, and back to that file's card. */
+export function toggleFlowMode(): void {
+  if (!streamAvailable()) return;
+  if (inStream()) {
+    const path = flow.current ?? workspace.currentPath;
+    if (path) void navigate({ kind: 'review-file', path });
+    else flow.mode = 'focus';
+    return;
+  }
+  showStream();
+}
+
+export function showStream(): void {
+  if (!streamAvailable()) return;
+  const path = workspace.currentPath;
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  flow.mode = 'stream';
+  if (path && path !== flow.current) scrollToFile(path);
+}
+
+export function setUiLayout(ui: 'flow' | 'classic'): void {
+  updateSettings({ ui });
+  // The two shells mount the editors differently: start clean.
+  window.location.reload();
 }
 
 export function openPalette(initial = ''): void {

@@ -18,7 +18,7 @@
   import { formatPathLabel, labelPath } from '../lib/paths';
   import { formatKeys } from '../lib/shortcuts';
   import { settings } from '../lib/settings.svelte';
-  import { app } from '../lib/state.svelte';
+  import { app, openLocation } from '../lib/state.svelte';
   import { pushToast } from '../lib/toasts.svelte';
   import { parseLineQuery } from '../lib/vim/ex';
   import { allFiles, workspace } from '../lib/workspace.svelte';
@@ -162,7 +162,7 @@
     const review = app.review!;
     switch (item.kind) {
       case 'file':
-        if (item.entry || !hasDiff(review)) navigate({ kind: 'review-file', path: item.path });
+        if (item.entry || !hasDiff(review)) openLocation({ kind: 'review-file', path: item.path });
         else navigate({ kind: 'file', absPath: `${review.headRoot.replace(/\/$/, '')}/${item.path}` });
         break;
       case 'command':

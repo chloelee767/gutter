@@ -206,12 +206,25 @@ export function dropIfIdle(uri: monaco.Uri): boolean {
   return true;
 }
 
+const alwaysReadOnly = new WeakMap<monaco.editor.ICodeEditor, string>();
+
+/** Editors that never take edits whatever their model allows (all-files view, reference previews). */
+export function forceReadOnly(editor: monaco.editor.ICodeEditor, message: string): void {
+  alwaysReadOnly.set(editor, message);
+  applyEditability(editor);
+}
+
 const NORMAL_MODE_MESSAGE = 'NORMAL mode -- press i to edit';
 const PEEK_READ_ONLY_MESSAGE = 'Read-only preview while vim keys are on -- open the file to edit';
 
 // Every editor showing one of our models follows the model's editability -- including Monaco's peek
 // previews, which would otherwise let you type into GOROOT or a read-only PR checkout.
 export function applyEditability(editor: monaco.editor.ICodeEditor): void {
+  const forced = alwaysReadOnly.get(editor);
+  if (forced !== undefined) {
+    editor.updateOptions({ readOnly: true, readOnlyMessage: { value: forced }, cursorStyle: 'line' });
+    return;
+  }
   const model = editor.getModel();
   if (!model) return;
   const entry = getEntry(model.uri);

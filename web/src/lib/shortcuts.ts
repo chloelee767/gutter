@@ -4,10 +4,15 @@ import {
   forward,
   nextFile,
   openPalette,
+  toggleFlowMode,
   toggleSidebar,
   toggleViewedAndAdvance,
 } from './actions';
 import { editors } from './editors.svelte';
+import { inStream } from './flow.svelte';
+import { handleStreamKey } from './flowkeys';
+import { focusedCodeEditor, locations, showLocations } from './locations.svelte';
+import { handlePeekKey } from './peekkeys';
 import { IS_MAC } from './shortcuthelp';
 import { handleVimKey, handleVimSearchKey, handleVimTreeFilterKey, installVim } from './vim/dispatch';
 import { workspace } from './workspace.svelte';
@@ -38,7 +43,7 @@ function isAnyTextInput(target: EventTarget | null): boolean {
 }
 
 function anyOverlayOpen(): boolean {
-  return workspace.paletteOpen || workspace.helpOpen || workspace.conflict !== null;
+  return workspace.paletteOpen || workspace.helpOpen || workspace.conflict !== null || locations.open;
 }
 
 /** Physical key (layout- and Option-independent: macOS Alt+J types "∆"); falls back to `key` when code is unset. */
@@ -66,9 +71,18 @@ function handle(e: KeyboardEvent, onSave: () => void): boolean {
   if (anyOverlayOpen()) return false;
   if (handleVimSearchKey(e) || handleVimTreeFilterKey(e)) return true;
   if (foreign) return false;
+  if (handlePeekKey(e)) return true;
+  const stream = inStream();
+
+  if (code === 'F12' && !e.altKey && (e.shiftKey || mod)) {
+    const editor = focusedCodeEditor();
+    if (!editor) return false;
+    void showLocations(e.shiftKey ? 'references' : 'implementations', editor);
+    return true;
+  }
 
   // Only for a markdown file that can switch: elsewhere the key stays the browser's paste-as-plain-text.
-  if (mod && e.shiftKey && !e.altKey && code === 'KeyV' && editors.canToggleMarkdownView()) {
+  if (!stream && mod && e.shiftKey && !e.altKey && code === 'KeyV' && editors.canToggleMarkdownView()) {
     void editors.toggleMarkdownView();
     return true;
   }
@@ -86,6 +100,10 @@ function handle(e: KeyboardEvent, onSave: () => void): boolean {
       void toggleViewedAndAdvance();
       return true;
     }
+    if (code === 'KeyA') {
+      toggleFlowMode();
+      return true;
+    }
   }
   if (mod && !e.altKey && !e.shiftKey && code === 'KeyB') {
     toggleSidebar();
@@ -101,13 +119,16 @@ function handle(e: KeyboardEvent, onSave: () => void): boolean {
     openPalette(':');
     return true;
   }
-  if (code === 'F7' && !mod && !e.altKey) {
+  if (!stream && code === 'F7' && !mod && !e.altKey) {
     return editors.goToChange(e.shiftKey ? 'previous' : 'next');
   }
   if (e.key === '?' && !mod && !e.altKey && !isAnyTextInput(e.target)) {
     workspace.helpOpen = true;
     return true;
   }
+  // The stream has no cursor: vim's editor keys would act on the single-file editor hidden behind it.
+  if (stream && handleStreamKey(e)) return true;
+  if (stream && !(e.target instanceof Element && e.target.closest('[data-vim-pane]'))) return false;
   return handleVimKey(e);
 }
 

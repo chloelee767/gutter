@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { back, copyText, forward, nextFile } from '../lib/actions';
+  import { back, copyText, forward, nextFile, showStream } from '../lib/actions';
+  import { streamAvailable } from '../lib/flow.svelte';
   import { editors } from '../lib/editors.svelte';
   import { hasDiff } from '../lib/features';
   import { findEntry, setViewed } from '../lib/files';
@@ -67,6 +68,9 @@
 <section class="main">
   {#if view.kind !== 'empty'}
     <div class="header">
+      {#if streamAvailable()}
+        <button class="all-files" onclick={showStream} title={`Back to all files (${formatKeys('Alt+A')})`}><Icon name="back" size={14} />All files</button>
+      {/if}
       <div class="nav">
         <button class="icon-btn" onclick={back} disabled={!workspace.canBack} title={`Back (${formatKeys('Ctrl+-')})`} aria-label="Back"><Icon name="back" /></button>
         <button class="icon-btn" onclick={forward} disabled={!workspace.canForward} title={`Forward (${formatKeys('Ctrl+Shift+-')})`} aria-label="Forward"><Icon name="forward" /></button>
@@ -206,6 +210,23 @@
   .nav {
     display: flex;
     gap: 0;
+  }
+  .all-files {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 24px;
+    padding: 0 9px 0 5px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: var(--fs-small);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .all-files:hover {
+    filter: brightness(0.95);
   }
   .status {
     font-family: var(--font-mono);

@@ -30,6 +30,18 @@ export interface ShortcutGroup {
 
 export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
+    title: 'All files (new layout)',
+    items: [
+      { keys: ['Alt+A'], label: 'Switch between all files and single file' },
+      { keys: ['j', 'k'], label: 'Scroll' },
+      { keys: ['d', 'u'], label: 'Scroll half a page' },
+      { keys: ['J', 'K'], label: 'Next / previous file' },
+      { keys: ['v'], label: 'Toggle viewed (and go to next unviewed file)' },
+      { keys: ['x'], label: 'Collapse / expand the file' },
+      { keys: ['o', 'Enter'], label: 'Open the file on its own' },
+    ],
+  },
+  {
     title: 'Files',
     items: [
       { keys: ['Mod+P', 'Mod+K'], label: 'Go to file / command palette' },
@@ -46,8 +58,8 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: ['F12', 'Mod+Click'], label: 'Go to definition' },
       { keys: ['Alt+F12'], label: 'Peek definition' },
-      { keys: ['Shift+F12'], label: 'Peek references' },
-      { keys: ['Mod+F12'], label: 'Go to implementations' },
+      { keys: ['Shift+F12'], label: 'Find references (list with preview)' },
+      { keys: ['Mod+F12'], label: 'Find implementations' },
       { keys: ['Mod+Shift+O'], label: 'Go to symbol in file (outline)' },
       { keys: ['Mod+P then @'], label: 'Symbols in file (palette)' },
       { keys: ['Mod+P then #'], label: 'Workspace symbols' },

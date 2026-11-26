@@ -303,7 +303,7 @@ export async function ensureModels(uris: monaco.Uri[], token: CancellationToken 
 
 type MonacoDefinition = monaco.languages.Location[] | monaco.languages.LocationLink[];
 
-async function toMonacoLocations(result: unknown, t: Target, token: CancellationToken): Promise<MonacoDefinition | null> {
+async function toMonacoLocations(result: unknown, t: Target, token: CancellationToken | null): Promise<MonacoDefinition | null> {
   if (!result) return null;
   const items = (Array.isArray(result) ? result : [result]) as (LspLocation | LspLocationLink)[];
   if (items.length === 0) return [];
@@ -519,6 +519,29 @@ export function lspDidClose(uri: string): void {
   void sendSync(uri, 'gutter/didClose', { uri });
 }
 
+// ---------- locations ----------
+
+const locationProvider = (method: string) => ({
+  async provide(model: ITextModel, position: monaco.IPosition, token: CancellationToken | null, extra?: object) {
+    const t = resolveTarget(model, position, true);
+    if (!t) return null;
+    const result = await call<unknown>(method, { ...positionParams(t), ...extra }, token, { explicit: true, languageId: model.getLanguageId() });
+    return toMonacoLocations(result, t, token);
+  },
+});
+
+export type LocationQuery = 'references' | 'implementations';
+
+/** References / implementations of the symbol at `position` (the locations picker); null when the server gave no answer. */
+export async function findLocations(query: LocationQuery, model: ITextModel, position: monaco.IPosition): Promise<monaco.languages.Location[] | null> {
+  const found =
+    query === 'references'
+      ? await locationProvider('textDocument/references').provide(model, position, null, { context: { includeDeclaration: true } })
+      : await locationProvider('textDocument/implementation').provide(model, position, null);
+  if (!found) return null;
+  return found.map((l) => ({ uri: l.uri, range: (l as monaco.languages.LocationLink).targetSelectionRange ?? l.range }));
+}
+
 // ---------- registration ----------
 
 let registered = false;
@@ -541,15 +564,6 @@ export function registerLspProviders(): void {
       if (contents.length === 0) return null;
       const range = hover.range ? t.back(toRange(hover.range)) : null;
       return range ? { contents, range } : { contents };
-    },
-  });
-
-  const locationProvider = (method: string) => ({
-    async provide(model: ITextModel, position: monaco.Position, token: CancellationToken, extra?: object) {
-      const t = resolveTarget(model, position, true);
-      if (!t) return null;
-      const result = await call<unknown>(method, { ...positionParams(t), ...extra }, token, { explicit: true, languageId: langOf(model) });
-      return toMonacoLocations(result, t, token);
     },
   });
 

@@ -13,6 +13,7 @@ import { workspace } from './workspace.svelte';
 import { api } from './api';
 import { hasDiff, readmeOf } from './features';
 import { findEntry, firstFile } from './files';
+import { flow, inStream, revealInStream, streamAvailable } from './flow.svelte';
 
 interface Entry {
   loc: Location;
@@ -33,6 +34,15 @@ let pendingReplace: { entryId: number; loc: Location } | null = null;
 let replaceTimer: ReturnType<typeof setTimeout> | undefined;
 /** A refused push left the shown file without an entry: the current entry is still the file before it. */
 let shownWithoutEntry = false;
+/** Entries that were current while the stream was on screen: going back to one shows the stream again, as it was left. */
+const streamEntries = new Set<number>();
+
+/** A jump out of the stream (definition, reference, a file outside the diff) continues in the single-file view. */
+function leaveStream(): void {
+  if (!inStream()) return;
+  if (history.current) streamEntries.add(history.current.id);
+  flow.mode = 'focus';
+}
 
 function persist(): void {
   try {
@@ -165,6 +175,7 @@ function sameFile(a: Location, b: Location): boolean {
 
 /** Resolves when the editor shows `loc` (or a newer navigation superseded it). */
 export function navigate(loc: Location): Promise<void> {
+  leaveStream();
   const current = history.current;
   if (current && !loc.line && !(loc.kind === 'review-file' && loc.threadId) && sameFile(current.value.loc, loc)) {
     // Re-selecting the open file (tree click, palette) is not a jump: no new history entry.
@@ -206,6 +217,13 @@ function onPopState(e: PopStateEvent): void {
   rememberCurrent();
   const entry = state?.session === SESSION && state.gutterNav ? history.goTo(state.gutterNav) : null;
   syncFlags();
+  if (entry && streamAvailable()) {
+    if (streamEntries.has(entry.id)) {
+      flow.mode = 'stream';
+      return;
+    }
+    flow.mode = 'focus';
+  }
   if (entry) {
     void editors.show(entry.value.loc, { viewState: entry.value.viewState });
     return;
@@ -282,7 +300,10 @@ let installed = false;
 
 /** Wire navigation for the review page; opens the location in the hash (or the first file). */
 export function initNavigation(): () => void {
-  setNavigator(navigate);
+  // Picking a file, line or thread (tree, comments list, palette) stays in the stream while it is on screen.
+  setNavigator((loc) => {
+    if (!revealInStream(loc)) void navigate(loc);
+  });
   window.addEventListener('popstate', onPopState);
   window.addEventListener('mouseup', onMouseUp, true);
   const opener = installed

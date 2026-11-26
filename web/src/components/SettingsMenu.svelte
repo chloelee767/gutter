@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { changeFontSize, toggleDiffMode, toggleSetting, toggleVimKeys } from '../lib/actions';
+  import { changeFontSize, refresh, setUiLayout, toggleDiffMode, toggleSetting, toggleVimKeys } from '../lib/actions';
   import { hasDiff } from '../lib/features';
   import { clickOutside } from '../lib/outside';
   import { settings } from '../lib/settings.svelte';
@@ -54,6 +54,19 @@
         <span class="mono size">{settings.fontSize}</span>
         <button class="icon-btn small" onclick={() => changeFontSize(1)} aria-label="Larger">+</button>
       </div>
+      <div class="sep"></div>
+      <button class="row" role="menuitem" onclick={() => ((open = false), void refresh())}>
+        <span class="check"><Icon name="refresh" size={13} /></span>
+        {app.review?.target.kind === 'pr' ? 'Refresh (fetch the PR again)' : 'Refresh'}
+      </button>
+      <button class="row" role="menuitem" onclick={() => ((open = false), (workspace.helpOpen = true))}>
+        <span class="check"><Icon name="keyboard" size={13} /></span>
+        Keyboard shortcuts
+      </button>
+      <button class="row" role="menuitem" onclick={() => setUiLayout(settings.ui === 'flow' ? 'classic' : 'flow')}>
+        <span class="check"><Icon name="rows" size={13} /></span>
+        {settings.ui === 'flow' ? 'Switch to the classic layout' : 'Switch to the new layout'}
+      </button>
     </div>
   {/if}
 </div>

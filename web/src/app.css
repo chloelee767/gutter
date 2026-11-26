@@ -355,3 +355,30 @@ kbd {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* Flow layout: cards on a canvas. */
+:root {
+  --canvas: #eff0f3;
+  --card-border: #dfe1e6;
+  --card-radius: 10px;
+  --card-shadow: 0 1px 2px rgba(15, 20, 30, 0.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #111214;
+    --card-border: #2a2c31;
+    --card-shadow: none;
+  }
+}
+:root.flow body {
+  background: var(--canvas);
+}
+
+/* Locations picker preview */
+.gutter-loc-line {
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+.gutter-loc-match {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--warn) 42%, transparent);
+}

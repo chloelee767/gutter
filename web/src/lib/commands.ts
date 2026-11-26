@@ -8,14 +8,18 @@ import {
   nextUnviewedFile,
   refresh,
   saveWithFeedback,
+  setUiLayout,
   showSidebarTab,
   toggleDiffMode,
+  toggleFlowMode,
   toggleSetting,
   toggleSidebar,
   toggleVimKeys,
   toggleViewedAndAdvance,
 } from './actions';
 import { editors } from './editors.svelte';
+import { showLocations } from './locations.svelte';
+import type { LocationQuery } from './lsp';
 import { hasDiff } from './features';
 import { settings } from './settings.svelte';
 import { IS_MAC } from './shortcuts';
@@ -56,6 +60,8 @@ export function commands(): Command[] {
     { id: 'back', label: 'Navigate back', keys: 'Ctrl+-', vimKeys: '<C-o>', run: back },
     { id: 'forward', label: 'Navigate forward', keys: 'Ctrl+Shift+-', vimKeys: IS_MAC ? '<C-i>' : undefined, run: forward },
     { id: 'sidebar', label: 'Toggle sidebar', keys: 'Mod+B', run: toggleSidebar },
+    { id: 'flow-mode', label: 'Switch between all files and single file', keys: 'Alt+A', run: toggleFlowMode },
+    { id: 'ui-layout', label: settings.ui === 'flow' ? 'Use the classic layout' : 'Use the new layout', run: () => setUiLayout(settings.ui === 'flow' ? 'classic' : 'flow') },
     { id: 'tab-files', label: 'Show files', run: () => showSidebarTab('files') },
     { id: 'tab-comments', label: 'Show comments', run: () => showSidebarTab('comments') },
     { id: 'tab-overview', label: app.review?.pr ? 'Show PR description' : 'Show overview', run: () => showSidebarTab('overview') },
@@ -66,8 +72,8 @@ export function commands(): Command[] {
     { id: 'save', label: 'Save file', keys: 'Mod+S', vimKeys: ':w', run: () => void saveWithFeedback() },
     { id: 'help', label: 'Show keyboard shortcuts', keys: '?', run: () => (workspace.helpOpen = true) },
     { id: 'outline', label: 'Go to symbol in editor (outline)', keys: 'Mod+Shift+O', run: () => runEditorAction('editor.action.quickOutline') },
-    { id: 'references', label: 'Find all references at cursor', keys: 'Shift+F12', vimKeys: 'gr', run: () => runEditorAction('editor.action.referenceSearch.trigger') },
-    { id: 'implementations', label: 'Go to implementations at cursor', keys: 'Mod+F12', vimKeys: 'gi', run: () => runEditorAction('editor.action.goToImplementation') },
+    { id: 'references', label: 'Find all references at cursor', keys: 'Shift+F12', vimKeys: 'gr', run: () => runLocations('references') },
+    { id: 'implementations', label: 'Go to implementations at cursor', keys: 'Mod+F12', vimKeys: 'gi', run: () => runLocations('implementations') },
     { id: 'type-definition', label: 'Go to type definition at cursor', vimKeys: 'gy', run: () => runEditorAction('editor.action.goToTypeDefinition') },
   ];
   if (app.review?.pr) {
@@ -75,6 +81,11 @@ export function commands(): Command[] {
     list.push({ id: 'github', label: 'Open PR on GitHub', run: () => window.open(url, '_blank', 'noopener') });
   }
   return hasDiff(app.review) ? list : list.filter((c) => !DIFF_ONLY.has(c.id));
+}
+
+function runLocations(query: LocationQuery): void {
+  const editor = editors.activeEditor();
+  if (editor) void showLocations(query, editor);
 }
 
 function runEditorAction(id: string, registered = false): void {

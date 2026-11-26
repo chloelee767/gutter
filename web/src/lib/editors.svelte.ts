@@ -6,6 +6,7 @@ import { api, ApiRequestError } from './api';
 import { attachComments, type AttachOptions, type CommentsAttachment } from './comments';
 import { hasDiff } from './features';
 import { findEntry } from './files';
+import { inStream } from './flow.svelte';
 import { linkBaseModel, lspDidClose, lspDidSave, scheduleDidChange } from './lsp';
 import { oldLineToModifiedAnchor } from './linemap';
 import { isMarkdownPath, type RenderedDocHandle } from './rendered';
@@ -244,6 +245,7 @@ class EditorController {
   }
 
   focus(): void {
+    if (inStream()) return;
     if (this.shown?.rendered) this.renderedDoc?.focus();
     else this.activeEditor()?.focus();
   }
@@ -811,7 +813,7 @@ class EditorController {
         if (attempt < 10) setTimeout(() => tryReveal(attempt + 1), 50);
       };
       tryReveal(0);
-    } else if (!opts.reload && this.focusInMainArea() && !editor.hasTextFocus()) {
+    } else if (!opts.reload && !inStream() && this.focusInMainArea() && !editor.hasTextFocus()) {
       // Also from the other host: switching between the diff and the single editor hides the focused one.
       editor.focus();
     }
@@ -892,7 +894,7 @@ class EditorController {
     else doc.setScrollTop(remembered ?? 0);
     const threadId = (loc.kind === 'review-file' ? loc.threadId : undefined) ?? opts.threadId;
     if (threadId) doc.revealThread(threadId);
-    else if (!opts.reload && this.focusInMainArea()) doc.focus();
+    else if (!opts.reload && !inStream() && this.focusInMainArea()) doc.focus();
   }
 
   /** A markdown file is shown that can switch between rendered and source. */
