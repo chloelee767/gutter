@@ -184,8 +184,12 @@
   background: none;
   box-shadow: inset 2px 0 0 color-mix(in srgb, var(--text-faint) 45%, transparent);
 }
-.monaco-editor .gutter-c-pending {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+/* Diff line backgrounds (opaque in the light theme) are later siblings in the same overlay and would paint over
+   this tint; z-index lifts it above them. */
+.monaco-editor .gutter-c-pending,
+.monaco-editor .gutter-c-pending-margin {
+  z-index: 1;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 .monaco-editor .gutter-c-chars {
   background: color-mix(in srgb, var(--accent) 22%, transparent);

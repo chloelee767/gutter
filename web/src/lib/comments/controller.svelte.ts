@@ -778,7 +778,7 @@ export class CommentsController implements CommentsAttachment {
     this.pending.set([
       {
         range: new monaco.Range(range.startLine, 1, range.endLine, 1),
-        options: { isWholeLine: true, className: 'gutter-c-pending' },
+        options: { isWholeLine: true, className: 'gutter-c-pending', marginClassName: 'gutter-c-pending-margin' },
       },
     ]);
   }
