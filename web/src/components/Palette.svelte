@@ -7,6 +7,7 @@
   import { saveWithFeedback } from '../lib/actions';
   import { commands, type Command } from '../lib/commands';
   import { editors } from '../lib/editors.svelte';
+  import { inStream } from '../lib/flow.svelte';
   import { hasDiff } from '../lib/features';
   import { ensureAllFiles } from '../lib/files';
   import { statusLetter } from '../lib/format';
@@ -173,7 +174,7 @@
         const uri = model?.uri;
         // vim: `:N` lands like `NG`, on the first non-blank.
         const column = item.column ?? (settings.vimKeys && model ? model.getLineFirstNonWhitespaceColumn(Math.min(item.line, model.getLineCount())) || 1 : 1);
-        if (uri && uri.scheme === 'file') navigateToUri(uri, { lineNumber: item.line, column });
+        if (uri && uri.scheme === 'file' && !inStream()) navigateToUri(uri, { lineNumber: item.line, column });
         else void jump(() => editors.revealLine(item.line));
         break;
       }

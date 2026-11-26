@@ -14,7 +14,8 @@ import { handleStreamKey } from './flowkeys';
 import { focusedCodeEditor, locations, showLocations } from './locations.svelte';
 import { handlePeekKey } from './peekkeys';
 import { IS_MAC } from './shortcuthelp';
-import { handleVimKey, handleVimSearchKey, handleVimTreeFilterKey, installVim } from './vim/dispatch';
+import { settings } from './settings.svelte';
+import { handleVimKey, handleVimSearchKey, handleVimTreeFilterKey, installVim, streamHasVimTarget } from './vim/dispatch';
 import { workspace } from './workspace.svelte';
 
 export { formatKeys, IS_MAC, SHORTCUT_GROUPS, shortcutGroups, type ShortcutGroup, type ShortcutInfo } from './shortcuthelp';
@@ -119,16 +120,14 @@ function handle(e: KeyboardEvent, onSave: () => void): boolean {
     openPalette(':');
     return true;
   }
-  if (!stream && code === 'F7' && !mod && !e.altKey) {
+  if (code === 'F7' && !mod && !e.altKey) {
     return editors.goToChange(e.shiftKey ? 'previous' : 'next');
   }
   if (e.key === '?' && !mod && !e.altKey && !isAnyTextInput(e.target)) {
     workspace.helpOpen = true;
     return true;
   }
-  // The stream has no cursor: vim's editor keys would act on the single-file editor hidden behind it.
-  if (stream && handleStreamKey(e)) return true;
-  if (stream && !(e.target instanceof Element && e.target.closest('[data-vim-pane]'))) return false;
+  if (stream && !(settings.vimKeys && streamHasVimTarget(e)) && handleStreamKey(e)) return true;
   return handleVimKey(e);
 }
 

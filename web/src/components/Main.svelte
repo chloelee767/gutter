@@ -109,6 +109,9 @@
       <span class="spacer"></span>
 
       {#if workspace.saving}<span class="faint small">Saving…</span>{/if}
+      {#if view.kind === 'diff' && settings.hideUnchanged}
+        <button class="icon-btn" onclick={() => editors.collapseUnchanged('all')} title="Collapse the unchanged lines again (zM; zc at the cursor)" aria-label="Collapse unchanged lines"><Icon name="fold" /></button>
+      {/if}
       {#if entry}
         <label class="viewed" title={`Mark as viewed (${formatKeys('Alt+V')} marks and goes to the next unviewed file)`}>
           <input type="checkbox" checked={entry.viewed} onchange={(e) => setViewed(entry, (e.currentTarget as HTMLInputElement).checked)} />

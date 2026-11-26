@@ -10,7 +10,7 @@ export type VimCommand =
   | 'lineStart' | 'lineFirstNonBlank' | 'lineEnd' | 'paragraphPrev' | 'paragraphNext' | 'firstLine' | 'lastLine'
   | 'halfPageDown' | 'halfPageUp' | 'pageDown' | 'pageUp' | 'scrollLineDown' | 'scrollLineUp'
   | 'viewportTop' | 'viewportMiddle' | 'viewportBottom' | 'scrollCenter' | 'scrollTop' | 'scrollBottom'
-  | 'showUnchanged' | 'hideUnchanged'
+  | 'showUnchanged' | 'hideUnchanged' | 'collapseUnchanged' | 'toggleFile' | 'switchView'
   | 'find' | 'findNext' | 'findPrev' | 'wordUnderCursorNext' | 'wordUnderCursorPrev' | 'exLine'
   | 'nextHunk' | 'prevHunk' | 'nextFile' | 'prevFile' | 'nextUnviewed' | 'prevUnviewed'
   | 'markViewed' | 'markUnviewed' | 'nextThread' | 'prevThread' | 'comment'
@@ -77,6 +77,9 @@ export const KEYMAP: readonly KeyBinding[] = [
   bind('zb', 'scrollBottom', NV),
   bind('zR', 'showUnchanged', N),
   bind('zM', 'hideUnchanged', N),
+  bind('zc', 'collapseUnchanged', N),
+  bind('za', 'toggleFile', N),
+  bind('gf', 'switchView', N),
   bind('/', 'find', N),
   bind('n', 'findNext', N, { repeat: true }),
   bind('N', 'findPrev', N, { repeat: true }),

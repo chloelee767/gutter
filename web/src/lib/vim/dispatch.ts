@@ -1,8 +1,9 @@
 // Vim key routing: resolves the context a key belongs to, feeds the key sequence, runs or routes the command,
 // and installs the listeners vim needs outside handle(): Esc after Monaco, focus rules, selection -> VISUAL.
-import { back, forward, markUnviewed, openPalette, setHideUnchanged } from '../actions';
+import { back, forward, markUnviewed, openPalette, setHideUnchanged, toggleFlowMode } from '../actions';
 import { editors } from '../editors.svelte';
 import { hasDiff, NO_DIFF_NOTICE } from '../features';
+import { activateCard, activeSurface, adjacentCard, cardFor, inStream, scrollStreamBy, settleStreamCursor, streamFile, streamScroller } from '../flow.svelte';
 import { monaco } from '../monaco';
 import { settings } from '../settings.svelte';
 import { app } from '../state.svelte';
@@ -108,6 +109,7 @@ function publishPending(target: KeyTarget): void {
  * the caller makes it NORMAL first, so nothing is ever typed into a file that is not on screen.
  */
 function resolveTarget(e: KeyboardEvent): { target: KeyTarget | null; hiddenFocus: boolean } {
+  if (inStream()) return { target: resolveStreamTarget(e), hiddenFocus: false };
   const focused = editors.focusedEditor();
   const shown = !!focused && editors.isShown(focused);
   if (focused && shown && isVimEditor(focused)) {
@@ -123,6 +125,73 @@ function resolveTarget(e: KeyboardEvent): { target: KeyTarget | null; hiddenFocu
     return { target: { context: 'normal', editor: EDITOR_VIEWS.has(kind) ? editors.activeEditor() : null, focused: false }, hiddenFocus };
   }
   return { target: null, hiddenFocus };
+}
+
+/**
+ * The stream: the card editor with the keyboard, else (focus on the page or on a card's header) the code on screen,
+ * with the cursor brought into the window first. Keys that press a focused control stay the control's.
+ */
+function resolveStreamTarget(e: KeyboardEvent): KeyTarget | null {
+  const focused = editors.focusedEditor();
+  if (focused && isVimEditor(focused)) {
+    return vim.mode === 'insert' ? null : { context: vim.mode === 'normal' ? 'normal' : 'visual', editor: focused, focused: true };
+  }
+  const el = e.target instanceof Element ? e.target : null;
+  if (el?.closest(TREE_PANE_SELECTOR)) return { context: 'tree', editor: null, focused: false };
+  const onPage = e.target === document.body || (!!el?.closest('[data-flow-stream]') && !el.closest('.monaco-editor'));
+  if (!onPage) return null;
+  if (e.key === ' ' && el?.closest('button, a, summary, label, input')) return null;
+  return { context: 'normal', editor: settleStreamCursor(), focused: false };
+}
+
+/** Whether vim has code to act on in the stream (shortcuts.ts falls back to the plain stream keys otherwise). */
+export function streamHasVimTarget(e: KeyboardEvent): boolean {
+  const target = resolveStreamTarget(e);
+  return !!target && (target.context === 'tree' || !!target.editor);
+}
+
+const lineHeightOf = (editor: ICodeEditor) => editor.getOption(monaco.editor.EditorOption.lineHeight);
+
+/**
+ * The stream scrolls as one page: scroll commands move it (the cursor follows into whichever file is on screen),
+ * `zz zt zb` place the cursor line in the window, and `j` / `k` at the end of a file continue in the next one.
+ * true = handled.
+ */
+async function routeInStream(command: VimCommand, count: number | null, target: KeyTarget): Promise<boolean> {
+  const n = count ?? 1;
+  const editor = target.editor;
+  const page = streamScroller()?.clientHeight ?? 600;
+  const scrolls: Partial<Record<VimCommand, number>> = {
+    halfPageDown: page / 2,
+    halfPageUp: -page / 2,
+    pageDown: page * 0.9,
+    pageUp: -page * 0.9,
+    scrollLineDown: editor ? lineHeightOf(editor) : 20,
+    scrollLineUp: editor ? -lineHeightOf(editor) : -20,
+  };
+  const delta = scrolls[command];
+  if (delta !== undefined && target.context === 'normal') {
+    scrollStreamBy(Math.round(delta * n));
+    requestAnimationFrame(() => settleStreamCursor()?.focus());
+    return true;
+  }
+  const surface = activeSurface();
+  const line = editor?.getPosition()?.lineNumber;
+  if (editor && surface && line && (command === 'scrollCenter' || command === 'scrollTop' || command === 'scrollBottom')) {
+    surface.showLines(editor, line, line, command === 'scrollCenter' ? 'center' : command === 'scrollTop' ? 'top' : 'bottom');
+    return true;
+  }
+  if (editor && surface && (command === 'down' || command === 'up') && target.context === 'normal') {
+    const before = editor.getPosition();
+    await runInEditor(command, count, target);
+    const after = editor.getPosition();
+    if (!before || !after || !before.equals(after)) return true;
+    const next = adjacentCard(surface.path, command === 'down' ? 1 : -1);
+    if (!next || !(await activateCard(next))) return true;
+    cardFor(next)?.placeCursorAtEdge(command === 'down' ? 'first' : 'last');
+    return true;
+  }
+  return false;
 }
 
 function blockedFeedback(result: Extract<FeedResult, { kind: 'hint' | 'swallow' }>, target: KeyTarget): void {
@@ -160,6 +229,7 @@ async function runInEditor(command: VimCommand, count: number | null, target: Ke
 /** Commands not listed here run in the editor. */
 async function route(command: VimCommand, count: number | null, target: KeyTarget): Promise<void> {
   const n = count ?? 1;
+  if (inStream() && (await routeInStream(command, count, target))) return;
   const rendered = editors.renderedView();
   if (rendered && isRenderedScroll(command)) {
     rendered.scroll(command, count);
@@ -183,6 +253,17 @@ async function route(command: VimCommand, count: number | null, target: KeyTarge
     case 'hideUnchanged':
       if (hasDiff(app.review)) setHideUnchanged(command === 'hideUnchanged');
       else pushToast(NO_DIFF_NOTICE);
+      return;
+    case 'collapseUnchanged':
+      if (!editors.collapseUnchanged('cursor')) pushToast(hasDiff(app.review) ? 'No unchanged lines to collapse here' : NO_DIFF_NOTICE);
+      return;
+    case 'toggleFile':
+      if (!inStream()) pushToast('za collapses a file in the all-files view');
+      else if (cardFor(streamFile())?.collapsed()) void activateCard(streamFile()!);
+      else cardFor(streamFile())?.toggleCollapsed();
+      return;
+    case 'switchView':
+      toggleFlowMode();
       return;
     case 'nextHunk':
     case 'prevHunk':

@@ -4,6 +4,7 @@ import { adjacentFileTarget, focusEditorlessView, focusFileTree, markViewedTarge
 import { editors } from '../editors.svelte';
 import { hasDiff, NO_DIFF_NOTICE } from '../features';
 import { reviewTree } from '../files';
+import { activateCard, inStream } from '../flow.svelte';
 import { jump, navigate } from '../navigation';
 import { IS_MAC } from '../shortcuts';
 import { app, notify, type Location } from '../state.svelte';
@@ -48,6 +49,12 @@ interface LandingGuard {
   navigate(loc: Location): Promise<boolean>;
 }
 
+/** Shows a review file for a landing: its card in the stream, else through navigation. */
+function showFile(loc: Location): Promise<void> {
+  if (inStream() && loc.kind === 'review-file') return activateCard(loc.path).then(() => {});
+  return navigate(loc);
+}
+
 function landingGuard(): LandingGuard {
   const inputs = userInputCount();
   let mode: VimMode = vim.mode;
@@ -57,7 +64,7 @@ function landingGuard(): LandingGuard {
     yielded,
     userActed: () => userInputCount() !== inputs || vim.mode !== mode,
     async navigate(loc) {
-      const shown = navigate(loc);
+      const shown = showFile(loc);
       navigations = editors.navigationCount();
       await inTime(shown);
       mode = vim.mode;
@@ -149,7 +156,7 @@ async function walkOnce(direction: 1 | -1, count: number): Promise<boolean> {
       case 'timed-out':
         notify(STALLED);
         // Not left in a pass-through file at its top: back to where the walk started (this also cancels the load).
-        if (outcome.leftOrigin) void navigate(origin);
+        if (outcome.leftOrigin) void showFile(origin);
         return false;
       case 'none':
         notify(endMessage);

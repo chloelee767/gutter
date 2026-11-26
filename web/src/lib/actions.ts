@@ -4,7 +4,7 @@ import { api } from './api';
 import { editors } from './editors.svelte';
 import { adjacentCommentedFile, commentedFiles, hasDiff, NO_DIFF_NOTICE, viewedEnabled } from './features';
 import { adjacentFile, findEntry, setViewed } from './files';
-import { flow, flowEnabled, inStream, revealInStream, scrollToFile, streamAvailable } from './flow.svelte';
+import { flow, flowEnabled, inStream, revealInStream, scrollToFile, setCursorCard, streamAvailable, streamFile } from './flow.svelte';
 import { back, forward, navigate } from './navigation';
 import { monaco } from './monaco';
 import { applyEditability } from './models';
@@ -164,8 +164,11 @@ export function toggleSetting(key: 'ignoreWhitespace' | 'wordWrap' | 'hideUnchan
 }
 
 export function setHideUnchanged(hide: boolean): void {
+  const already = settings.hideUnchanged === hide;
   updateSettings({ hideUnchanged: hide });
   editors.applySettings();
+  // Already hidden: collapse what was expanded by hand since.
+  if (hide && already) editors.collapseUnchanged('all');
   editors.keepCursorInView();
 }
 
@@ -204,8 +207,12 @@ export function focusFileTree(): void {
 export function toggleFlowMode(): void {
   if (!streamAvailable()) return;
   if (inStream()) {
-    const path = flow.current ?? workspace.currentPath;
-    if (path) void navigate({ kind: 'review-file', path });
+    const path = streamFile() ?? workspace.currentPath;
+    // With the cursor in that file, its line comes along.
+    const editor = editors.focusedEditor();
+    const line = editor ? editor.getPosition()?.lineNumber : undefined;
+    const side = editor && editors.currentPane() === 'old' ? ('old' as const) : undefined;
+    if (path) void navigate({ kind: 'review-file', path, line, side });
     else flow.mode = 'focus';
     return;
   }
@@ -217,6 +224,7 @@ export function showStream(): void {
   const path = workspace.currentPath;
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   flow.mode = 'stream';
+  setCursorCard(null);
   if (path && path !== flow.current) scrollToFile(path);
 }
 

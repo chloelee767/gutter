@@ -8,22 +8,24 @@
   import { api } from '../../lib/api';
   import { attachComments, type AttachOptions, type CommentsAttachment } from '../../lib/comments';
   import { setViewed } from '../../lib/files';
-  import { CARD_HEADER_H, registerCard } from '../../lib/flow.svelte';
+  import { editors } from '../../lib/editors.svelte';
+  import { CARD_HEADER_H, registerCard, setCursorCard, type EditorSurface } from '../../lib/flow.svelte';
   import { statusWord } from '../../lib/format';
   import { oldLineToModifiedAnchor } from '../../lib/linemap';
   import { linkBaseModel } from '../../lib/lsp';
-  import { ensureBaseModel, ensureHeadModel, forceReadOnly, isDirty, languageFor, type ModelEntry } from '../../lib/models';
+  import { ensureBaseModel, ensureHeadModel, isDirty, languageFor, type ModelEntry } from '../../lib/models';
   import { baseEditorOptions, diffEditorOptions, DIFF_SIZE_LIMIT, monaco } from '../../lib/monaco';
   import { navigate } from '../../lib/navigation';
   import { settings } from '../../lib/settings.svelte';
-  import { app } from '../../lib/state.svelte';
+  import { app, notify } from '../../lib/state.svelte';
+  import { collapseAllUnchanged, collapseUnchangedAt } from '../../lib/unchanged';
+  import { workspace } from '../../lib/workspace.svelte';
   import Icon from '../Icon.svelte';
 
   type ICodeEditor = monaco.editor.ICodeEditor;
 
   let { entry, scroller, scrollerH, inline }: { entry: FileEntry; scroller: HTMLElement; scrollerH: number; inline: boolean } = $props();
 
-  const READ_ONLY_MESSAGE = 'Read-only in the all-files view -- press o to open this file on its own';
   const MIN_BODY_H = 48;
   const LOAD_MARGIN = '1400px 0px';
 
@@ -38,7 +40,7 @@
   let note = $state('');
   let layoutKind = $state<'diff' | 'single' | null>(null);
   let singleSide = $state<Side>('new');
-  let dirtyHead = $state(false);
+  let headUri = $state<string | null>(null);
   let measuredH = $state<number | null>(null);
   let width = $state(0);
 
@@ -50,6 +52,8 @@
   const viewH = $derived(Math.max(MIN_BODY_H, Math.min(contentH, scrollerH - CARD_HEADER_H)));
   const slash = $derived(entry.path.lastIndexOf('/'));
   const renamed = $derived(!!entry.oldPath && entry.oldPath !== entry.path);
+  const dirtyHead = $derived(!!headUri && !!workspace.dirty[headUri]);
+  const diskChanged = $derived(!!headUri && !!workspace.diskChanged[headUri]);
 
   // ---------- editor ----------
 
@@ -106,6 +110,7 @@
     code?.dispose();
     diff = code = main = original = null;
     head = base = shownFile = null;
+    headUri = null;
     layoutKind = null;
     resolveReady();
   }
@@ -168,6 +173,7 @@
     head = models.head;
     base = models.base;
     shownFile = file;
+    headUri = head?.model.uri.toString() ?? null;
     builtInline = inline;
     const headOpts = (): AttachOptions => ({
       path: file.path,
@@ -187,9 +193,10 @@
       diff = editor;
       main = editor.getModifiedEditor();
       original = editor.getOriginalEditor();
-      forceReadOnly(main, READ_ONLY_MESSAGE);
-      forceReadOnly(original, READ_ONLY_MESSAGE);
       editor.setModel({ original: base.model, modified: head.model });
+      editors.adopt(main);
+      editors.adopt(original);
+      disposables.push(collapseHereAction(main, 'new'), collapseHereAction(original, 'old'));
       const headModel = head.model;
       const baseModel = base.model;
       const link = () => linkBaseModel(baseModel, { modified: () => headModel, lineChanges: () => editor.getLineChanges() });
@@ -236,7 +243,7 @@
     const editor = monaco.editor.create(host, { ...baseEditorOptions(), ...cardOptions(), model: shown.model });
     code = editor;
     main = editor;
-    forceReadOnly(editor, READ_ONLY_MESSAGE);
+    editors.adopt(editor);
     attach(editor, side === 'new' ? headOpts() : oldOpts());
     singleSide = side;
     layoutKind = 'single';
@@ -244,10 +251,27 @@
     becomeReady();
   }
 
+  /** Context menu: hide the unchanged lines around the cursor again after they were expanded. */
+  function collapseHereAction(editor: ICodeEditor, side: Side): monaco.IDisposable {
+    return (editor as monaco.editor.IStandaloneCodeEditor).addAction({
+      id: 'gutter.unchanged.collapse',
+      label: 'Collapse Unchanged Lines Here',
+      contextMenuGroupId: 'navigation',
+      contextMenuOrder: 9,
+      run: () => {
+        const line = editor.getPosition()?.lineNumber;
+        if (!diff || !line || !collapseUnchangedAt(diff, side, line)) notify('The cursor is not in unchanged lines');
+      },
+    });
+  }
+
+  function collapseUnchanged(): void {
+    if (diff) collapseAllUnchanged(diff);
+  }
+
   function becomeReady(): void {
     measure();
     phase = 'ready';
-    dirtyHead = !!head && isDirty(head);
     relayout();
     resolveReady();
   }
@@ -267,8 +291,10 @@
     for (const ed of [editor, original]) {
       if (!ed) continue;
       disposables.push(
+        ed.onDidFocusEditorText(() => setCursorCard(entry.path)),
         ed.onDidChangeCursorPosition((e) => {
-          if (e.source === 'keyboard') keepLineInView(ed, e.position.lineNumber);
+          // The cursor moved by keys or a command while it holds the keyboard: it stays on screen.
+          if (ed.hasTextFocus() && e.reason !== monaco.editor.CursorChangeReason.ContentFlush) showLines(ed, e.position.lineNumber, e.position.lineNumber, 'nearest');
         }),
       );
     }
@@ -310,12 +336,100 @@
     }
   }
 
-  function keepLineInView(editor: ICodeEditor, line: number): void {
-    const y = spacerTop() + editor.getTopForLineNumber(line);
+  function showLines(editor: ICodeEditor, startLine: number, endLine: number, align: 'nearest' | 'center' | 'top' | 'bottom'): void {
+    const top = spacerTop() + editor.getTopForLineNumber(startLine);
+    const bottom = spacerTop() + editor.getTopForLineNumber(endLine) + lineHeight;
     const visibleTop = scroller.scrollTop + CARD_HEADER_H + 8;
-    const visibleBottom = scroller.scrollTop + scroller.clientHeight - lineHeight - 8;
-    if (y < visibleTop) scroller.scrollTop -= visibleTop - y;
-    else if (y > visibleBottom) scroller.scrollTop += y - visibleBottom;
+    const visibleBottom = scroller.scrollTop + scroller.clientHeight - 8;
+    const room = visibleBottom - visibleTop;
+    if (align === 'top') scroller.scrollTop += top - visibleTop;
+    else if (align === 'bottom') scroller.scrollTop += bottom - visibleBottom;
+    else if (align === 'center') {
+      // A range taller than the window starts near the top instead.
+      scroller.scrollTop += bottom - top > room ? top - visibleTop - lineHeight * 2 : (top + bottom) / 2 - (visibleTop + visibleBottom) / 2;
+    } else if (top < visibleTop) scroller.scrollTop -= visibleTop - top;
+    else if (bottom > visibleBottom) scroller.scrollTop += bottom - visibleBottom;
+  }
+
+  function surface(): EditorSurface | null {
+    if (phase !== 'ready' || !main) return null;
+    return { path: entry.path, diff, code, side: singleSide, inline: builtInline, headUri, attachments, showLines };
+  }
+
+  function cursorEditor(): ICodeEditor | null {
+    return original?.hasTextFocus() ? original : main;
+  }
+
+  function lineTopOnScreen(editor: ICodeEditor, line: number): number {
+    return spacerTop() - scroller.scrollTop + scroller.getBoundingClientRect().top + editor.getTopForLineNumber(line);
+  }
+
+  function cursorOnScreen(): boolean {
+    const editor = cursorEditor();
+    const line = editor?.getPosition()?.lineNumber;
+    if (!editor || !line || phase !== 'ready') return false;
+    const rect = scroller.getBoundingClientRect();
+    const y = lineTopOnScreen(editor, line);
+    return y >= rect.top + CARD_HEADER_H - 1 && y + lineHeight <= rect.bottom + 1;
+  }
+
+  function placeCursorAt(clientY: number): ICodeEditor | null {
+    const editor = cursorEditor();
+    const host = hostEl?.getBoundingClientRect();
+    const model = editor?.getModel();
+    if (!editor || !host || !model || phase !== 'ready') return null;
+    // From the editor's geometry, not its DOM: after a scroll Monaco has not drawn the new lines yet.
+    syncScroll();
+    const view = scroller.getBoundingClientRect();
+    const top = Math.max(host.top, view.top + CARD_HEADER_H) + 8;
+    const bottom = Math.min(host.bottom, view.bottom) - lineHeight - 4;
+    const y = Math.min(Math.max(top, bottom), Math.max(top, clientY));
+    setCursorLine(editor, model, lineAtOffset(editor, model, y - host.top + editor.getScrollTop()));
+    return editor;
+  }
+
+  /**
+   * The line drawn at this height of the editor's content. Hidden lines take no height: a hidden block shares its
+   * top with the shown line after it (the search lands there), or at the end of the file with nothing, so there
+   * the line before the block is the one on screen.
+   */
+  function lineAtOffset(editor: ICodeEditor, model: monaco.editor.ITextModel, offset: number): number {
+    const last = model.getLineCount();
+    const at = Math.max(offset, editor.getTopForLineNumber(1));
+    const lastWithTopUpTo = (limit: number) => {
+      let low = 1;
+      let high = last;
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        if (editor.getTopForLineNumber(mid) <= limit) low = mid;
+        else high = mid - 1;
+      }
+      return low;
+    };
+    const line = lastWithTopUpTo(at);
+    if (line < last) return line;
+    const beforeTail = lastWithTopUpTo(editor.getTopForLineNumber(last) - 1);
+    return editor.getTopForLineNumber(last) > editor.getTopForLineNumber(beforeTail) && beforeTail < last - 1 ? beforeTail : line;
+  }
+
+  function setCursorLine(editor: ICodeEditor, model: monaco.editor.ITextModel, line: number): void {
+    editor.setPosition({ lineNumber: line, column: model.getLineFirstNonWhitespaceColumn(line) || 1 }, 'vim');
+  }
+
+  /** The cursor enters from the card above (`first`) or below (`last`): on the first / last line that is shown. */
+  function placeCursorAtEdge(edge: 'first' | 'last'): void {
+    const editor = cursorEditor();
+    const model = editor?.getModel();
+    if (!editor || !model) return;
+    const line = lineAtOffset(editor, model, edge === 'first' ? 8 : editor.getContentHeight() - lineHeight - 4);
+    setCursorLine(editor, model, line);
+    showLines(editor, line, line, 'nearest');
+  }
+
+  async function activate(): Promise<boolean> {
+    if (!(await shown()) || !main) return false;
+    cursorEditor()?.focus();
+    return true;
   }
 
   function onWheel(e: WheelEvent): void {
@@ -395,10 +509,15 @@
     return cardEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
   }
 
+  function cardBottom(): number {
+    return cardTop() + cardEl.offsetHeight;
+  }
+
   /** Collapsing a card whose top is scrolled away would leave the reader far down the stream: stay at its header. */
   function setCollapsed(next: boolean): void {
     const top = cardTop();
     userCollapsed = next;
+    if (next) setCursorCard(entry.path);
     if (next && top < scroller.scrollTop) void tick().then(() => (scroller.scrollTop = top - 8));
   }
 
@@ -424,7 +543,8 @@
     const want = (near || wanted) && !collapsed;
     untrack(() => {
       if (want && phase === 'idle') void mountEditor();
-      else if (!want && phase !== 'idle' && !hostEl?.contains(document.activeElement)) unmountEditor();
+      // A collapsed card has no host element any more; an expanded one that scrolled away keeps a focused editor.
+      else if (!want && phase !== 'idle' && (collapsed || !hostEl?.contains(document.activeElement))) unmountEditor();
     });
   });
 
@@ -464,7 +584,19 @@
   });
 
   onMount(() => {
-    const unregister = registerCard(entry.path, { top: cardTop, toggleCollapsed, revealLine, revealThread });
+    const unregister = registerCard(entry.path, {
+      top: cardTop,
+      bottom: cardBottom,
+      collapsed: () => collapsed,
+      surface,
+      activate,
+      cursorOnScreen,
+      placeCursorAt,
+      placeCursorAtEdge,
+      toggleCollapsed,
+      revealLine,
+      revealThread,
+    });
     const io = new IntersectionObserver(
       (entries) => {
         near = entries[entries.length - 1].isIntersecting;
@@ -508,8 +640,16 @@
     {/if}
     {#if entry.status === 'added' || entry.status === 'untracked'}<span class="tag">new</span>{:else if entry.status === 'deleted'}<span class="tag">deleted</span>{/if}
     {#if entry.generated}<span class="tag">generated</span>{/if}
-    {#if dirtyHead && !collapsed}<span class="tag warn" title="Shown with your unsaved edits">unsaved edits</span>{/if}
+    {#if dirtyHead}<span class="tag warn" title="Unsaved edits">unsaved</span>{/if}
+    {#if diskChanged && headUri}
+      {@const uri = headUri}
+      <span class="tag warn">changed on disk</span>
+      <button class="btn mini" onclick={() => editors.reloadFromDisk(uri)}>Reload</button>
+    {/if}
     <span class="grow"></span>
+    {#if layoutKind === 'diff' && settings.hideUnchanged && !collapsed}
+      <button class="ghost fold" onclick={collapseUnchanged} title="Collapse the unchanged lines again (zc)" aria-label="Collapse unchanged lines"><Icon name="fold" size={14} /></button>
+    {/if}
     {#if entry.threadCount > 0}
       <span class="threads" title="Open comment threads"><Icon name="comment" size={13} />{entry.threadCount}</span>
     {/if}
@@ -588,13 +728,23 @@
     background: var(--bg-hover);
     color: var(--text);
   }
-  .copy {
+  .copy,
+  .fold {
     opacity: 0;
+  }
+  .copy {
     margin-left: -6px;
   }
   .head:hover .copy,
-  .copy:focus-visible {
+  .head:hover .fold,
+  .copy:focus-visible,
+  .fold:focus-visible {
     opacity: 1;
+  }
+  .mini {
+    height: 20px;
+    padding: 0 7px;
+    font-size: 11px;
   }
   .status {
     flex: none;

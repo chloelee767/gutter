@@ -6,7 +6,7 @@ import { api, ApiRequestError } from './api';
 import { attachComments, type AttachOptions, type CommentsAttachment } from './comments';
 import { hasDiff } from './features';
 import { findEntry } from './files';
-import { inStream } from './flow.svelte';
+import { activeSurface, inStream, type EditorSurface } from './flow.svelte';
 import { linkBaseModel, lspDidClose, lspDidSave, scheduleDidChange } from './lsp';
 import { oldLineToModifiedAnchor } from './linemap';
 import { isMarkdownPath, type RenderedDocHandle } from './rendered';
@@ -28,6 +28,7 @@ import {
 import { baseEditorOptions, diffEditorOptions, DIFF_SIZE_LIMIT, liveEditorOptions, monaco } from './monaco';
 import { isPlainRelPath } from './paths';
 import { settings, updateSettings } from './settings.svelte';
+import { collapseAllUnchanged, collapseUnchangedAt } from './unchanged';
 import { app, notify, refreshReview, type Location } from './state.svelte';
 import type { TextOffsets } from './textoffsets';
 import { hunkRanges, hunkReveal, type Hunk } from './vim/hunks';
@@ -205,6 +206,22 @@ class EditorController {
     });
   }
 
+  /** A stream card's editor: vim keys, cursor status and editability work on it like on our own editors. */
+  adopt(editor: ICodeEditor): void {
+    this.trackEditor(editor);
+  }
+
+  /** The stream card holding the cursor lends its editors while the stream is on screen. */
+  private streamSurface(): EditorSurface | null {
+    return inStream() ? activeSurface() : null;
+  }
+
+  private surfaceEditor(s: EditorSurface): ICodeEditor {
+    if (s.code) return s.code;
+    const d = s.diff!;
+    return this.active === d.getOriginalEditor() && !s.inline ? this.active : d.getModifiedEditor();
+  }
+
   private updateStatus(editor: ICodeEditor): void {
     const model = editor.getModel();
     const pos = editor.getPosition();
@@ -220,6 +237,18 @@ class EditorController {
     app.diffMode = inline ? 'inline' : 'side-by-side';
     this.trackEditor(this.diff.getOriginalEditor());
     this.trackEditor(this.diff.getModifiedEditor());
+    for (const editor of [this.diff.getOriginalEditor(), this.diff.getModifiedEditor()]) {
+      (editor as monaco.editor.IStandaloneCodeEditor).addAction({
+        id: 'gutter.unchanged.collapse',
+        label: 'Collapse Unchanged Lines Here',
+        contextMenuGroupId: 'navigation',
+        contextMenuOrder: 9,
+        run: () => {
+          editor.focus();
+          if (!this.collapseUnchanged('cursor')) notify('No unchanged lines to collapse here');
+        },
+      });
+    }
     this.diff.onDidUpdateDiff(() => {
       // Only the old->new mapping changed: keep threads where unsaved edits moved them.
       if (workspace.inline) for (const a of this.attachments) a.refresh({ force: false });
@@ -236,6 +265,10 @@ class EditorController {
 
   /** The editor the user works in (for cursor capture, save, palette @-symbols). */
   activeEditor(): ICodeEditor | null {
+    if (inStream()) {
+      const s = activeSurface();
+      return s ? this.surfaceEditor(s) : null;
+    }
     if (!this.shown) return null;
     if (this.shown.layout === 'single') return this.shown.rendered ? null : this.code;
     const d = this.diff;
@@ -245,7 +278,10 @@ class EditorController {
   }
 
   focus(): void {
-    if (inStream()) return;
+    if (inStream()) {
+      this.activeEditor()?.focus();
+      return;
+    }
     if (this.shown?.rendered) this.renderedDoc?.focus();
     else this.activeEditor()?.focus();
   }
@@ -264,12 +300,19 @@ class EditorController {
 
   /** The single code editor shows one side (a deleted file: the old one). */
   private sideOf(editor: ICodeEditor): Side {
+    const s = this.streamSurface();
+    if (s) return editor === s.code ? s.side : editor === s.diff?.getOriginalEditor() ? 'old' : 'new';
     if (editor === this.code) return this.shown?.layout === 'single' ? this.shown.side : 'new';
     return editor === this.diff?.getOriginalEditor() ? 'old' : 'new';
   }
 
   /** Sides that can take focus: both for a side-by-side diff, one for inline and single files, none without an editor. */
   availableSides(): Side[] {
+    if (inStream()) {
+      const s = activeSurface();
+      if (!s) return [];
+      return s.diff ? (s.inline ? ['new'] : ['old', 'new']) : [s.side];
+    }
     const kind = workspace.view.kind;
     if (kind === 'diff' && this.shown?.layout === 'diff') return workspace.inline ? ['new'] : ['old', 'new'];
     if (kind === 'single' && this.shown?.layout === 'single') return [this.shown.side];
@@ -278,6 +321,8 @@ class EditorController {
 
   private sideEditor(side: Side): ICodeEditor | null {
     if (!this.availableSides().includes(side)) return null;
+    const s = this.streamSurface();
+    if (s) return s.code ?? (side === 'old' ? s.diff!.getOriginalEditor() : s.diff!.getModifiedEditor());
     if (this.shown?.layout === 'single') return this.code;
     return side === 'old' ? this.diff!.getOriginalEditor() : this.diff!.getModifiedEditor();
   }
@@ -290,11 +335,12 @@ class EditorController {
     const source = this.focusedEditor() ?? this.activeEditor();
     const sourceModel = source?.getModel();
     const sourcePos = source?.getPosition();
-    if (source && source !== target && sourceModel && sourcePos && this.shown?.layout === 'diff') {
+    const diff = inStream() ? (activeSurface()?.diff ?? null) : this.shown?.layout === 'diff' ? this.diff : null;
+    if (source && source !== target && sourceModel && sourcePos && diff) {
       const landing = landingOnSide(
         side,
         { line: sourcePos.lineNumber, column: sourcePos.column },
-        this.diff!.getLineChanges() ?? [],
+        diff.getLineChanges() ?? [],
         textLines(sourceModel),
         textLines(targetModel),
       );
@@ -355,6 +401,7 @@ class EditorController {
    * is loading or when the editor shows something else (so a history entry never gets another file's position).
    */
   capture(expected?: Location): Captured | null {
+    if (inStream()) return null; // history entries are single-file locations
     const s = this.shown;
     if (!s || this.loading) return null;
     if (expected && this.keyOf(this.resolve(expected).loc) !== s.key) return null;
@@ -824,6 +871,7 @@ class EditorController {
     const el = document.activeElement;
     if (!el || el === document.body) return true;
     if (el.closest('.view-zones, [data-rendered-rail]')) return false;
+    if (inStream()) return !!el.closest('[data-flow-stream]');
     return !!(this.diffHost?.contains(el) || this.codeHost?.contains(el) || el.closest('[data-rendered-view]'));
   }
 
@@ -1186,6 +1234,9 @@ class EditorController {
    * `waitForDiff` first waits for loads in flight, then for the diff.
    */
   async hunkView(opts: { waitForDiff?: boolean } = {}): Promise<HunkView | null> {
+    const surface = this.streamSurface();
+    if (surface) return this.surfaceHunkView(surface, !!opts.waitForDiff);
+    if (inStream()) return null;
     while (opts.waitForDiff && this.loading) await this.loading.done;
     const path = workspace.currentPath;
     if (path === null) return null;
@@ -1205,6 +1256,18 @@ class EditorController {
     return { path, hunks: hunkRanges(diff.getLineChanges() ?? [], side, model.getLineCount()), cursorLine: editor.getPosition()?.lineNumber ?? cursorLine };
   }
 
+  private async surfaceHunkView(s: EditorSurface, waitForDiff: boolean): Promise<HunkView | null> {
+    const none: HunkView = { path: s.path, hunks: [], cursorLine: 0 };
+    const editor = this.surfaceEditor(s);
+    const model = editor.getModel();
+    if (!model) return none;
+    if (!s.diff) return { path: s.path, hunks: [{ start: 1, end: model.getLineCount() }], cursorLine: editor.getPosition()?.lineNumber ?? 1 };
+    if (waitForDiff && !(await diffComputed(s.diff))) return none;
+    if (this.streamSurface()?.diff !== s.diff) return none;
+    const side = !s.inline && editor === s.diff.getOriginalEditor() ? 'old' : 'new';
+    return { path: s.path, hunks: hunkRanges(s.diff.getLineChanges() ?? [], side, model.getLineCount()), cursorLine: editor.getPosition()?.lineNumber ?? 1 };
+  }
+
   /** `]c` landing: cursor on the hunk's first non-blank; centered when it fits with context, else near the top. */
   revealHunk(hunk: Hunk): void {
     const editor = this.activeEditor();
@@ -1212,6 +1275,12 @@ class EditorController {
     if (!editor || !model) return;
     const line = Math.min(hunk.start, model.getLineCount());
     editor.setPosition({ lineNumber: line, column: model.getLineFirstNonWhitespaceColumn(line) || 1 }, 'vim');
+    const surface = this.streamSurface();
+    if (surface) {
+      surface.showLines(editor, hunk.start, hunk.end, 'center');
+      if (!editor.hasTextFocus()) editor.focus();
+      return;
+    }
     const visibleLines = Math.max(1, Math.floor(editor.getLayoutInfo().height / editor.getOption(monaco.editor.EditorOption.lineHeight)));
     const scroll = hunkReveal(hunk, visibleLines, HUNK_REVEAL_CONTEXT);
     if (scroll.kind === 'center') editor.revealLinesInCenter(hunk.start, hunk.end, monaco.editor.ScrollType.Immediate);
@@ -1223,9 +1292,12 @@ class EditorController {
   keepCursorInView(): void {
     const editor = this.activeEditor();
     if (!editor) return;
+    const surface = this.streamSurface();
     const reveal = () => {
       const pos = editor.getPosition();
-      if (pos) editor.revealPositionInCenterIfOutsideViewport(pos, monaco.editor.ScrollType.Immediate);
+      if (!pos) return;
+      if (surface) surface.showLines(editor, pos.lineNumber, pos.lineNumber, 'nearest');
+      else editor.revealPositionInCenterIfOutsideViewport(pos, monaco.editor.ScrollType.Immediate);
     };
     reveal();
     // The diff editor re-lays out its hidden regions after the options change.
@@ -1243,25 +1315,47 @@ class EditorController {
   /** Comments wired into the active editor (inline diff: also the old-side threads mapped into it). */
   activeAttachment(): CommentsAttachment | null {
     const editor = this.activeEditor();
-    return this.attachments.find((a) => a.editor === editor) ?? null;
+    return (this.streamSurface()?.attachments ?? this.attachments).find((a) => a.editor === editor) ?? null;
   }
 
   /** Side-by-side diff: comments wired into the side that is not active. */
   otherSideAttachment(): CommentsAttachment | null {
-    const d = this.diff;
-    if (this.shown?.layout !== 'diff' || workspace.inline || !d) return null;
+    const s = this.streamSurface();
+    const d = s ? s.diff : this.shown?.layout === 'diff' && !workspace.inline ? this.diff : null;
+    if (!d || s?.inline) return null;
     const other = this.activeEditor() === d.getOriginalEditor() ? d.getModifiedEditor() : d.getOriginalEditor();
-    return this.attachments.find((a) => a.editor === other) ?? null;
+    return (s?.attachments ?? this.attachments).find((a) => a.editor === other) ?? null;
+  }
+
+  /** The diff editor on screen, if a diff is shown. */
+  private shownDiff(): monaco.editor.IStandaloneDiffEditor | null {
+    if (inStream()) return activeSurface()?.diff ?? null;
+    return this.shown?.layout === 'diff' ? this.diff : null;
   }
 
   goToChange(direction: 'next' | 'previous'): boolean {
-    if (this.shown?.layout !== 'diff' || !this.diff) return false;
-    this.diff.goToDiff(direction);
+    const diff = this.shownDiff();
+    if (!diff) return false;
+    diff.goToDiff(direction);
+    return true;
+  }
+
+  /**
+   * Hides unchanged lines that were expanded: the region around the cursor, or all of them when the cursor is on
+   * a change. false when there is nothing to collapse (not a diff, or unchanged regions are not hidden).
+   */
+  collapseUnchanged(scope: 'cursor' | 'all'): boolean {
+    const diff = this.shownDiff();
+    const editor = this.activeEditor();
+    if (!diff || !editor || !settings.hideUnchanged) return false;
+    const line = editor.getPosition()?.lineNumber;
+    if (scope === 'all' || !line || !collapseUnchangedAt(diff, this.sideOf(editor), line)) collapseAllUnchanged(diff);
+    this.keepCursorInView();
     return true;
   }
 
   hasEditorFocus(): boolean {
-    return !!(this.diff?.getOriginalEditor().hasTextFocus() || this.diff?.getModifiedEditor().hasTextFocus() || this.code?.hasTextFocus());
+    return this.focusedEditor() !== null;
   }
 
   /** The editor is on screen: hidden hosts (diff vs single layout) and inline's original editor keep their focus. */
@@ -1271,6 +1365,9 @@ class EditorController {
 
   /** The main editor whose text has keyboard focus. */
   focusedEditor(): ICodeEditor | null {
+    const s = this.streamSurface();
+    if (s) return [s.diff?.getOriginalEditor(), s.diff?.getModifiedEditor(), s.code].find((e) => e?.hasTextFocus()) ?? null;
+    if (inStream()) return null;
     return [this.diff?.getOriginalEditor(), this.diff?.getModifiedEditor(), this.code].find((e) => e?.hasTextFocus()) ?? null;
   }
 
@@ -1297,7 +1394,9 @@ class EditorController {
     const column = settings.vimKeys ? model.getLineFirstNonWhitespaceColumn(Math.min(line, model.getLineCount())) || 1 : 1;
     const pos = { lineNumber: line, column };
     editor.setPosition(pos);
-    editor.revealPositionInCenter(pos, monaco.editor.ScrollType.Immediate);
+    const surface = this.streamSurface();
+    if (surface) surface.showLines(editor, line, line, 'center');
+    else editor.revealPositionInCenter(pos, monaco.editor.ScrollType.Immediate);
     if (settings.vimKeys) moveCursorToShownLine(editor);
     editor.focus();
   }

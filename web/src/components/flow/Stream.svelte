@@ -2,7 +2,9 @@
   import { onMount } from 'svelte';
   import { renderMarkdown } from '../../lib/comments/markdown';
   import { reviewTree } from '../../lib/files';
-  import { cardFor, flow, inStream, setStreamScroller } from '../../lib/flow.svelte';
+  import { editors } from '../../lib/editors.svelte';
+  import { cardFor, dropCursorCardIfOffScreen, flow, inStream, setStreamScroller, settleStreamCursor, streamFile } from '../../lib/flow.svelte';
+  import { vim } from '../../lib/vim/mode.svelte';
   import { targetLabel } from '../../lib/format';
   import { settings } from '../../lib/settings.svelte';
   import { app } from '../../lib/state.svelte';
@@ -43,7 +45,11 @@
       current = entry.path;
     }
     flow.current = current;
-    workspace.currentPath = current;
+    // The cursor stays in the window, like vim's: scrolled past, it moves to the code on screen. Not while typing
+    // or selecting, and not while the keyboard is elsewhere (a comment box, the file list).
+    if (settings.vimKeys && vim.mode === 'normal' && editors.hasEditorFocus()) settleStreamCursor()?.focus();
+    else dropCursorCardIfOffScreen();
+    workspace.currentPath = streamFile();
   }
 
   function onScroll(): void {

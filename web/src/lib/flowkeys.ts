@@ -1,7 +1,8 @@
-// Keys of the all-files stream. Nothing is typed there (its editors are read-only), so plain letters scroll and
-// step through files whether vim keys are on or not.
+// Plain keys of the all-files stream: with vim keys off, and with vim keys on while no code is on screen to put a
+// cursor in (collapsed cards, binary files).
 import { adjacentFileTarget, markUnviewed, openFile, openPalette, toggleFlowMode, toggleViewedAndAdvance } from './actions';
-import { cardFor, flow, scrollStreamBy, scrollStreamTo, streamScroller } from './flow.svelte';
+import { editors } from './editors.svelte';
+import { cardFor, scrollStreamBy, scrollStreamTo, streamFile, streamScroller } from './flow.svelte';
 import { TREE_PANE_SELECTOR } from './vim/windows';
 
 const LINE_STEP = 64;
@@ -35,6 +36,8 @@ export function handleStreamKey(e: KeyboardEvent): boolean {
     return true;
   }
   const inEditor = !!el?.closest('.monaco-editor');
+  // An editable file (vim keys off): letters are typed.
+  if (inEditor && editors.hasEditorFocus() && !editors.focusedEditorIsReadOnly()) return false;
   const onControl = !!el?.closest('button, a, summary, [role="button"]');
   const pending = takePrefix();
   if (pending === ']' || pending === '[') {
@@ -90,7 +93,7 @@ export function handleStreamKey(e: KeyboardEvent): boolean {
       void markUnviewed();
       return true;
     case 'x':
-      cardFor(flow.current)?.toggleCollapsed();
+      cardFor(streamFile())?.toggleCollapsed();
       return true;
     case '/':
       openPalette();

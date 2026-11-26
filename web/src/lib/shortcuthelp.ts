@@ -32,13 +32,11 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: 'All files (new layout)',
     items: [
-      { keys: ['Alt+A'], label: 'Switch between all files and single file' },
-      { keys: ['j', 'k'], label: 'Scroll' },
-      { keys: ['d', 'u'], label: 'Scroll half a page' },
-      { keys: ['J', 'K'], label: 'Next / previous file' },
-      { keys: ['v'], label: 'Toggle viewed (and go to next unviewed file)' },
-      { keys: ['x'], label: 'Collapse / expand the file' },
-      { keys: ['o', 'Enter'], label: 'Open the file on its own' },
+      { keys: ['Alt+A'], label: 'Switch between all files and one file' },
+      { keys: ['Alt+J', 'Alt+K'], label: 'Next / previous file' },
+      { keys: ['Alt+V'], label: 'Toggle viewed (and go to next unviewed file)' },
+      { keys: ['j', 'k', 'd', 'u'], label: 'Vim keys off: scroll by lines / half pages' },
+      { keys: ['J', 'K', 'v', 'x', 'o'], label: 'Vim keys off: next / previous file, viewed, collapse, open on its own' },
     ],
   },
   {
@@ -105,6 +103,9 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ['M'], label: 'Middle of screen (in VISUAL; in NORMAL, M marks unviewed)' },
       { keys: ['zz', 'zt', 'zb'], label: 'Scroll cursor to center / top / bottom' },
       { keys: ['zR', 'zM'], label: 'Show / hide unchanged regions' },
+      { keys: ['zc'], label: 'Collapse the unchanged lines at the cursor again' },
+      { keys: ['za'], label: 'Collapse / expand the file (all-files view)' },
+      { keys: ['gf'], label: 'Switch between all files and one file' },
       { keys: ['<C-d>', '<C-u>'], label: 'Half page down / up (macOS)' },
       { keys: ['<C-f>', '<C-b>'], label: 'Page down / up (macOS)' },
       { keys: ['<C-e>', '<C-y>'], label: 'Scroll one line (macOS; elsewhere these Ctrl keys keep their usual meaning)' },
