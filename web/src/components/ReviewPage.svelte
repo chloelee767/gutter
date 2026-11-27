@@ -7,7 +7,6 @@
   import { hasDirtyModels } from '../lib/models';
   import { initNavigation, replaceHashWithCurrent } from '../lib/navigation';
   import { locations } from '../lib/locations.svelte';
-  import { settings, updateSettings } from '../lib/settings.svelte';
   import { installShortcuts } from '../lib/shortcuts';
   import { app, applyReview, onReviewChanged, refreshReview, setReviewId } from '../lib/state.svelte';
   import { workspace } from '../lib/workspace.svelte';
@@ -15,18 +14,10 @@
   import FlowShell from './flow/FlowShell.svelte';
   import LocationsPicker from './LocationsPicker.svelte';
   import HelpOverlay from './HelpOverlay.svelte';
-  import Main from './Main.svelte';
   import NotFound from './NotFound.svelte';
   import Palette from './Palette.svelte';
-  import Sidebar from './Sidebar.svelte';
-  import StatusBar from './StatusBar.svelte';
-  import TopBar from './TopBar.svelte';
 
   let { id }: { id: string } = $props();
-
-  // `?ui=classic` / `?ui=flow` picks the layout (and remembers it).
-  const requestedUi = new URLSearchParams(window.location.search).get('ui');
-  if ((requestedUi === 'classic' || requestedUi === 'flow') && requestedUi !== settings.ui) updateSettings({ ui: requestedUi });
 
   let loadError = $state<{ notFound: boolean; message: string } | null>(null);
   const cleanups: (() => void)[] = [];
@@ -131,19 +122,8 @@
     <span class="logo">gutter</span>
     <span class="muted">Loading review…</span>
   </div>
-{:else if settings.ui === 'flow'}
-  <FlowShell onready={onEditorsReady} />
 {:else}
-  <div class="shell">
-    <TopBar />
-    <div class="body">
-      {#if !settings.sidebarCollapsed}
-        <Sidebar />
-      {/if}
-      <Main onready={onEditorsReady} />
-    </div>
-    <StatusBar />
-  </div>
+  <FlowShell onready={onEditorsReady} />
 {/if}
 {#if app.review && !loadError}
   {#if workspace.paletteOpen}
@@ -161,16 +141,6 @@
 {/if}
 
 <style>
-  .shell {
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-  }
-  .body {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-  }
   .loading {
     height: 100%;
     display: flex;

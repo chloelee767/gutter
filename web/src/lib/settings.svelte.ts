@@ -1,13 +1,8 @@
 // User preferences persisted in localStorage (best effort: storage may be unavailable).
 
-export type SidebarTab = 'files' | 'comments' | 'overview';
 export type MarkdownView = 'rendered' | 'source';
 
-export type UiLayout = 'flow' | 'classic';
-
 export interface Settings {
-  /** `flow`: all files in one scroll plus a single-file view; `classic`: the sidebar + one editor shell. */
-  ui: UiLayout;
   diffMode: 'side-by-side' | 'inline';
   ignoreWhitespace: boolean;
   wordWrap: boolean;
@@ -17,7 +12,6 @@ export interface Settings {
   fontSize: number;
   sidebarWidth: number;
   sidebarCollapsed: boolean;
-  sidebarTab: SidebarTab;
   vimKeys: boolean;
   /** How markdown files open, remembered separately for files reviews and diff reviews. */
   markdownViewFiles: MarkdownView;
@@ -27,7 +21,6 @@ export interface Settings {
 const KEY = 'gutter.settings.v1';
 
 const DEFAULTS: Settings = {
-  ui: 'flow',
   diffMode: 'side-by-side',
   ignoreWhitespace: false,
   wordWrap: false,
@@ -37,7 +30,6 @@ const DEFAULTS: Settings = {
   fontSize: 12,
   sidebarWidth: 300,
   sidebarCollapsed: false,
-  sidebarTab: 'files',
   vimKeys: true,
   markdownViewFiles: 'rendered',
   markdownViewDiff: 'source',

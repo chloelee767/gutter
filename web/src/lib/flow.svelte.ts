@@ -4,7 +4,6 @@ import type * as monaco from 'monaco-editor/editor';
 import type { Side } from '../../../src/shared/types';
 import type { CommentsAttachment } from './comments';
 import { hasDiff } from './features';
-import { settings } from './settings.svelte';
 import { app, type Location } from './state.svelte';
 import { workspace } from './workspace.svelte';
 
@@ -59,13 +58,9 @@ let scroller: HTMLElement | null = null;
 let cursorCard: string | null = null;
 let settleSerial = 0;
 
-export function flowEnabled(): boolean {
-  return settings.ui === 'flow';
-}
-
 /** The stream needs a diff: files reviews only have the single-file view. */
 export function streamAvailable(): boolean {
-  return flowEnabled() && !!app.review && hasDiff(app.review);
+  return !!app.review && hasDiff(app.review);
 }
 
 export function inStream(): boolean {

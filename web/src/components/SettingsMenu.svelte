@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { changeFontSize, refresh, setUiLayout, toggleDiffMode, toggleSetting, toggleVimKeys } from '../lib/actions';
+  import { changeFontSize, refresh, toggleDiffMode, toggleSetting, toggleVimKeys } from '../lib/actions';
   import { hasDiff } from '../lib/features';
   import { clickOutside } from '../lib/outside';
   import { settings } from '../lib/settings.svelte';
@@ -62,10 +62,6 @@
       <button class="row" role="menuitem" onclick={() => ((open = false), (workspace.helpOpen = true))}>
         <span class="check"><Icon name="keyboard" size={13} /></span>
         Keyboard shortcuts
-      </button>
-      <button class="row" role="menuitem" onclick={() => setUiLayout(settings.ui === 'flow' ? 'classic' : 'flow')}>
-        <span class="check"><Icon name="rows" size={13} /></span>
-        {settings.ui === 'flow' ? 'Switch to the classic layout' : 'Switch to the new layout'}
       </button>
     </div>
   {/if}

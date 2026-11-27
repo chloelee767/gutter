@@ -4,12 +4,12 @@ import { api } from './api';
 import { editors } from './editors.svelte';
 import { adjacentCommentedFile, commentedFiles, hasDiff, NO_DIFF_NOTICE, viewedEnabled } from './features';
 import { adjacentFile, findEntry, setViewed } from './files';
-import { flow, flowEnabled, inStream, revealInStream, scrollToFile, setCursorCard, streamAvailable, streamFile } from './flow.svelte';
+import { flow, inStream, revealInStream, scrollToFile, setCursorCard, streamAvailable, streamFile } from './flow.svelte';
 import { back, forward, navigate } from './navigation';
 import { monaco } from './monaco';
 import { applyEditability } from './models';
 import { vim, setVimMode } from './vim/mode.svelte';
-import { settings, updateSettings, type SidebarTab } from './settings.svelte';
+import { settings, updateSettings } from './settings.svelte';
 import { app, applyReview, notify } from './state.svelte';
 import { workspace } from './workspace.svelte';
 
@@ -190,12 +190,12 @@ export function toggleSidebar(): void {
   updateSettings({ sidebarCollapsed: !settings.sidebarCollapsed });
 }
 
-export function showSidebarTab(tab: SidebarTab): void {
-  if (flowEnabled() && tab === 'comments') {
+export function showSidebarTab(tab: 'files' | 'comments'): void {
+  if (tab === 'comments') {
     flow.commentsOpen = true;
     return;
   }
-  updateSettings({ sidebarTab: tab, sidebarCollapsed: false });
+  updateSettings({ sidebarCollapsed: false });
 }
 
 export function focusFileTree(): void {
@@ -226,12 +226,6 @@ export function showStream(): void {
   flow.mode = 'stream';
   setCursorCard(null);
   if (path && path !== flow.current) scrollToFile(path);
-}
-
-export function setUiLayout(ui: 'flow' | 'classic'): void {
-  updateSettings({ ui });
-  // The two shells mount the editors differently: start clean.
-  window.location.reload();
 }
 
 export function openPalette(initial = ''): void {
