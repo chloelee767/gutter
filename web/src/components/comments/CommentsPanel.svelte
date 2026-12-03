@@ -5,6 +5,7 @@
   import { FILTERS, filterCounts, groupThreads, type ThreadFilter } from '../../lib/comments/panel';
   import { commentsFilter, setCommentsFilter } from '../../lib/comments/filter.svelte';
   import { addCommentKeys, clock } from '../../lib/comments/ui.svelte';
+  import { editors } from '../../lib/editors.svelte';
   import { hasDiff } from '../../lib/features';
   import { settings } from '../../lib/settings.svelte';
   import { app, openLocation } from '../../lib/state.svelte';
@@ -21,15 +22,18 @@
   const flat = $derived(groups.flatMap((g) => g.threads.map((t) => ({ t, path: g.path }))));
   const tabStopId = $derived(flat.some((r) => r.t.id === focusedId) ? focusedId : (flat[0]?.t.id ?? null));
 
-  function open(t: ResolvedThread, path: string) {
+  async function open(t: ResolvedThread, path: string) {
     focusedId = t.id;
-    openLocation({
+    const origin = document.activeElement;
+    await openLocation({
       kind: 'review-file',
       path,
       side: t.side,
       line: t.resolution.startLine ?? t.resolution.nearLine ?? undefined,
       threadId: t.id,
     });
+    // Moved on meanwhile (another row, the editor): leave focus where the user put it.
+    if (document.activeElement === origin) editors.focusThread(path, t.id);
   }
 
   function focusRow(id: string | undefined) {

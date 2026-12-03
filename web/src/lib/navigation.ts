@@ -309,9 +309,7 @@ let installed = false;
 /** Wire navigation for the review page; opens the location in the hash (or the first file). */
 export function initNavigation(): () => void {
   // Picking a file, line or thread (tree, comments list, palette) stays in the stream while it is on screen.
-  setNavigator((loc) => {
-    if (!revealInStream(loc)) void navigate(loc);
-  });
+  setNavigator((loc) => revealInStream(loc) ?? navigate(loc));
   window.addEventListener('popstate', onPopState);
   window.addEventListener('mouseup', onMouseUp, true);
   const opener = installed

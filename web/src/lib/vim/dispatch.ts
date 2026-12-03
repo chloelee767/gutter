@@ -37,7 +37,7 @@ import { KEYMAP, KeySequence, normalizeKey, undoChord, type FeedResult, type Vim
 import { isVimEditor, noteUserInput, onVimEditorRegistered, onVimModeChange, setVimMode, vim } from './mode.svelte';
 import { commentHere, focusPane, jumpHunk, jumpThread, markViewedAndAdvance, stepFile } from './review';
 import { acceptSearchOnEnter, searchFocusMoved } from './search';
-import { TREE_PANE_SELECTOR } from './windows';
+import { ownKeysRoute, TREE_PANE_SELECTOR } from './windows';
 
 type ICodeEditor = monaco.editor.ICodeEditor;
 
@@ -100,11 +100,20 @@ function publishPending(target: KeyTarget): void {
   }
 }
 
+/** A panel that owns its keys (the comments drawer): vim sees only `Ctrl-w` sequences, as in the tree. undefined = not such a panel. */
+function ownKeysTarget(e: KeyboardEvent): KeyTarget | null | undefined {
+  const route = ownKeysRoute(e, vim.pending);
+  if (route === null) return undefined;
+  return route === 'ctrl-w' ? { context: 'tree', editor: null, focused: false } : null;
+}
+
 /**
  * `hiddenFocus`: focus was left behind in a hidden editor (another layout is shown). It acts like body focus, and
  * the caller makes it NORMAL first, so nothing is ever typed into a file that is not on screen.
  */
 function resolveTarget(e: KeyboardEvent): { target: KeyTarget | null; hiddenFocus: boolean } {
+  const owner = ownKeysTarget(e);
+  if (owner !== undefined) return { target: owner, hiddenFocus: false };
   if (inStream()) return { target: resolveStreamTarget(e), hiddenFocus: false };
   const focused = editors.focusedEditor();
   const shown = !!focused && editors.isShown(focused);
@@ -128,6 +137,8 @@ function resolveTarget(e: KeyboardEvent): { target: KeyTarget | null; hiddenFocu
  * with the cursor brought into the window first. Keys that press a focused control stay the control's.
  */
 function resolveStreamTarget(e: KeyboardEvent): KeyTarget | null {
+  const owner = ownKeysTarget(e);
+  if (owner !== undefined) return owner;
   const focused = editors.focusedEditor();
   if (focused && isVimEditor(focused)) {
     return vim.mode === 'insert' ? null : { context: vim.mode === 'normal' ? 'normal' : 'visual', editor: focused, focused: true };

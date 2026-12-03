@@ -87,6 +87,7 @@
   <div
     bind:this={menu}
     class="popover ctx-menu"
+    data-own-keys
     role="menu"
     tabindex="-1"
     style:left="{pos.left}px"

@@ -4,7 +4,7 @@ import { adjacentFileTarget, markUnviewed, openFile, openPalette, toggleFlowMode
 import { editors } from './editors.svelte';
 import { KEY_SEQUENCE_TIMEOUT_MS } from './keys';
 import { cardFor, scrollStreamBy, scrollStreamTo, streamFile, streamScroller } from './flow.svelte';
-import { TREE_PANE_SELECTOR } from './vim/windows';
+import { ownsKeys, TREE_PANE_SELECTOR } from './vim/windows';
 
 const LINE_STEP = 64;
 
@@ -25,10 +25,10 @@ function halfPage(): number {
   return Math.round((streamScroller()?.clientHeight ?? 600) / 2);
 }
 
-/** true = consumed. The file tree keeps its own keys; inside a code editor, cursor keys stay Monaco's. */
+/** true = consumed. The file tree and the comments drawer keep their own keys; inside a code editor, cursor keys stay Monaco's. */
 export function handleStreamKey(e: KeyboardEvent): boolean {
   const el = e.target instanceof Element ? e.target : null;
-  if (e.metaKey || e.altKey || el?.closest(TREE_PANE_SELECTOR)) return false;
+  if (e.metaKey || e.altKey || el?.closest(TREE_PANE_SELECTOR) || ownsKeys(el)) return false;
   if (e.ctrlKey) {
     if (e.key === 'd') scrollStreamBy(halfPage());
     else if (e.key === 'u') scrollStreamBy(-halfPage());

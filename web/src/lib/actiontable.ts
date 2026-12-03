@@ -113,7 +113,7 @@ export const ACTIONS: readonly ActionDef[] = [
   },
   { id: 'next-comment', label: 'Next comment in this file', vimKeys: [']t'], helpGroup: 'comments' },
   { id: 'prev-comment', label: 'Previous comment in this file', vimKeys: ['[t'], helpGroup: 'comments' },
-  { id: 'comments-drawer', label: 'Toggle comments' },
+  { id: 'comments-drawer', label: 'Toggle comments', keys: ['Alt+C'], helpGroup: 'comments' },
   { id: 'copy-selection', label: 'Copy', needs: 'editor' },
   { id: 'permalink-open', label: 'Open GitHub permalink', needs: 'editor' },
   { id: 'permalink-copy', label: 'Copy GitHub permalink', needs: 'editor' },

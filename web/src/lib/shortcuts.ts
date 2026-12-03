@@ -5,6 +5,7 @@ import {
   nextFile,
   openPalette,
   toggleFlowMode,
+  toggleComments,
   toggleSidebar,
   toggleViewedAndAdvance,
 } from './actions';
@@ -17,6 +18,7 @@ import { locations } from './locations.svelte';
 import { IS_MAC } from './keys';
 import { settings } from './settings.svelte';
 import { handleVimKey, handleVimSearchKey, handleVimTreeFilterKey, installVim, streamHasVimTarget } from './vim/dispatch';
+import { isFindWidgetOpen } from './vim/search';
 import { workspace } from './workspace.svelte';
 
 function isModifier(e: KeyboardEvent): boolean {
@@ -110,6 +112,11 @@ function handle(e: KeyboardEvent, onSave: () => void): boolean {
     }
     if (code === 'KeyA') {
       toggleFlowMode();
+      return true;
+    }
+    // Off macOS, Alt+C toggles case-sensitive search while an editor's find widget is open (macOS: Cmd+Alt+C).
+    if (code === 'KeyC' && (IS_MAC || !isFindWidgetOpen(editors.focusedEditor()))) {
+      toggleComments();
       return true;
     }
   }

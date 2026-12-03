@@ -7,6 +7,7 @@ import { adjacentFile, findEntry, setViewed } from './files';
 import { flow, inStream, revealInStream, scrollToFile, setCursorCard, streamAvailable, streamFile } from './flow.svelte';
 import { back, forward, navigate } from './navigation';
 import { monaco } from './monaco';
+import { trackOverlayFocus } from './overlay';
 import { applyEditability } from './models';
 import { vim, setVimMode } from './vim/mode.svelte';
 import { settings, updateSettings } from './settings.svelte';
@@ -195,8 +196,24 @@ export function toggleSidebar(): void {
   updateSettings({ sidebarCollapsed: !settings.sidebarCollapsed });
 }
 
+let drawerFocus: { restore(): void } | null = null;
+
+/** The drawer takes the keyboard when it opens (FlowShell); closing it from inside gives the keyboard back. */
 export function toggleComments(): void {
-  flow.commentsOpen = !flow.commentsOpen;
+  if (flow.commentsOpen) {
+    closeComments();
+    return;
+  }
+  drawerFocus = trackOverlayFocus(() => editors.focus());
+  flow.commentsOpen = true;
+}
+
+export function closeComments(): void {
+  if (!flow.commentsOpen) return;
+  const hadFocus = !!document.activeElement?.closest('[data-comments-drawer]');
+  flow.commentsOpen = false;
+  if (hadFocus) drawerFocus?.restore();
+  drawerFocus = null;
 }
 
 export function focusFileTree(): void {

@@ -21,7 +21,7 @@ export const app = $state<{
 });
 
 let currentReviewId: string | null = null;
-let navigator: ((loc: Location) => void) | null = null;
+let navigator: ((loc: Location) => Promise<void>) | null = null;
 let pendingLocation: Location | null = null;
 const reviewListeners = new Set<(view: ReviewView, previous: ReviewView | null) => void>();
 
@@ -31,12 +31,12 @@ export function setReviewId(id: string | null): void {
 }
 
 /** shell: install the navigation implementation (navigation.ts); replays a location requested before. */
-export function setNavigator(fn: (loc: Location) => void): void {
+export function setNavigator(fn: (loc: Location) => Promise<void>): void {
   navigator = fn;
   if (pendingLocation) {
     const loc = pendingLocation;
     pendingLocation = null;
-    fn(loc);
+    void fn(loc);
   }
 }
 
@@ -120,10 +120,14 @@ export function removeThread(threadId: string): void {
   recountThreads(review);
 }
 
-/** Navigate (pushes history). For threadId, the comments controller reveals that thread once the editor shows it. */
-export function openLocation(loc: Location): void {
-  if (navigator) navigator(loc);
-  else pendingLocation = loc;
+/**
+ * Navigate (pushes history). For threadId, the comments controller reveals that thread once the editor shows it.
+ * Resolves once the location is shown.
+ */
+export function openLocation(loc: Location): Promise<void> {
+  if (navigator) return navigator(loc);
+  pendingLocation = loc;
+  return Promise.resolve();
 }
 
 /** Transient notice in the UI (toast). */

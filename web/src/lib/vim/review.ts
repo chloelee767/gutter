@@ -13,7 +13,7 @@ import { hunkFileOrder, StepTimeout, walkHunks, type Hunk } from './hunks';
 import { userInputCount, vim, type VimMode } from './mode.svelte';
 import { stepStops } from './stops';
 import { revealColumn } from './view';
-import { paneTarget, TREE_PANE_SELECTOR, type Pane } from './windows';
+import { ownsKeys, paneTarget, TREE_PANE_SELECTOR, type Pane } from './windows';
 
 /** One step of a walk or landing (a file load, a diff) that takes longer than this is given up. */
 const STEP_TIMEOUT_MS = 10_000;
@@ -277,6 +277,11 @@ export function focusPane(move: 'left' | 'right' | 'next'): void {
   // Like vim, Ctrl-w ends VISUAL: the cursor maps from the head and no stale selection is left behind.
   const visual = isVisualMode() ? (visualEditor() ?? editors.activeEditor()) : null;
   if (visual) collapseVisual(visual);
+  // The comments drawer is not one of the panes: any move leaves it for the code.
+  if (ownsKeys(document.activeElement)) {
+    editors.focus();
+    return;
+  }
   const inTree = !!document.activeElement?.closest(TREE_PANE_SELECTOR);
   const current: Pane = inTree ? 'tree' : (editors.currentPane() ?? editors.activeSide());
   const target = paneTarget(['tree', ...editors.availableSides()], current, move);

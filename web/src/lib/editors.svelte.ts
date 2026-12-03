@@ -6,7 +6,7 @@ import { api, ApiRequestError } from './api';
 import { attachComments, type AttachOptions, type CommentsAttachment } from './comments';
 import { hasDiff } from './features';
 import { findEntry } from './files';
-import { activeSurface, inStream, type EditorSurface } from './flow.svelte';
+import { activeSurface, cardFor, inStream, type EditorSurface } from './flow.svelte';
 import { linkBaseModel, lspDidClose, lspDidSave, scheduleDidChange } from './lsp';
 import { oldLineToModifiedAnchor } from './linemap';
 import { isMarkdownPath, type RenderedDocHandle } from './rendered';
@@ -1317,6 +1317,20 @@ class EditorController {
   activeAttachment(): CommentsAttachment | null {
     const editor = this.activeEditor();
     return (this.streamSurface()?.attachments ?? this.attachments).find((a) => a.editor === editor) ?? null;
+  }
+
+  /** After a thread was revealed (comments drawer): the keyboard goes to its editor, on its line, or to the rendered view. */
+  focusThread(path: string, threadId: string): void {
+    const attachments = inStream() ? (cardFor(path)?.surface()?.attachments ?? []) : this.renderedView() ? [] : this.attachments;
+    for (const a of attachments) {
+      const stop = a.threadStops().find((s) => s.threadId === threadId);
+      const model = a.editor.getModel();
+      if (!stop || !model) continue;
+      a.editor.setPosition({ lineNumber: stop.line, column: model.getLineFirstNonWhitespaceColumn(stop.line) || 1 }, 'vim');
+      a.editor.focus();
+      return;
+    }
+    this.focus();
   }
 
   /** Side-by-side diff: comments wired into the side that is not active. */

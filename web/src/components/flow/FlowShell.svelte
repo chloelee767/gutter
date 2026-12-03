@@ -2,7 +2,7 @@
   // The flow layout: a quiet header, the file list on the canvas, and one stage that shows either every file in a
   // single scroll (the stream) or one file with the full editor (focus). Comments open as a drawer on the right.
   import { onMount } from 'svelte';
-  import { openPalette, showStream, toggleComments, toggleFlowMode, toggleSidebar } from '../../lib/actions';
+  import { closeComments, openPalette, showStream, toggleComments, toggleFlowMode, toggleSidebar } from '../../lib/actions';
   import { hasDiff, openThreadCount, viewedEnabled } from '../../lib/features';
   import { viewedProgress } from '../../lib/files';
   import { flow, scrollToFile, streamAvailable } from '../../lib/flow.svelte';
@@ -63,6 +63,20 @@
   const hashed = parseHash(window.location.hash);
   if (hashed && hashed.kind !== 'dir' && (hashed.kind === 'file' || hashed.line || hashed.threadId)) flow.mode = 'focus';
   else flow.mode = 'stream';
+
+  /** The drawer takes the keyboard on open: its tab-stop row, else the selected filter. Esc closes it. */
+  function drawerKeys(node: HTMLElement) {
+    const first = node.querySelector<HTMLElement>('[data-row][tabindex="0"]') ?? node.querySelector<HTMLElement>('[role="tab"][tabindex="0"]');
+    first?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeComments();
+    };
+    node.addEventListener('keydown', onKey);
+    return { destroy: () => node.removeEventListener('keydown', onKey) };
+  }
 
   onMount(() => {
     if (hashed?.kind === 'review-file' && flow.mode === 'stream') {
@@ -136,10 +150,10 @@
     </main>
 
     {#if flow.commentsOpen}
-      <aside class="drawer">
+      <aside class="drawer" data-own-keys data-comments-drawer use:drawerKeys>
         <div class="drawer-head">
           <span>Comments</span>
-          <button class="icon-btn" onclick={() => (flow.commentsOpen = false)} aria-label="Close comments"><Icon name="x" size={14} /></button>
+          <button class="icon-btn" onclick={closeComments} title="Close (Esc)" aria-label="Close comments"><Icon name="x" size={14} /></button>
         </div>
         <div class="drawer-body"><CommentsPanel /></div>
       </aside>

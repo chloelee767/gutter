@@ -196,14 +196,14 @@ export function scrollStreamTo(edge: 'top' | 'bottom'): void {
 
 /**
  * Shows a review file in the stream when the stream is on screen: a file, one of its lines, or a comment thread.
- * false = not a stream location (the caller opens it in the single-file view).
+ * Resolves once it is shown; null = not a stream location (the caller opens it in the single-file view).
  */
-export function revealInStream(loc: Location): boolean {
-  if (!inStream() || loc.kind !== 'review-file') return false;
+export function revealInStream(loc: Location): Promise<void> | null {
+  if (!inStream() || loc.kind !== 'review-file') return null;
   const card = cards.get(loc.path);
-  if (!card) return false;
-  if (loc.threadId) void card.revealThread(loc.threadId);
-  else if (loc.line) void card.revealLine(loc.line, loc.side ?? 'new');
-  else scrollToFile(loc.path);
-  return true;
+  if (!card) return null;
+  if (loc.threadId) return card.revealThread(loc.threadId);
+  if (loc.line) return card.revealLine(loc.line, loc.side ?? 'new');
+  scrollToFile(loc.path);
+  return Promise.resolve();
 }
