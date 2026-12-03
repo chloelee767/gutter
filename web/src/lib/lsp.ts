@@ -146,6 +146,11 @@ function identityTarget(model: ITextModel, position: monaco.IPosition): Target {
   return { model, position, back: (r) => r };
 }
 
+/** A language server request at `position` has a target: always on the new side, on unchanged lines of the old side. */
+export function canResolveTarget(model: ITextModel, position: monaco.IPosition): boolean {
+  return resolveTarget(model, position, false) !== null;
+}
+
 function resolveTarget(model: ITextModel, position: monaco.IPosition, explicit: boolean): Target | null {
   if (model.uri.scheme === 'file') return identityTarget(model, position);
   if (model.uri.scheme !== BASE_SCHEME) return null;

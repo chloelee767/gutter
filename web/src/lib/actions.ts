@@ -90,6 +90,11 @@ export function nextUnviewedFile(): void {
   if (target) openFile(target);
 }
 
+export function prevUnviewedFile(): void {
+  const target = adjacentFileTarget(-1, 1, { unviewedOnly: true });
+  if (target) openFile(target);
+}
+
 /** Marks the shown review file viewed (a plain file has nothing to mark); returns the next unviewed file to open. */
 export async function markViewedTarget(): Promise<string | null> {
   if (!viewedEnabled(app.review)) {
@@ -190,16 +195,12 @@ export function toggleSidebar(): void {
   updateSettings({ sidebarCollapsed: !settings.sidebarCollapsed });
 }
 
-export function showSidebarTab(tab: 'files' | 'comments'): void {
-  if (tab === 'comments') {
-    flow.commentsOpen = true;
-    return;
-  }
-  updateSettings({ sidebarCollapsed: false });
+export function toggleComments(): void {
+  flow.commentsOpen = !flow.commentsOpen;
 }
 
 export function focusFileTree(): void {
-  showSidebarTab('files');
+  updateSettings({ sidebarCollapsed: false });
   workspace.treeFocusPending = true;
 }
 
@@ -246,6 +247,27 @@ export function copyCurrentPath(): void {
   const view = workspace.view;
   if (view.kind === 'single' && view.opened) void copyText(view.opened.absPath, 'Copied path');
   else if (workspace.currentPath) void copyText(workspace.currentPath, 'Copied path');
+}
+
+/** The selection, or the cursor line with its newline when nothing is selected (like Mod+C). */
+export function copySelection(): void {
+  const editor = editors.activeEditor();
+  const model = editor?.getModel();
+  const selection = editor?.getSelection();
+  if (!model || !selection) return;
+  const text = selection.isEmpty() ? model.getLineContent(selection.positionLineNumber) + '\n' : model.getValueInRange(selection);
+  void copyText(text);
+}
+
+/** Runs a Monaco command (or an action added with addAction) in the active editor. */
+export function runInActiveEditor(id: string): void {
+  const editor = editors.activeEditor();
+  if (!editor) return;
+  editor.focus();
+  // Actions added with addAction() are found by getAction(); most built-in navigation is only a command.
+  const added = editor.getAction(id);
+  if (added) void added.run();
+  else editor.trigger('gutter', id, null);
 }
 
 export { back, forward };

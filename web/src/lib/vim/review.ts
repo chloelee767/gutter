@@ -6,7 +6,7 @@ import { hasDiff, NO_DIFF_NOTICE } from '../features';
 import { reviewTree } from '../files';
 import { activateCard, inStream } from '../flow.svelte';
 import { jump, navigate } from '../navigation';
-import { IS_MAC } from '../shortcuts';
+import { IS_MAC } from '../keys';
 import { app, notify, type Location } from '../state.svelte';
 import { collapseVisual, forgetWantedColumn, moveVisualToLine, visualEditor } from './commands';
 import { hunkFileOrder, StepTimeout, walkHunks, type Hunk } from './hunks';

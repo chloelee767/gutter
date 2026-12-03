@@ -80,6 +80,13 @@ export interface ReviewView {
   files: FileEntry[];
   threads: ResolvedThread[]; // all threads of the review (incl. files no longer in the diff)
   warnings: string[]; // non-fatal problems (e.g. "could not fetch PR, showing cached worktree")
+  lspFiles?: LspFiles; // set by the HTTP API: which files have a language server configured
+}
+
+/** Files a language server is configured for: by exact basename, or by extension (lowercase, with the dot). */
+export interface LspFiles {
+  filenames: string[];
+  extensions: string[];
 }
 
 /** What the UI offers for a review; web components read this rather than `target.kind`. */

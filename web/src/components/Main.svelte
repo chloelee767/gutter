@@ -9,7 +9,8 @@
   import { formatPathLabel, labelPath } from '../lib/paths';
   import { isMarkdownPath } from '../lib/rendered';
   import { settings } from '../lib/settings.svelte';
-  import { formatKeys } from '../lib/shortcuts';
+  import { formatKeys } from '../lib/keys';
+  import { actionTitle, labelOf, viewedCheckboxTitle } from '../lib/commands';
   import { app } from '../lib/state.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import Icon from './Icon.svelte';
@@ -23,7 +24,6 @@
 
   const view = $derived(workspace.view);
   const diffReview = $derived(hasDiff(app.review));
-  const fileStep = $derived(diffReview ? 'file' : 'file with comments');
   const entry = $derived(workspace.currentPath ? findEntry(workspace.currentPath, app.review) : null);
   const dirty = $derived(!!(workspace.currentHeadUri && workspace.dirty[workspace.currentHeadUri]));
   const diskChanged = $derived(!!(workspace.currentHeadUri && workspace.diskChanged[workspace.currentHeadUri]));
@@ -69,11 +69,11 @@
   {#if view.kind !== 'empty'}
     <div class="header">
       {#if streamAvailable()}
-        <button class="all-files" onclick={showStream} title={`Back to all files (${formatKeys('Alt+A')})`}><Icon name="back" size={14} />All files</button>
+        <button class="all-files" onclick={showStream} title={actionTitle('flow-mode')}><Icon name="back" size={14} />All files</button>
       {/if}
       <div class="nav">
-        <button class="icon-btn" onclick={back} disabled={!workspace.canBack} title={`Back (${formatKeys('Ctrl+-')})`} aria-label="Back"><Icon name="back" /></button>
-        <button class="icon-btn" onclick={forward} disabled={!workspace.canForward} title={`Forward (${formatKeys('Ctrl+Shift+-')})`} aria-label="Forward"><Icon name="forward" /></button>
+        <button class="icon-btn" onclick={back} disabled={!workspace.canBack} title={actionTitle('back')} aria-label={labelOf('back')}><Icon name="back" /></button>
+        <button class="icon-btn" onclick={forward} disabled={!workspace.canForward} title={actionTitle('forward')} aria-label={labelOf('forward')}><Icon name="forward" /></button>
       </div>
 
       {#if entry}
@@ -100,7 +100,7 @@
       {/if}
       {#if readOnly && (view.kind === 'diff' || view.kind === 'single')}<span class="badge outline" title="Edits are disabled for this file">read-only</span>{/if}
       {#if markdownToggle}
-        <div class="seg" role="group" aria-label="Markdown view" title={`Toggle rendered markdown (${formatKeys('Mod+Shift+V')})`}>
+        <div class="seg" role="group" aria-label="Markdown view" title={actionTitle('markdown-view')}>
           <button class:active={view.kind === 'rendered'} aria-pressed={view.kind === 'rendered'} onclick={() => view.kind !== 'rendered' && editors.toggleMarkdownView()}>Rendered</button>
           <button class:active={view.kind !== 'rendered'} aria-pressed={view.kind !== 'rendered'} onclick={() => view.kind === 'rendered' && editors.toggleMarkdownView()}>Source</button>
         </div>
@@ -110,17 +110,17 @@
 
       {#if workspace.saving}<span class="faint small">Saving…</span>{/if}
       {#if view.kind === 'diff' && settings.hideUnchanged}
-        <button class="icon-btn" onclick={() => editors.collapseUnchanged('all')} title="Collapse the unchanged lines again (zM; zc at the cursor)" aria-label="Collapse unchanged lines"><Icon name="fold" /></button>
+        <button class="icon-btn" onclick={() => editors.collapseUnchanged('all')} title={actionTitle('collapse-unchanged')} aria-label={labelOf('collapse-unchanged')}><Icon name="fold" /></button>
       {/if}
       {#if entry}
-        <label class="viewed" title={`Mark as viewed (${formatKeys('Alt+V')} marks and goes to the next unviewed file)`}>
+        <label class="viewed" title={viewedCheckboxTitle()}>
           <input type="checkbox" checked={entry.viewed} onchange={(e) => setViewed(entry, (e.currentTarget as HTMLInputElement).checked)} />
           Viewed
         </label>
       {/if}
       <div class="nav">
-        <button class="icon-btn" onclick={() => nextFile(-1)} title={`Previous ${fileStep} (${formatKeys('Alt+K')})`} aria-label={`Previous ${fileStep}`}><Icon name="up" /></button>
-        <button class="icon-btn" onclick={() => nextFile(1)} title={`Next ${fileStep} (${formatKeys('Alt+J')})`} aria-label={`Next ${fileStep}`}><Icon name="down" /></button>
+        <button class="icon-btn" onclick={() => nextFile(-1)} title={actionTitle('prev-file')} aria-label={labelOf('prev-file')}><Icon name="up" /></button>
+        <button class="icon-btn" onclick={() => nextFile(1)} title={actionTitle('next-file')} aria-label={labelOf('next-file')}><Icon name="down" /></button>
       </div>
     </div>
   {/if}

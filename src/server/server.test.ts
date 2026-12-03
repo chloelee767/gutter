@@ -182,6 +182,8 @@ describe('reviews API', () => {
   it('returns the review view, file diffs and all files', async () => {
     const view = await json<ReviewView>(`/api/reviews/${reviewId}`);
     expect(view.files.map((f) => f.path)).toEqual(['main.go']);
+    expect(view.lspFiles?.extensions).toContain('.go');
+    expect(view.lspFiles?.filenames).toContain('go.mod');
     const diff = await json<FileDiff>(`/api/reviews/${reviewId}/file?path=main.go`);
     expect(diff).toMatchObject({ status: 'modified', languageId: 'go', new: { content: 'package main\n\nfunc main() { println("hi") }\n' } });
     expect(await json(`/api/reviews/${reviewId}/files/all`)).toEqual({ paths: ['main.go', 'notes.txt'] });

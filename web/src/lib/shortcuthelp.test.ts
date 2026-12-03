@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ReviewView } from '../../../src/shared/types';
-import { FILES_REVIEW_LABELS, SHORTCUT_GROUPS, shortcutGroups } from './shortcuthelp';
+import { shortcutGroups, type ShortcutGroup } from './shortcuthelp';
 
 function review(diff: boolean): ReviewView {
   return {
@@ -20,25 +20,30 @@ function review(diff: boolean): ReviewView {
   };
 }
 
-const labels = (groups: typeof SHORTCUT_GROUPS) => groups.flatMap((g) => g.items.map((i) => `${i.keys.join(' ')}: ${i.label}`));
+const rows = (groups: ShortcutGroup[]) => groups.flatMap((g) => g.items);
+const row = (groups: ShortcutGroup[], label: string) => rows(groups).find((i) => i.label === label);
 
 describe('shortcutGroups', () => {
-  it('is the plain listing for a diff review', () => {
-    expect(shortcutGroups(review(true))).toBe(SHORTCUT_GROUPS);
+  it('files review help has no ]c row', () => {
+    const help = shortcutGroups(review(false), true);
+    expect(rows(help).some((i) => i.keys.includes(']c'))).toBe(false);
+    expect(row(help, 'Next file with open comments')?.keys).toEqual(['Alt+J', ']f']);
   });
 
-  it('overrides only labels that exist in the listing', () => {
-    const existing = new Set(SHORTCUT_GROUPS.flatMap((g) => g.items.map((i) => i.label)));
-    for (const label of Object.keys(FILES_REVIEW_LABELS)) expect(existing).toContain(label);
+  it('diff review, vim off: next file row shows Alt+J and, as all-files-view keys, J n ]f', () => {
+    expect(row(shortcutGroups(review(true), false), 'Next file')).toEqual({ label: 'Next file', keys: ['Alt+J'], streamKeys: ['J', 'n', ']f'] });
   });
 
-  it('relabels file steps and diff-only keys in a files review', () => {
-    const files = labels(shortcutGroups(review(false)));
-    expect(files).toContain('Alt+J Alt+K: Next / previous file with open comments');
-    expect(files).toContain(']f [f: Next / previous file with open comments');
-    expect(files).toContain('Alt+V: Toggle viewed (diff reviews only)');
-    expect(files).toContain('zR zM: Show / hide unchanged regions (diff reviews only)');
-    expect(files).toContain('M: Middle of screen (in VISUAL)');
-    expect(files).toContain('M: Mark unviewed (diff reviews only)');
+  it('diff review, vim on: next file row shows Alt+J and ]f; no Vim motions group when vim is off', () => {
+    expect(row(shortcutGroups(review(true), true), 'Next file')).toEqual({ label: 'Next file', keys: ['Alt+J', ']f'], streamKeys: undefined });
+    expect(shortcutGroups(review(true), true).map((g) => g.title)).toContain('Vim motions');
+    expect(shortcutGroups(review(true), false).map((g) => g.title)).not.toContain('Vim motions');
+  });
+
+  it('has no duplicate rows', () => {
+    for (const vim of [true, false]) {
+      const all = rows(shortcutGroups(review(true), vim)).map((i) => `${i.label}: ${i.keys.join(' ')}`);
+      expect(new Set(all).size).toBe(all.length);
+    }
   });
 });

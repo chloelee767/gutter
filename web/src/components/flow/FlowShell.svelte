@@ -2,12 +2,13 @@
   // The flow layout: a quiet header, the file list on the canvas, and one stage that shows either every file in a
   // single scroll (the stream) or one file with the full editor (focus). Comments open as a drawer on the right.
   import { onMount } from 'svelte';
-  import { openPalette, showStream, toggleFlowMode, toggleSidebar } from '../../lib/actions';
+  import { openPalette, showStream, toggleComments, toggleFlowMode, toggleSidebar } from '../../lib/actions';
   import { hasDiff, openThreadCount, viewedEnabled } from '../../lib/features';
   import { viewedProgress } from '../../lib/files';
   import { flow, scrollToFile, streamAvailable } from '../../lib/flow.svelte';
   import { saveSettings, settings } from '../../lib/settings.svelte';
-  import { formatKeys } from '../../lib/shortcuts';
+  import { formatKeys } from '../../lib/keys';
+  import { actionTitle, labelOf } from '../../lib/commands';
   import { app } from '../../lib/state.svelte';
   import { parseHash } from '../../lib/urlstate';
   import { vim, type VimMode } from '../../lib/vim/mode.svelte';
@@ -72,7 +73,7 @@
 
 <div class="flow-shell">
   <header class="bar">
-    <button class="icon-btn" class:on={!settings.sidebarCollapsed} onclick={toggleSidebar} title={`Toggle file list (${formatKeys('Mod+B')})`} aria-label="Toggle file list">
+    <button class="icon-btn" class:on={!settings.sidebarCollapsed} onclick={toggleSidebar} title={actionTitle('sidebar')} aria-label={labelOf('sidebar')}>
       <Icon name="sidebar" />
     </button>
     <a class="logo" href="/" title="All reviews">gutter</a>
@@ -86,7 +87,7 @@
       {/if}
     </span>
     {#if review.pr}
-      <a class="pr" href={review.pr.url} target="_blank" rel="noreferrer noopener" title="Open on GitHub">#{review.pr.number}<Icon name="external" size={12} /></a>
+      <a class="pr" href={review.pr.url} target="_blank" rel="noreferrer noopener" title={labelOf('github')}>#{review.pr.number}<Icon name="external" size={12} /></a>
     {/if}
     {#if !workspace.connected}<span class="badge danger" title="Lost connection to the gutter server; retrying">offline</span>{/if}
 
@@ -102,7 +103,7 @@
     {#if dirtyCount > 0}<span class="badge warn" title={`Unsaved changes (${formatKeys('Mod+S')} to save)`}>{dirtyCount} unsaved</span>{/if}
 
     {#if stream}
-      <div class="seg" role="group" aria-label="View" title={`Switch view (${formatKeys('Alt+A')})`}>
+      <div class="seg" role="group" aria-label="View" title={actionTitle('flow-mode')}>
         <button class:active={mode === 'stream'} aria-pressed={mode === 'stream'} onclick={showStream}>All files</button>
         <button class:active={mode === 'focus'} aria-pressed={mode === 'focus'} onclick={() => mode === 'stream' && toggleFlowMode()}>One file</button>
       </div>
@@ -113,10 +114,10 @@
         {progress.viewed}/{progress.total}
       </span>
     {/if}
-    <button class="btn ghost chip-btn" class:on={flow.commentsOpen} onclick={() => (flow.commentsOpen = !flow.commentsOpen)} title="Comments" aria-pressed={flow.commentsOpen}>
+    <button class="btn ghost chip-btn" class:on={flow.commentsOpen} onclick={toggleComments} title={actionTitle('comments-drawer')} aria-pressed={flow.commentsOpen}>
       <Icon name="comment" size={14} />{openThreads}
     </button>
-    <button class="btn ghost chip-btn search" onclick={() => openPalette()} title="Go to file, symbol, command">
+    <button class="btn ghost chip-btn search" onclick={() => openPalette()} title={actionTitle('palette')}>
       <Icon name="search" size={14} /><kbd class="sm">{formatKeys('Mod+P')}</kbd>
     </button>
     <LspPill compact />

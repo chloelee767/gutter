@@ -3,7 +3,7 @@
   import { hasDiff, openThreadCount } from '../lib/features';
   import { viewedProgress } from '../lib/files';
   import { targetLabel } from '../lib/format';
-  import { formatKeys } from '../lib/shortcuts';
+  import { formatKeys } from '../lib/keys';
   import { app } from '../lib/state.svelte';
 
   const review = $derived(app.review!);

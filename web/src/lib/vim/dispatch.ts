@@ -1,13 +1,15 @@
 // Vim key routing: resolves the context a key belongs to, feeds the key sequence, runs or routes the command,
 // and installs the listeners vim needs outside handle(): Esc after Monaco, focus rules, selection -> VISUAL.
 import { back, forward, markUnviewed, openPalette, setHideUnchanged, toggleFlowMode } from '../actions';
+import type { ActionId } from '../actiontable';
+import { actionAvailability } from '../commands';
 import { editors } from '../editors.svelte';
 import { hasDiff, NO_DIFF_NOTICE } from '../features';
 import { activateCard, activeSurface, adjacentCard, cardFor, inStream, scrollStreamBy, settleStreamCursor, streamFile, streamScroller } from '../flow.svelte';
 import { monaco } from '../monaco';
 import { settings } from '../settings.svelte';
 import { app } from '../state.svelte';
-import { IS_MAC } from '../shortcuts';
+import { IS_MAC } from '../keys';
 import { jump } from '../navigation';
 import { isRenderedScroll } from '../rendered';
 import { pushToast, pushToastThrottled } from '../toasts.svelte';
@@ -59,7 +61,7 @@ const TEXT_INPUT = '.native-edit-context, .ime-text-area, textarea.inputarea';
 /** Parts of an editor with selectable text of their own (not chrome): comment zones, find, peek, hover. */
 const EDITOR_CONTENT = '.view-zones, .overlayWidgets, .contentWidgets, .overflowingContentWidgets';
 
-let sequence: KeySequence | null = null;
+const sequence = new KeySequence({ mac: IS_MAC });
 let sequenceOwner: { context: VimContext; editor: ICodeEditor | null; model: monaco.editor.ITextModel | null; view: MainView } | null = null;
 let pendingTimer: ReturnType<typeof setTimeout> | undefined;
 let onboarded = false;
@@ -69,13 +71,8 @@ let focusOutTimer: ReturnType<typeof setTimeout> | undefined;
 let lastPointerDown: Element | null = null;
 const escapesClosingHover = new WeakSet<KeyboardEvent>();
 
-// Created lazily: IS_MAC is still uninitialized while the shortcuts.ts <-> dispatch.ts import cycle evaluates.
-function keySequence(): KeySequence {
-  return (sequence ??= new KeySequence({ mac: IS_MAC }));
-}
-
 export function cancelPendingKeys(): void {
-  sequence?.reset();
+  sequence.reset();
   sequenceOwner = null;
   clearTimeout(pendingTimer);
   vim.pending = '';
@@ -93,7 +90,7 @@ function startedHere(target: KeyTarget): boolean {
 }
 
 function publishPending(target: KeyTarget): void {
-  const pending = keySequence().pending;
+  const pending = sequence.pending;
   vim.pending = pending;
   clearTimeout(pendingTimer);
   if (pending) {
@@ -226,13 +223,34 @@ async function runInEditor(command: VimCommand, count: number | null, target: Ke
   if (editor) await runEditorCommand(editor, command, count);
 }
 
+/** Vim commands that are table actions with a context: unavailable, they say why (eg. `gd` in the rendered view). */
+const ACTION_OF: Partial<Record<VimCommand, ActionId>> = {
+  definition: 'definition',
+  typeDefinition: 'type-definition',
+  implementation: 'implementations',
+  references: 'references',
+  hover: 'hover',
+  comment: 'add-comment',
+  find: 'find',
+};
+
 /** Commands not listed here run in the editor. */
 async function route(command: VimCommand, count: number | null, target: KeyTarget): Promise<void> {
   const n = count ?? 1;
+  const id = ACTION_OF[command];
+  const state = id ? actionAvailability(id) : null;
+  if (state?.state === 'disabled') {
+    pushToast(state.reason);
+    return;
+  }
   if (inStream() && (await routeInStream(command, count, target))) return;
   const rendered = editors.renderedView();
   if (rendered && isRenderedScroll(command)) {
     rendered.scroll(command, count);
+    return;
+  }
+  if (rendered && command === 'comment') {
+    rendered.commentOnSelection();
     return;
   }
   if (rendered && (command === 'nextThread' || command === 'prevThread')) {
@@ -366,7 +384,7 @@ export function handleVimKey(e: KeyboardEvent): boolean {
     if (!MODIFIER_KEYS.has(e.key)) cancelPendingKeys();
     return false;
   }
-  const seq = keySequence();
+  const seq = sequence;
   // Clearing vim.pending from outside (toggling vim) also cancels the sequence.
   if (!startedHere(target) || seq.pending !== vim.pending) seq.reset();
   // A mouse selection enters VISUAL by accident as often as on purpose: NORMAL-only keys leave it and run as NORMAL.

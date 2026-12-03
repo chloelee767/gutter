@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest';
+import { ACTIONS, action, availability, formatActionTitle, type ActionContext } from './actiontable';
+import { formatKeys } from './keys';
+
+const diffReview: ActionContext = {
+  diff: true,
+  stream: false,
+  file: true,
+  markdown: true,
+  viewKind: 'diff',
+  editor: { side: 'new', oldSideResolvable: true, lspUnavailable: null },
+};
+
+describe('ACTIONS', () => {
+  it('every action id is unique and every label is unique', () => {
+    expect(new Set(ACTIONS.map((a) => a.id)).size).toBe(ACTIONS.length);
+    expect(new Set(ACTIONS.map((a) => a.label)).size).toBe(ACTIONS.length);
+  });
+
+  it('no two actions share a plain key, a vim key or an all-files-view key', () => {
+    for (const field of ['keys', 'vimKeys', 'streamKeys'] as const) {
+      const all = ACTIONS.flatMap((a) => (a[field] ?? []).map(formatKeys));
+      expect(new Set(all).size, field).toBe(all.length);
+    }
+  });
+});
+
+describe('availability', () => {
+  it('diffOnly action in a files review -> hidden', () => {
+    expect(availability(action('next-change'), { ...diffReview, diff: false })).toEqual({ state: 'hidden' });
+  });
+
+  it("needs 'lsp' in the rendered view -> disabled, 'Not available in the rendered view'", () => {
+    expect(availability(action('references'), { ...diffReview, viewKind: 'rendered', editor: null })).toEqual({
+      state: 'disabled',
+      reason: 'Not available in the rendered view',
+    });
+  });
+
+  it("needs 'editor' without an editor -> disabled, 'No code editor'", () => {
+    expect(availability(action('add-comment'), { ...diffReview, viewKind: 'placeholder', editor: null })).toEqual({
+      state: 'disabled',
+      reason: 'No code editor',
+    });
+  });
+
+  it("needs 'lsp' on the old side with oldSideResolvable false -> disabled, old-side reason", () => {
+    const ctx: ActionContext = { ...diffReview, editor: { side: 'old', oldSideResolvable: false, lspUnavailable: null } };
+    expect(availability(action('definition'), ctx)).toEqual({
+      state: 'disabled',
+      reason: 'No language server answer for the old side of a changed line',
+    });
+  });
+
+  it("needs 'lsp' on the old side of a file with no language server -> the language server reason", () => {
+    const ctx: ActionContext = { ...diffReview, editor: { ...diffReview.editor!, side: 'old', oldSideResolvable: false, lspUnavailable: 'No language server for this file' } };
+    expect(availability(action('references'), ctx)).toEqual({ state: 'disabled', reason: 'No language server for this file' });
+  });
+
+  it("needs 'lsp' with lspUnavailable 'gopls not found' -> disabled with that message", () => {
+    const ctx: ActionContext = { ...diffReview, editor: { side: 'new', oldSideResolvable: true, lspUnavailable: 'gopls not found' } };
+    expect(availability(action('hover'), ctx)).toEqual({ state: 'disabled', reason: 'gopls not found' });
+  });
+
+  it("needs 'lsp' with lspUnavailable null (no status yet / starting / stopped) -> enabled", () => {
+    expect(availability(action('implementations'), diffReview)).toEqual({ state: 'enabled' });
+  });
+
+  it("needs 'file' or 'editor' with no file shown -> disabled, 'No file open'", () => {
+    const empty: ActionContext = { ...diffReview, file: false, viewKind: 'empty', editor: null };
+    expect(availability(action('go-to-line'), empty)).toEqual({ state: 'disabled', reason: 'No file open' });
+    expect(availability(action('definition'), empty)).toEqual({ state: 'disabled', reason: 'No file open' });
+  });
+
+  it("needs 'editor' on the old side of a changed line -> enabled", () => {
+    const ctx: ActionContext = { ...diffReview, editor: { side: 'old', oldSideResolvable: false, lspUnavailable: null } };
+    expect(availability(action('add-comment'), ctx)).toEqual({ state: 'enabled' });
+  });
+
+  it('add-comment in the rendered view -> enabled (it comments on the selected text)', () => {
+    expect(availability(action('add-comment'), { ...diffReview, viewKind: 'rendered', editor: null })).toEqual({ state: 'enabled' });
+  });
+
+  it("markdown-view on a file that cannot render -> disabled, 'Not a markdown file'", () => {
+    expect(availability(action('markdown-view'), { ...diffReview, markdown: false })).toEqual({ state: 'disabled', reason: 'Not a markdown file' });
+  });
+
+  it("markdown-view in the stream -> disabled, 'Switch to one file to toggle rendered markdown'", () => {
+    expect(availability(action('markdown-view'), { ...diffReview, stream: true })).toEqual({
+      state: 'disabled',
+      reason: 'Switch to one file to toggle rendered markdown',
+    });
+  });
+});
+
+describe('formatActionTitle', () => {
+  it('shows the global key, then the vim key with vim keys on', () => {
+    expect(formatActionTitle(action('next-file'), { vimKeys: true, stream: false, diff: true })).toBe(`Next file (${formatKeys('Alt+J')}, ]f)`);
+  });
+
+  it('shows the all-files-view key with vim keys off, in that view only', () => {
+    expect(formatActionTitle(action('next-file'), { vimKeys: false, stream: true, diff: true })).toBe(`Next file (${formatKeys('Alt+J')}, J)`);
+    expect(formatActionTitle(action('next-file'), { vimKeys: false, stream: false, diff: true })).toBe(`Next file (${formatKeys('Alt+J')})`);
+  });
+
+  it('uses the files review label', () => {
+    expect(formatActionTitle(action('prev-file'), { vimKeys: false, stream: false, diff: false })).toBe(`Previous file with open comments (${formatKeys('Alt+K')})`);
+  });
+});

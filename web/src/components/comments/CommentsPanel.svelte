@@ -6,6 +6,7 @@
   import { commentsFilter, setCommentsFilter } from '../../lib/comments/filter.svelte';
   import { addCommentKeys, clock } from '../../lib/comments/ui.svelte';
   import { hasDiff } from '../../lib/features';
+  import { settings } from '../../lib/settings.svelte';
   import { app, openLocation } from '../../lib/state.svelte';
 
   const filter = $derived(commentsFilter.value);
@@ -91,7 +92,7 @@
   {#if threads.length === 0}
     <div class="empty-state">
       <p class="title">No comments yet</p>
-      <p>Hover a line number and click <span class="plus">+</span> (drag to cover several lines), or select lines and press <kbd>{addCommentKeys}</kbd>.</p>
+      <p>Hover a line number and click <span class="plus">+</span> (drag to cover several lines), or select lines and press <kbd>{addCommentKeys}</kbd>{#if settings.vimKeys} (vim: <kbd>gcc</kbd>, or <kbd>gc</kbd> in VISUAL){/if}.</p>
     </div>
   {:else if groups.length === 0}
     <div class="empty-state">

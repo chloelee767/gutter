@@ -2,7 +2,8 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import type { FileEntry } from '../../../src/shared/types';
   import { saveWithFeedback } from '../lib/actions';
-  import { commands, type Command } from '../lib/commands';
+  import { PALETTE_PREFIX } from '../lib/actiontable';
+  import { commands, labelOf, runAction, type PaletteCommand } from '../lib/commands';
   import { editors } from '../lib/editors.svelte';
   import { inStream } from '../lib/flow.svelte';
   import { hasDiff } from '../lib/features';
@@ -14,7 +15,6 @@
   import { monaco } from '../lib/monaco';
   import { jump, navigate, navigateToUri } from '../lib/navigation';
   import { formatPathLabel, labelPath } from '../lib/paths';
-  import { formatKeys } from '../lib/shortcuts';
   import { settings } from '../lib/settings.svelte';
   import { app, openLocation } from '../lib/state.svelte';
   import { pushToast } from '../lib/toasts.svelte';
@@ -23,7 +23,7 @@
 
   type Item =
     | { kind: 'file'; path: string; entry: FileEntry | null; positions: number[] }
-    | { kind: 'command'; cmd: Command; positions: number[] }
+    | { kind: 'command'; cmd: PaletteCommand; positions: number[] }
     | { kind: 'line'; line: number; column: number | null }
     | { kind: 'save' }
     | { kind: 'quit' }
@@ -118,7 +118,7 @@
     const review = app.review;
     if (!review) return [];
     if (mode === 'command') {
-      return fuzzyFilter(commands(), term, (c) => c.label, MAX_ITEMS).map((r) => ({ kind: 'command' as const, cmd: r.item, positions: r.match.positions }));
+      return fuzzyFilter(commands(), term, (c) => c.search, MAX_ITEMS).map((r) => ({ kind: 'command' as const, cmd: r.item, positions: r.match.positions }));
     }
     if (mode === 'line') {
       const query = parseLineQuery(term);
@@ -156,6 +156,17 @@
 
   function choose(item: Item | undefined) {
     if (!item || item.kind === 'message') return;
+    if (item.kind === 'command' && item.cmd.availability.state === 'disabled') {
+      pushToast(item.cmd.availability.reason);
+      return;
+    }
+    // Go to line / symbol: switch this palette's mode (closing and reopening in one tick would not remount it).
+    const prefix = item.kind === 'command' ? PALETTE_PREFIX[item.cmd.def.id] : undefined;
+    if (prefix) {
+      query = prefix;
+      inputEl?.focus();
+      return;
+    }
     close();
     const review = app.review!;
     switch (item.kind) {
@@ -164,7 +175,7 @@
         else navigate({ kind: 'file', absPath: `${review.headRoot.replace(/\/$/, '')}/${item.path}` });
         break;
       case 'command':
-        item.cmd.run();
+        runAction(item.cmd.def.id);
         break;
       case 'line': {
         const model = editors.activeModel();
@@ -278,6 +289,8 @@
         <div
           class="item"
           class:selected={i === selected}
+          class:disabled={item.kind === 'command' && item.cmd.availability.state === 'disabled'}
+          aria-disabled={item.kind === 'command' && item.cmd.availability.state === 'disabled'}
           role="option"
           aria-selected={i === selected}
           tabindex="-1"
@@ -295,14 +308,18 @@
             <span class="secondary">{#each highlightSegments(dir, item.positions) as s, si (si)}{#if s.hit}<mark>{s.text}</mark>{:else}{s.text}{/if}{/each}</span>
             {#if item.entry?.viewed}<span class="badge outline">viewed</span>{/if}
           {:else if item.kind === 'command'}
-            <span class="primary">{#each highlightSegments(item.cmd.label, item.positions) as s, si (si)}{#if s.hit}<mark>{s.text}</mark>{:else}{s.text}{/if}{/each}</span>
+            <span class="primary">{#each highlightSegments(item.cmd.label, item.positions, item.cmd.search.length - item.cmd.label.length) as s, si (si)}{#if s.hit}<mark>{s.text}</mark>{:else}{s.text}{/if}{/each}</span>
+            {#if item.cmd.on !== null}<span class="badge" class:accent={item.cmd.on} class:outline={!item.cmd.on}>{item.cmd.on ? 'on' : 'off'}</span>{/if}
             <span class="spacer"></span>
-            {#if settings.vimKeys && item.cmd.vimKeys}<kbd>{formatKeys(item.cmd.vimKeys)}</kbd>{/if}
-            {#if item.cmd.keys}<kbd>{formatKeys(item.cmd.keys)}</kbd>{/if}
+            {#if item.cmd.availability.state === 'disabled'}
+              <span class="reason">{item.cmd.availability.reason}</span>
+            {:else}
+              {#if item.cmd.keys}<kbd>{item.cmd.keys}</kbd>{/if}
+            {/if}
           {:else if item.kind === 'line'}
             <span class="primary">Go to line {item.line}{item.column ? `, column ${item.column}` : ''}</span>
           {:else if item.kind === 'save'}
-            <span class="primary">Save file (:w)</span>
+            <span class="primary">{labelOf('save')} (:w)</span>
           {:else if item.kind === 'quit'}
             <span class="primary">Quit</span>
           {:else if item.kind === 'symbol'}
@@ -367,6 +384,16 @@
   }
   .item.selected {
     background: var(--bg-active);
+  }
+  .item.disabled .primary {
+    color: var(--text-faint);
+  }
+  .reason {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-faint);
+    font-size: var(--fs-small);
   }
   .lead {
     width: 16px;

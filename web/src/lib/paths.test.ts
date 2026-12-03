@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatPathLabel, isPlainRelPath, labelPath } from './paths';
+import { formatPathLabel, hasLanguageServer, isPlainRelPath, labelPath } from './paths';
 
 const label = (abs: string, roots = {}) => formatPathLabel(labelPath(abs, roots));
 
@@ -42,5 +42,25 @@ describe('isPlainRelPath', () => {
     for (const path of ['', '../a.md', 'docs/../../a.md', './a.md', 'docs//a.md', 'docs/', '/etc/hosts']) {
       expect(isPlainRelPath(path), path).toBe(false);
     }
+  });
+});
+
+describe('hasLanguageServer', () => {
+  const files = { filenames: ['go.mod'], extensions: ['.go', '.ts'] };
+
+  it('matches by extension, case-insensitively, or by exact basename', () => {
+    expect(hasLanguageServer(files, '/r/main.go')).toBe(true);
+    expect(hasLanguageServer(files, '/r/src/App.TS')).toBe(true);
+    expect(hasLanguageServer(files, '/r/go.mod')).toBe(true);
+  });
+
+  it('no server for other files, dotfiles or files without an extension', () => {
+    expect(hasLanguageServer(files, '/r/README.md')).toBe(false);
+    expect(hasLanguageServer(files, '/r/.go')).toBe(false);
+    expect(hasLanguageServer(files, '/r/Makefile')).toBe(false);
+  });
+
+  it('unknown (no review yet) counts as having one', () => {
+    expect(hasLanguageServer(undefined, '/r/README.md')).toBe(true);
   });
 });

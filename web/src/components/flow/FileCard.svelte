@@ -17,7 +17,8 @@
   import { baseEditorOptions, diffEditorOptions, DIFF_SIZE_LIMIT, monaco } from '../../lib/monaco';
   import { navigate } from '../../lib/navigation';
   import { settings } from '../../lib/settings.svelte';
-  import { formatKeys } from '../../lib/shortcuts';
+  import { formatKeys } from '../../lib/keys';
+  import { actionKeys, actionTitle, labelOf, viewedCheckboxTitle } from '../../lib/commands';
   import { app, notify } from '../../lib/state.svelte';
   import { collapseAllUnchanged, collapseUnchangedAt } from '../../lib/unchanged';
   import { workspace } from '../../lib/workspace.svelte';
@@ -624,15 +625,15 @@
 <article class="card" class:collapsed class:viewed={entry.viewed} bind:this={cardEl} data-path={entry.path}>
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <header class="head" style:height="{CARD_HEADER_H}px" onclick={(e) => !(e.target as Element).closest('button, label, a') && toggleCollapsed()}>
-    <button class="icon-btn sm chev" onclick={toggleCollapsed} aria-label={collapsed ? 'Expand file' : 'Collapse file'} aria-expanded={!collapsed}>
+    <button class="icon-btn sm chev" onclick={toggleCollapsed} title={actionTitle('collapse-file')} aria-label={collapsed ? 'Expand file' : 'Collapse file'} aria-expanded={!collapsed}>
       <Icon name={collapsed ? 'chevron-right' : 'chevron-down'} size={14} />
     </button>
     <span class="status s-{entry.status}" title={statusWord(entry.status)}></span>
-    <button class="path" onclick={openAlone} title="Open this file on its own (o)">
+    <button class="path" onclick={openAlone} title={`Open on its own (${actionKeys('flow-mode')})`}>
       {#if renamed}<span class="old">{entry.oldPath} →</span>{/if}
       <span class="dir">{entry.path.slice(0, slash + 1)}</span><span class="name">{entry.path.slice(slash + 1)}</span>
     </button>
-    <button class="icon-btn sm copy" onclick={() => copyText(entry.path, 'Copied path')} title="Copy path" aria-label="Copy path"><Icon name="copy" size={14} /></button>
+    <button class="icon-btn sm copy" onclick={() => copyText(entry.path, 'Copied path')} title={labelOf('copy-path')} aria-label={labelOf('copy-path')}><Icon name="copy" size={14} /></button>
     {#if !entry.binary}
       <span class="counts">
         {#if entry.additions > 0}<span class="add-count">+{entry.additions}</span>{/if}
@@ -649,12 +650,12 @@
     {/if}
     <span class="grow"></span>
     {#if layoutKind === 'diff' && settings.hideUnchanged && !collapsed}
-      <button class="icon-btn sm fold" onclick={collapseUnchanged} title="Collapse the unchanged lines again (zc)" aria-label="Collapse unchanged lines"><Icon name="fold" size={14} /></button>
+      <button class="icon-btn sm fold" onclick={collapseUnchanged} title="Collapse unchanged lines in this file" aria-label="Collapse unchanged lines in this file"><Icon name="fold" size={14} /></button>
     {/if}
     {#if entry.threadCount > 0}
       <span class="threads" title="Open comment threads"><Icon name="comment" size={14} />{entry.threadCount}</span>
     {/if}
-    <label class="viewed-toggle" title="Mark as viewed (v)">
+    <label class="viewed-toggle" title={viewedCheckboxTitle()}>
       <input type="checkbox" checked={entry.viewed} onchange={(e) => void toggleViewed(e.currentTarget.checked)} />
       Viewed
     </label>

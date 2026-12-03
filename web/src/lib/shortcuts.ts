@@ -13,12 +13,10 @@ import { inStream } from './flow.svelte';
 import { handleStreamKey } from './flowkeys';
 import { focusedCodeEditor, locations, showLocations } from './locations.svelte';
 import { handlePeekKey } from './peekkeys';
-import { IS_MAC } from './shortcuthelp';
+import { IS_MAC } from './keys';
 import { settings } from './settings.svelte';
 import { handleVimKey, handleVimSearchKey, handleVimTreeFilterKey, installVim, streamHasVimTarget } from './vim/dispatch';
 import { workspace } from './workspace.svelte';
-
-export { formatKeys, IS_MAC, SHORTCUT_GROUPS, shortcutGroups, type ShortcutGroup, type ShortcutInfo } from './shortcuthelp';
 
 function isModifier(e: KeyboardEvent): boolean {
   return IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;

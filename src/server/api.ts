@@ -47,8 +47,9 @@ function authorFrom(body: Record<string, unknown>): string {
   return optionalString(body.author, 'author')?.trim() || defaultAuthor();
 }
 
-/** Start language servers for the review's languages early, so indexing overlaps with reading. */
-function warm(ctx: ApiContext, view: ReviewView): ReviewView {
+/** Says which files have a language server, and starts the review's servers early so indexing overlaps with reading. */
+function withLsp(ctx: ApiContext, view: ReviewView): ReviewView {
+  view.lspFiles = ctx.hub.lspFiles();
   if (!view.features.diff) return view;
   try {
     const languages = new Set<string>();
@@ -116,7 +117,7 @@ const routes: Route[] = [
   {
     method: 'GET',
     pattern: new RegExp(`^/api/reviews/${ID}$`),
-    handler: async ({ params, ctx }) => warm(ctx, await ctx.reviews.view(params[0]!)),
+    handler: async ({ params, ctx }) => withLsp(ctx, await ctx.reviews.view(params[0]!)),
   },
   {
     method: 'DELETE',
@@ -129,7 +130,7 @@ const routes: Route[] = [
   {
     method: 'POST',
     pattern: new RegExp(`^/api/reviews/${ID}/refresh$`),
-    handler: async ({ params, ctx }) => warm(ctx, await ctx.reviews.view(params[0]!, { refresh: true })),
+    handler: async ({ params, ctx }) => withLsp(ctx, await ctx.reviews.view(params[0]!, { refresh: true })),
   },
   {
     method: 'GET',

@@ -1,6 +1,8 @@
 // Per-thread view state shared by thread cards and editor controllers (thread ids are unique per review).
 
 import type { ResolvedThread } from '../../../../src/shared/types';
+import { action } from '../actiontable';
+import { formatKeys } from '../keys';
 
 const collapsedOverride = $state<Record<string, boolean>>({});
 const flashing = $state<Record<string, boolean>>({});
@@ -39,7 +41,6 @@ export const threadUi = {
 export const clock = $state({ now: Date.now() });
 if (typeof window !== 'undefined') setInterval(() => (clock.now = Date.now()), 30_000);
 
-export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
-export const modKey = isMac ? '⌘' : 'Ctrl';
-/** Shortcut for "Add Comment" as shown in hints (on macOS the browser reserves Cmd+Opt+C). */
-export const addCommentKeys = isMac ? '⌃⌥C' : 'Ctrl+Alt+C';
+export const modKey = formatKeys('Mod');
+/** Shortcut for "Add comment" as shown in hints. */
+export const addCommentKeys = formatKeys(action('add-comment').keys![0]);

@@ -31,7 +31,7 @@
     type HighlightRange,
   } from '../lib/render/sourcemap';
   import { commentableSelection, highlightsFor, isExternalHref, lineToOffset, linkTarget, type RenderedDocHandle, type RenderedScroll } from '../lib/rendered';
-  import { formatKeys } from '../lib/shortcuts';
+  import { formatKeys } from '../lib/keys';
   import { app, notify, openLocation } from '../lib/state.svelte';
   import type { TextOffsets } from '../lib/textoffsets';
   import { formatHash } from '../lib/urlstate';
@@ -432,7 +432,7 @@
       notify(UNMATCHED_MESSAGE, 'error');
       return;
     }
-    const sel = readSelection();
+    const sel = readSelection() ?? selected;
     if (sel) openComposer(sel);
     else notify('Select some text in the document to comment on it');
   }
@@ -510,6 +510,7 @@
       }
     },
     stepThread,
+    commentOnSelection,
     focus: () => scroller?.focus({ preventScroll: true }),
   };
 
@@ -618,7 +619,10 @@
       if (e.shiftKey || e.key === 'Shift' || ((e.metaKey || e.ctrlKey) && e.key === 'a')) reportSelection();
     };
     const onSelectionChange = () => {
-      if (!pointerDown && window.getSelection()?.isCollapsed) selected = null;
+      // Focus moving to an input outside the document (the palette, to run Add comment) keeps the selection.
+      const el = document.activeElement;
+      const inputElsewhere = (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && !scroller.contains(el);
+      if (!pointerDown && !inputElsewhere && window.getSelection()?.isCollapsed) selected = null;
     };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('pointerup', onPointerUp);
