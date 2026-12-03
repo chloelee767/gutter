@@ -97,7 +97,7 @@
     height: 24px;
     padding: 0 9px;
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: var(--radius-pill);
     background: transparent;
     cursor: pointer;
     font-size: var(--fs-small);
@@ -109,8 +109,8 @@
     height: 18px;
     border: 0;
     padding: 0 6px;
-    border-radius: 3px;
-    font-size: 11px;
+    border-radius: var(--radius-xs);
+    font-size: var(--fs-xs);
   }
   .pill.offline .dot {
     background: var(--text-faint);
@@ -166,25 +166,25 @@
   }
   .state-badge {
     margin-left: auto;
-    font-size: 11px;
+    font-size: var(--fs-xs);
     padding: 0 6px;
-    border-radius: 8px;
+    border-radius: var(--radius-pill);
     background: var(--bg-hover);
     color: var(--text-muted);
   }
   .state-badge.ready {
     background: var(--success-soft);
-    color: var(--success);
+    color: var(--success-text);
   }
   .state-badge.error,
   .state-badge.unavailable {
     background: var(--danger-soft);
-    color: var(--danger);
+    color: var(--danger-text);
   }
   .state-badge.indexing,
   .state-badge.starting {
     background: var(--warn-soft);
-    color: var(--warn);
+    color: var(--warn-text);
   }
   .message {
     margin-top: 5px;
@@ -194,13 +194,13 @@
   }
   .root {
     margin-top: 4px;
-    font-size: 11px;
+    font-size: var(--fs-xs);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .small {
-    font-size: 11px;
+    font-size: var(--fs-xs);
     margin-top: 3px;
   }
   .empty {

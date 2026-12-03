@@ -22,7 +22,7 @@
     max-width: 460px;
     padding: 28px 32px;
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: var(--radius-lg);
     background: var(--bg);
     text-align: center;
   }
@@ -33,7 +33,7 @@
   }
   h1 {
     margin: 10px 0 6px;
-    font-size: 17px;
+    font-size: var(--fs-xl);
     font-weight: 600;
   }
   p {

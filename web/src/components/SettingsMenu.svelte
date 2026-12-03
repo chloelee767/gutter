@@ -105,7 +105,7 @@
   }
   .note {
     margin-left: auto;
-    font-size: 11px;
+    font-size: var(--fs-xs);
   }
   .sep {
     height: 1px;
@@ -118,7 +118,7 @@
   .small {
     width: 22px;
     height: 22px;
-    font-size: 15px;
+    font-size: var(--fs-lg);
   }
   .size {
     width: 22px;

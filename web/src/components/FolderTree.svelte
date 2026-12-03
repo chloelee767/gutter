@@ -422,7 +422,8 @@
   }
   .list:focus-visible .row.selected,
   .list:focus .row.selected {
-    box-shadow: inset 0 0 0 1px var(--accent);
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
   }
   .chev {
     width: 12px;
@@ -444,7 +445,7 @@
   }
   .dir {
     margin-left: 6px;
-    font-size: 11px;
+    font-size: var(--fs-xs);
   }
   mark {
     background: none;
@@ -456,7 +457,7 @@
     align-items: center;
     gap: 2px;
     color: var(--accent);
-    font-size: 11px;
+    font-size: var(--fs-xs);
   }
   .empty {
     padding: 14px;

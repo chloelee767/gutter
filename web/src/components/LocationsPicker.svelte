@@ -194,11 +194,11 @@
   .backdrop {
     position: fixed;
     inset: 0;
-    z-index: 90;
+    z-index: var(--z-overlay);
     display: grid;
     place-items: start center;
     padding-top: 9vh;
-    background: color-mix(in srgb, #000 28%, transparent);
+    background: var(--backdrop);
   }
   .panel {
     display: flex;
@@ -206,7 +206,7 @@
     width: min(1180px, calc(100vw - 48px));
     height: min(680px, 78vh);
     border: 1px solid var(--border-strong);
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     background: var(--bg);
     box-shadow: var(--shadow-pop);
     overflow: hidden;
@@ -229,7 +229,7 @@
     padding: 1px 7px;
     border-radius: var(--radius-sm);
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--accent-text);
     font-weight: 600;
   }
   .grow {
@@ -240,7 +240,7 @@
     align-items: center;
     gap: 5px;
     color: var(--text-faint);
-    font-size: 11px;
+    font-size: var(--fs-xs);
   }
   .keys kbd:not(:first-child) {
     margin-left: 6px;
@@ -287,10 +287,10 @@
     flex: none;
     margin-left: 8px;
     padding: 0 6px;
-    border-radius: 8px;
+    border-radius: var(--radius-pill);
     background: var(--accent-soft);
-    color: var(--accent);
-    font-size: 10.5px;
+    color: var(--accent-text);
+    font-size: var(--fs-xs);
     line-height: 16px;
   }
   .item {
@@ -317,7 +317,7 @@
     text-align: right;
     color: var(--text-faint);
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--fs-xs);
   }
   .item.selected .ln {
     color: inherit;
@@ -331,12 +331,12 @@
     white-space: pre;
   }
   mark {
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     background: color-mix(in srgb, var(--warn) 30%, transparent);
     color: inherit;
   }
   .item.selected mark {
-    background: color-mix(in srgb, #fff 30%, transparent);
+    background: color-mix(in srgb, var(--accent-fg) 30%, transparent);
   }
   .preview {
     position: relative;

@@ -92,7 +92,7 @@
   }
   h2 {
     margin: 0 0 6px;
-    font-size: 14px;
+    font-size: var(--fs-lg);
     font-weight: 600;
     line-height: 1.35;
   }
@@ -108,14 +108,14 @@
   }
   .state {
     padding: 0 6px;
-    border-radius: 8px;
+    border-radius: var(--radius-pill);
     background: var(--bg-hover);
     text-transform: capitalize;
-    font-size: 11px;
+    font-size: var(--fs-xs);
   }
   .state.open {
     background: var(--success-soft);
-    color: var(--success);
+    color: var(--success-text);
   }
   .state.merged {
     background: color-mix(in srgb, var(--renamed) 15%, transparent);
@@ -136,19 +136,19 @@
   }
   .path {
     overflow-wrap: anywhere;
-    font-size: 11px;
+    font-size: var(--fs-xs);
   }
   .warnings {
     margin: 10px 0;
     padding: 8px 10px;
     border-radius: var(--radius);
     background: var(--warn-soft);
-    color: var(--warn);
+    color: var(--warn-text);
   }
   .desc {
     margin-top: 12px;
     padding-top: 12px;
     border-top: 1px solid var(--border);
-    font-size: 13px;
+    font-size: var(--fs-ui);
   }
 </style>

@@ -335,8 +335,8 @@
   .backdrop {
     position: fixed;
     inset: 0;
-    z-index: 140;
-    background: rgba(0, 0, 0, 0.12);
+    z-index: var(--z-overlay);
+    background: var(--backdrop);
   }
   .palette {
     position: absolute;
@@ -347,7 +347,7 @@
     display: flex;
     flex-direction: column;
     border: 1px solid var(--border-strong);
-    border-radius: 10px;
+    border-radius: var(--radius-lg);
     background: var(--bg-elev);
     box-shadow: var(--shadow-pop);
     overflow: hidden;
@@ -360,7 +360,7 @@
     background: transparent;
     color: var(--text);
     font: inherit;
-    font-size: 14px;
+    font-size: var(--fs-ui);
     outline: none;
   }
   .query::placeholder {
@@ -380,7 +380,7 @@
     border-radius: var(--radius-sm);
     cursor: pointer;
     white-space: nowrap;
-    font-size: 13px;
+    font-size: var(--fs-ui);
     min-width: 0;
   }
   .item.selected {
@@ -395,7 +395,7 @@
   }
   .st {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--fs-xs);
     font-weight: 700;
   }
   .primary {
@@ -409,7 +409,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     color: var(--text-faint);
-    font-size: 12px;
+    font-size: var(--fs-small);
   }
   .spacer {
     flex: 1;
@@ -420,14 +420,14 @@
     text-overflow: ellipsis;
     direction: rtl;
     text-align: left;
-    font-size: 11.5px;
+    font-size: var(--fs-small);
   }
   .line-no {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--fs-xs);
   }
   .tag {
-    font-size: 10.5px;
+    font-size: var(--fs-xs);
     color: var(--text-faint);
   }
   mark {
@@ -445,10 +445,10 @@
     gap: 14px;
     padding: 5px 12px;
     border-top: 1px solid var(--border);
-    font-size: 11px;
+    font-size: var(--fs-xs);
   }
   .foot kbd {
     line-height: 13px;
-    font-size: 10px;
+    font-size: var(--fs-xs);
   }
 </style>

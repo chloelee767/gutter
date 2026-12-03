@@ -81,9 +81,9 @@
 <style>
   .tag {
     padding: 0 6px;
-    border-radius: 8px;
+    border-radius: var(--radius-pill);
     background: var(--bg-hover);
-    font-size: 11px;
+    font-size: var(--fs-xs);
   }
   .page {
     height: 100%;
@@ -119,7 +119,7 @@
   }
   h1 {
     margin: 0;
-    font-size: 18px;
+    font-size: var(--fs-xl);
     font-weight: 600;
   }
   .filter {
@@ -130,7 +130,7 @@
     margin: 0;
     padding: 0;
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     overflow: hidden;
   }
   li + li {
@@ -188,7 +188,7 @@
   .empty {
     padding: 36px;
     border: 1px dashed var(--border-strong);
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     text-align: center;
   }
   .empty p {

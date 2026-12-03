@@ -27,8 +27,8 @@
   .toasts {
     position: fixed;
     right: 14px;
-    bottom: calc(var(--statusbar-h) + 12px);
-    z-index: 200;
+    bottom: 12px;
+    z-index: var(--z-toast);
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -44,7 +44,7 @@
     max-width: 440px;
     padding: 7px 6px 7px 10px;
     border: 1px solid var(--border-strong);
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     background: var(--bg-elev);
     box-shadow: var(--shadow-pop);
     font-size: var(--fs-small);

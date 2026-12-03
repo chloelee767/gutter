@@ -39,22 +39,22 @@
   .backdrop {
     position: fixed;
     inset: 0;
-    z-index: 160;
+    z-index: var(--z-dialog);
     display: grid;
     place-items: center;
-    background: rgba(0, 0, 0, 0.3);
+    background: var(--backdrop);
   }
   .dialog {
     width: min(520px, calc(100vw - 40px));
     padding: 18px 20px;
     border: 1px solid var(--border-strong);
-    border-radius: 10px;
+    border-radius: var(--radius-lg);
     background: var(--bg-elev);
     box-shadow: var(--shadow-pop);
   }
   h2 {
     margin: 0 0 8px;
-    font-size: 15px;
+    font-size: var(--fs-lg);
     font-weight: 600;
   }
   p {

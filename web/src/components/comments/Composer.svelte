@@ -137,7 +137,7 @@
   }
   textarea:focus {
     border-color: var(--accent);
-    box-shadow: 0 0 0 2px var(--accent-soft);
+    box-shadow: 0 0 0 2px var(--focus-ring);
   }
   .compact:not(.expanded) textarea {
     min-height: 0;

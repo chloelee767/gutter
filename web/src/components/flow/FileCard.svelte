@@ -679,8 +679,8 @@
 
 <style>
   .card {
-    border: 1px solid var(--card-border);
-    border-radius: var(--card-radius);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
     background: var(--bg);
     overflow: clip; /* clips the corners without becoming a scroll container (the header stays sticky) */
     box-shadow: var(--card-shadow);
@@ -688,13 +688,13 @@
   .head {
     position: sticky;
     top: 0;
-    z-index: 4;
+    z-index: var(--z-sticky);
     display: flex;
     align-items: center;
     gap: 8px;
     padding: 0 12px 0 6px;
     background: var(--bg);
-    border-bottom: 1px solid var(--border-soft);
+    border-bottom: 1px solid var(--border);
     white-space: nowrap;
     cursor: default;
     min-width: 0;
@@ -744,7 +744,7 @@
   .mini {
     height: 20px;
     padding: 0 7px;
-    font-size: 11px;
+    font-size: var(--fs-xs);
   }
   .status {
     flex: none;
@@ -774,7 +774,7 @@
     border-radius: var(--radius-sm);
     background: transparent;
     font-family: var(--font-mono);
-    font-size: 12.5px;
+    font-size: var(--fs-code);
     cursor: pointer;
     text-align: left;
   }
@@ -795,14 +795,14 @@
     display: inline-flex;
     gap: 6px;
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: var(--fs-small);
   }
   .tag {
     padding: 0 7px;
-    border-radius: 9px;
+    border-radius: var(--radius-pill);
     background: var(--bg-hover);
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: var(--fs-xs);
     line-height: 18px;
   }
   .tag.warn {
@@ -827,7 +827,7 @@
     height: 26px;
     padding: 0 10px 0 8px;
     border: 1px solid var(--border);
-    border-radius: 13px;
+    border-radius: var(--radius-pill);
     color: var(--text-muted);
     font-size: var(--fs-small);
     cursor: pointer;
@@ -840,7 +840,7 @@
   .card.viewed .viewed-toggle {
     border-color: transparent;
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--accent-text);
   }
   .viewed-toggle input {
     margin: 0;
@@ -874,7 +874,7 @@
   .bar {
     height: 9px;
     width: 46%;
-    border-radius: 5px;
+    border-radius: var(--radius-sm);
     background: var(--bg-hover);
   }
   .bar.short {

@@ -67,10 +67,10 @@
   .backdrop {
     position: fixed;
     inset: 0;
-    z-index: 150;
+    z-index: var(--z-overlay);
     display: grid;
     place-items: center;
-    background: rgba(0, 0, 0, 0.28);
+    background: var(--backdrop);
   }
   .dialog {
     width: min(1080px, calc(100vw - 40px));
@@ -78,7 +78,7 @@
     overflow: auto;
     padding: 18px 22px 22px;
     border: 1px solid var(--border-strong);
-    border-radius: 10px;
+    border-radius: var(--radius-lg);
     background: var(--bg-elev);
     box-shadow: var(--shadow-pop);
     outline: none;
@@ -91,7 +91,7 @@
   }
   h2 {
     margin: 0;
-    font-size: 15px;
+    font-size: var(--fs-lg);
     font-weight: 600;
   }
   .groups,
@@ -108,7 +108,7 @@
   }
   h3 {
     margin: 0 0 6px;
-    font-size: 11px;
+    font-size: var(--fs-xs);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.05em;

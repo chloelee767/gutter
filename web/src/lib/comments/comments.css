@@ -51,20 +51,14 @@
   color: var(--text-muted);
 }
 .gutter-comments .gc-btn.success:hover:not(:disabled) {
-  color: var(--success);
+  color: var(--success-text);
   background: var(--success-soft);
   border-color: transparent;
 }
 .gutter-comments .gc-btn.danger {
   background: var(--danger);
   border-color: var(--danger);
-  color: #fff;
-}
-.gutter-comments .gc-btn:focus-visible,
-.gutter-comments .gc-icon:focus-visible,
-.gutter-comments .gc-link:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  color: var(--danger-fg);
 }
 
 .gutter-comments .gc-icon {
@@ -105,28 +99,28 @@
   align-items: center;
   height: 17px;
   padding: 0 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--bg-sunken);
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   white-space: nowrap;
   flex: none;
 }
 .gutter-comments .gc-badge.warn {
   background: var(--warn-soft);
-  color: var(--warn);
+  color: var(--warn-text);
 }
 .gutter-comments .gc-badge.success {
   background: var(--success-soft);
-  color: var(--success);
+  color: var(--success-text);
 }
 
 .gutter-comments .gc-menu {
   position: absolute;
   right: 0;
   top: calc(100% + 2px);
-  z-index: 30;
+  z-index: var(--z-popover);
   min-width: 130px;
   padding: 3px;
   border-radius: var(--radius);
@@ -211,7 +205,7 @@
   content: '';
   width: 14px;
   height: 12px;
-  border-radius: 3px 3px 3px 0;
+  border-radius: var(--radius-xs) var(--radius-xs) var(--radius-xs) 0;
   background: var(--accent);
   opacity: 0.9;
 }
@@ -245,11 +239,11 @@
   justify-content: center;
   width: 15px;
   height: 15px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--accent);
   color: var(--accent-fg);
   font: 600 13px/1 var(--font-ui);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+  box-shadow: var(--shadow-sm);
   transition: transform 80ms ease;
 }
 .monaco-editor .gutter-c-add:hover::before {

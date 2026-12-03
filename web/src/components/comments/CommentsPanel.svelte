@@ -200,7 +200,7 @@
     margin-top: 8px;
     padding: 6px 10px 2px;
     border-top: 1px solid var(--border);
-    font-size: 11px;
+    font-size: var(--fs-xs);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.04em;
@@ -266,7 +266,7 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    font-size: 11px;
+    font-size: var(--fs-xs);
     color: var(--text-faint);
     min-width: 0;
   }
@@ -305,7 +305,7 @@
     justify-content: center;
     width: 14px;
     height: 14px;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     background: var(--accent);
     color: var(--accent-fg);
     font-weight: 600;
@@ -313,7 +313,7 @@
   }
   kbd {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--fs-xs);
     padding: 0 4px;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);

@@ -141,7 +141,7 @@
   }
   h1 {
     margin: 0;
-    font-size: 21px;
+    font-size: var(--fs-xl);
     font-weight: 650;
     letter-spacing: -0.015em;
     line-height: 1.25;
@@ -171,8 +171,8 @@
   }
   .desc {
     margin-top: 12px;
-    border: 1px solid var(--card-border);
-    border-radius: var(--card-radius);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
     background: var(--bg);
   }
   .desc summary {

@@ -1,45 +1,89 @@
 /* Design tokens (light; dark below). Shared with the comments UI -- keep names stable. */
 :root {
   color-scheme: light dark;
+
+  /* surfaces */
+  --canvas: #eff0f3;
   --bg: #ffffff;
   --bg-elev: #f7f7f8;
   --bg-sunken: #f1f1f3;
-  --bg-hover: #ececef;
+  --bg-hover: color-mix(in srgb, var(--text) 6%, transparent); /* translucent: visible on the canvas and on cards */
   --bg-active: #e1e7f5;
   --border: #e4e4e8;
   --border-strong: #cfd0d6;
-  --border-soft: #e4e4e8;
+  --backdrop: rgba(0, 0, 0, 0.28);
+
+  /* text */
   --text: #1f2328;
   --text-muted: #59606a;
   --text-faint: #8b9099;
+
+  /* semantic: base, soft background, text on the soft background (WCAG AA), text on the base */
   --accent: #2f6be0;
-  --accent-fg: #ffffff;
   --accent-soft: rgba(47, 107, 224, 0.11);
+  --accent-text: #2459c4;
+  --accent-fg: #ffffff;
   --danger: #cf222e;
   --danger-soft: rgba(207, 34, 46, 0.1);
+  --danger-text: #b31d28;
+  --danger-fg: #ffffff;
   --warn: #9a6700;
   --warn-soft: rgba(212, 160, 23, 0.14);
-  --warn-text: #875a00; /* text on --warn-soft: WCAG AA */
+  --warn-text: #875a00;
   --success: #1a7f37;
   --success-soft: rgba(26, 127, 55, 0.1);
-  --success-text: #176f33; /* text on --success-soft: WCAG AA */
+  --success-text: #176f33;
   --added: #1a7f37;
   --deleted: #cf222e;
   --renamed: #8250df;
   --focus-ring: rgba(47, 107, 224, 0.45);
-  --shadow-pop: 0 8px 28px rgba(15, 20, 30, 0.14), 0 1px 3px rgba(15, 20, 30, 0.08);
 
+  /* type */
   --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: 'SF Mono', SFMono-Regular, Menlo, 'JetBrains Mono', ui-monospace, Consolas, monospace;
-  --fs-ui: 13px;
-  --fs-small: 12px;
+  --fs-xs: 11px; /* badges, counts, meta, kbd */
+  --fs-small: 12px; /* rows, buttons, inputs */
   --fs-code: 12px;
-  --radius: 6px;
-  --radius-sm: 4px;
+  --fs-ui: 13px; /* body, palette items */
+  --fs-lg: 15px; /* dialog titles */
+  --fs-xl: 20px; /* page titles */
 
+  /* spacing */
+  --sp-1: 2px;
+  --sp-2: 4px;
+  --sp-3: 6px;
+  --sp-4: 8px;
+  --sp-5: 12px;
+  --sp-6: 16px;
+  --sp-7: 24px;
+
+  /* sizes */
   --topbar-h: 40px;
-  --statusbar-h: 24px;
+  --header-h: 30px;
   --row-h: 24px;
+  --row-h-lg: 26px;
+  --control-h: 26px;
+  --control-h-sm: 22px;
+  --badge-h: 18px;
+
+  /* radii */
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --radius-pill: 999px;
+
+  /* elevation */
+  --shadow-sm: 0 1px 2px rgba(15, 20, 30, 0.08);
+  --shadow-pop: 0 8px 28px rgba(15, 20, 30, 0.14), 0 1px 3px rgba(15, 20, 30, 0.08);
+  --card-shadow: 0 1px 2px rgba(15, 20, 30, 0.05);
+
+  /* layers */
+  --z-sticky: 4;
+  --z-popover: 50;
+  --z-overlay: 100;
+  --z-dialog: 150;
+  --z-toast: 200;
 
   /* Monaco's CSS uses these VS Code tokens but the standalone build never defines them, so every border, outline,
      radius and shadow that references them is dropped (eg. menus have no border, the find widget has no shadow). */
@@ -56,22 +100,23 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
+    --canvas: #111214;
     --bg: #1b1c1f;
     --bg-elev: #202125;
     --bg-sunken: #17181a;
-    --bg-hover: #2a2c31;
     --bg-active: #2c3547;
     --border: #2d2f35;
     --border-strong: #3c3f47;
-    --border-soft: #26282d;
     --text: #e2e4e8;
     --text-muted: #a0a5ae;
     --text-faint: #6d727b;
     --accent: #6b9cff;
-    --accent-fg: #0d1320;
     --accent-soft: rgba(107, 156, 255, 0.14);
+    --accent-text: #6b9cff;
+    --accent-fg: #0d1320;
     --danger: #f47067;
     --danger-soft: rgba(244, 112, 103, 0.13);
+    --danger-text: #f47067;
     --warn: #d9a23a;
     --warn-soft: rgba(217, 162, 58, 0.14);
     --warn-text: #d9a23a;
@@ -83,6 +128,8 @@
     --renamed: #b083f0;
     --focus-ring: rgba(107, 156, 255, 0.5);
     --shadow-pop: 0 10px 32px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --card-shadow: none;
   }
 }
 
@@ -100,7 +147,7 @@ body,
 }
 
 body {
-  background: var(--bg);
+  background: var(--canvas);
   color: var(--text);
   font-family: var(--font-ui);
   font-size: var(--fs-ui);
@@ -138,14 +185,14 @@ kbd {
   border-radius: var(--radius-sm);
   background: var(--bg-elev);
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 16px;
   text-align: center;
 }
 
 :focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
+  outline-offset: 1px; /* rows and list items use -2px, inside the row */
 }
 
 /* Generic controls */
@@ -153,7 +200,7 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
+  height: var(--control-h);
   padding: 0 10px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
@@ -164,7 +211,7 @@ kbd {
   white-space: nowrap;
 }
 .btn:hover {
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--text) 6%, var(--bg));
 }
 .btn:disabled {
   opacity: 0.5;
@@ -186,8 +233,8 @@ kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: var(--control-h);
+  height: var(--control-h);
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -205,12 +252,12 @@ kbd {
   cursor: default;
 }
 .icon-btn.on {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
 }
 
 .input {
-  height: 26px;
+  height: var(--control-h);
   width: 100%;
   padding: 0 8px;
   border: 1px solid var(--border);
@@ -223,7 +270,7 @@ kbd {
 .input:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 .input::placeholder {
   color: var(--text-faint);
@@ -231,11 +278,11 @@ kbd {
 
 .popover {
   position: absolute;
-  z-index: 50;
+  z-index: var(--z-popover);
   min-width: 220px;
   padding: 6px;
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--bg-elev);
   box-shadow: var(--shadow-pop);
 }
@@ -305,7 +352,7 @@ kbd {
 }
 .markdown code {
   padding: 0.1em 0.3em;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--bg-sunken);
 }
 .markdown pre code {
@@ -339,7 +386,7 @@ kbd {
   font-family: var(--font-ui);
 }
 .monaco-hover code {
-  font-size: 12px;
+  font-size: var(--fs-code);
 }
 
 ::-webkit-scrollbar {
@@ -348,7 +395,7 @@ kbd {
 }
 ::-webkit-scrollbar-thumb {
   background: color-mix(in srgb, var(--text) 18%, transparent);
-  border-radius: 6px;
+  border-radius: var(--radius);
   border: 2px solid transparent;
   background-clip: padding-box;
 }
@@ -356,29 +403,11 @@ kbd {
   background: transparent;
 }
 
-/* Flow layout: cards on a canvas. */
-:root {
-  --canvas: #eff0f3;
-  --card-border: #dfe1e6;
-  --card-radius: 10px;
-  --card-shadow: 0 1px 2px rgba(15, 20, 30, 0.05);
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --canvas: #111214;
-    --card-border: #2a2c31;
-    --card-shadow: none;
-  }
-}
-:root.flow body {
-  background: var(--canvas);
-}
-
 /* Locations picker preview */
 .gutter-loc-line {
   background: color-mix(in srgb, var(--warn) 14%, transparent);
 }
 .gutter-loc-match {
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--warn) 42%, transparent);
 }

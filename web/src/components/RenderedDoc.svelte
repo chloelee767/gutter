@@ -761,7 +761,7 @@
   .notice {
     position: sticky;
     top: 0;
-    z-index: 3;
+    z-index: var(--z-sticky);
     display: flex;
     align-items: center;
     gap: 8px;
@@ -795,7 +795,7 @@
     height: 30px;
     padding: 0 12px 0 10px;
     border: 1px solid var(--border-strong);
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--bg-elev);
     color: var(--text);
     box-shadow: var(--shadow-pop);

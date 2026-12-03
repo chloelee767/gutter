@@ -63,12 +63,10 @@
   else flow.mode = 'stream';
 
   onMount(() => {
-    document.documentElement.classList.add('flow');
     if (hashed?.kind === 'review-file' && flow.mode === 'stream') {
       const path = hashed.path;
       requestAnimationFrame(() => scrollToFile(path));
     }
-    return () => document.documentElement.classList.remove('flow');
   });
 </script>
 
@@ -190,7 +188,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     color: var(--text-muted);
-    font-size: 11.5px;
+    font-size: var(--fs-small);
   }
   .arrow {
     color: var(--text-faint);
@@ -207,13 +205,13 @@
   }
   .pill {
     padding: 0 8px;
-    border-radius: 9px;
-    font-size: 11px;
+    border-radius: var(--radius-pill);
+    font-size: var(--fs-xs);
     line-height: 18px;
   }
   .pill.danger {
     background: var(--danger-soft);
-    color: var(--danger);
+    color: var(--danger-text);
   }
   .pill.warn {
     background: var(--warn-soft);
@@ -224,7 +222,7 @@
     border-radius: var(--radius-sm);
     background: var(--bg-hover);
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--fs-xs);
     font-weight: 700;
     line-height: 18px;
     letter-spacing: 0.04em;
@@ -239,19 +237,19 @@
     color: var(--warn-text);
   }
   .cursor {
-    font-size: 11px;
+    font-size: var(--fs-xs);
   }
   .seg {
     display: inline-flex;
     padding: 2px;
-    border-radius: 9px;
+    border-radius: var(--radius-lg);
     background: var(--bg-hover);
   }
   .seg button {
     height: 24px;
     padding: 0 11px;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--radius);
     background: transparent;
     color: var(--text-muted);
     font-size: var(--fs-small);
@@ -261,7 +259,7 @@
     background: var(--bg);
     color: var(--text);
     font-weight: 600;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+    box-shadow: var(--shadow-sm);
   }
   .progress {
     display: inline-flex;
@@ -274,14 +272,14 @@
   .track {
     width: 54px;
     height: 5px;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     background: var(--bg-hover);
     overflow: hidden;
   }
   .fill {
     display: block;
     height: 100%;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     background: var(--success);
     transition: width 0.2s;
   }
@@ -292,7 +290,7 @@
     height: 28px;
     padding: 0 9px;
     border: 0;
-    border-radius: 8px;
+    border-radius: var(--radius);
     background: transparent;
     color: var(--text-muted);
     font-size: var(--fs-small);
@@ -305,7 +303,7 @@
   }
   .chip-btn.on {
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--accent-text);
   }
   .body {
     flex: 1;
@@ -354,8 +352,8 @@
   .focus-card {
     height: 100%;
     display: flex;
-    border: 1px solid var(--card-border);
-    border-radius: var(--card-radius);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
     background: var(--bg);
     box-shadow: var(--card-shadow);
     overflow: hidden;
@@ -366,8 +364,8 @@
     flex-direction: column;
     width: 360px;
     margin: 4px 14px 14px 0;
-    border: 1px solid var(--card-border);
-    border-radius: var(--card-radius);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
     background: var(--bg);
     box-shadow: var(--card-shadow);
     overflow: hidden;
@@ -379,7 +377,7 @@
     justify-content: space-between;
     height: 40px;
     padding: 0 8px 0 14px;
-    border-bottom: 1px solid var(--border-soft);
+    border-bottom: 1px solid var(--border);
     font-weight: 650;
   }
   .drawer-body {

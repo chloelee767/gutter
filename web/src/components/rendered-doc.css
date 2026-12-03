@@ -6,9 +6,9 @@
   --hl: rgba(255, 210, 40, 0.3);
   --hl-hover: rgba(255, 200, 30, 0.45);
   --hl-active: rgba(255, 190, 0, 0.62);
-  --hl-changed: #d68a00;
+  --hl-changed: var(--warn);
   --hl-resolved: rgba(110, 110, 100, 0.13);
-  --hl-pending: rgba(47, 107, 237, 0.2);
+  --hl-pending: color-mix(in srgb, var(--accent) 20%, transparent);
   --code-bg: var(--bg-elev);
   --code-inline-bg: rgba(135, 131, 120, 0.13);
   --code-inline-text: #c0392b;
@@ -19,9 +19,8 @@
     --hl: rgba(250, 200, 50, 0.17);
     --hl-hover: rgba(250, 200, 50, 0.27);
     --hl-active: rgba(250, 196, 40, 0.38);
-    --hl-changed: #e9a53a;
     --hl-resolved: rgba(200, 200, 190, 0.1);
-    --hl-pending: rgba(107, 155, 255, 0.26);
+    --hl-pending: color-mix(in srgb, var(--accent) 26%, transparent);
     --code-inline-bg: rgba(160, 160, 170, 0.16);
     --code-inline-text: #f08c7f;
   }
@@ -32,7 +31,7 @@
 .rendered-view mark.m-hl {
   background: var(--hl);
   color: inherit;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   cursor: pointer;
   transition: background 140ms ease;
   -webkit-box-decoration-break: clone;
@@ -84,7 +83,7 @@
   height: 16px;
   margin-top: 0.3em;
   padding: 0;
-  border-radius: 5px 5px 5px 1px;
+  border-radius: var(--radius-sm) var(--radius-sm) var(--radius-sm) 1px;
   background: var(--hl-active);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--hl-changed) 35%, transparent);
   text-decoration: none;
@@ -135,7 +134,7 @@
 
 .rendered-view .md {
   font-family: var(--font-ui);
-  font-size: 15px;
+  font-size: var(--fs-lg);
   line-height: 1.7;
   color: var(--text);
   overflow-wrap: break-word;
@@ -241,7 +240,7 @@
 }
 .rendered-view .md :not(pre) > code {
   padding: 0.15em 0.38em;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--code-inline-bg);
   color: var(--code-inline-text);
   font-size: 0.84em;
@@ -253,7 +252,7 @@
   padding: 0.05em 0.45em;
   border: 1px solid var(--border-strong);
   border-bottom-width: 2px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--bg-elev);
   font-size: 0.78em;
   line-height: 1.5;
@@ -338,7 +337,7 @@
 .rendered-view .md mark:not(.m-hl) {
   background: var(--warn-soft);
   color: inherit;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   padding: 0 0.1em;
 }
 

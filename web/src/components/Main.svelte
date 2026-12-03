@@ -221,9 +221,9 @@
     height: 24px;
     padding: 0 9px 0 5px;
     border: 0;
-    border-radius: 12px;
+    border-radius: var(--radius-pill);
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--accent-text);
     font-size: var(--fs-small);
     font-weight: 600;
     cursor: pointer;
@@ -234,7 +234,7 @@
   .status {
     font-family: var(--font-mono);
     font-weight: 700;
-    font-size: 11px;
+    font-size: var(--fs-xs);
   }
   .path {
     min-width: 0;
@@ -267,17 +267,17 @@
   }
   .dirty {
     color: var(--warn);
-    font-size: 12px;
+    font-size: var(--fs-small);
   }
   .counts {
-    font-size: 11px;
+    font-size: var(--fs-xs);
   }
   .chip {
     padding: 0 6px;
-    border-radius: 8px;
+    border-radius: var(--radius-pill);
     background: var(--bg-hover);
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: var(--fs-xs);
     line-height: 17px;
   }
   .faint-chip {
@@ -316,7 +316,7 @@
     cursor: default;
   }
   .small {
-    font-size: 11px;
+    font-size: var(--fs-xs);
   }
   .viewed {
     display: inline-flex;
