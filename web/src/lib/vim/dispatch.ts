@@ -9,7 +9,7 @@ import { activateCard, activeSurface, adjacentCard, cardFor, inStream, scrollStr
 import { monaco } from '../monaco';
 import { settings } from '../settings.svelte';
 import { app } from '../state.svelte';
-import { IS_MAC } from '../keys';
+import { IS_MAC, KEY_SEQUENCE_TIMEOUT_MS } from '../keys';
 import { jump } from '../navigation';
 import { isRenderedScroll } from '../rendered';
 import { pushToast, pushToastThrottled } from '../toasts.svelte';
@@ -53,7 +53,6 @@ interface KeyTarget extends VimTarget {
   focused: boolean; // the editor has keyboard focus (vs. resolved from body focus)
 }
 
-const PENDING_TIMEOUT_MS = 1000;
 const FILE_VIEWS: ReadonlySet<MainView['kind']> = new Set(['diff', 'single', 'rendered', 'placeholder', 'error']);
 const EDITOR_VIEWS: ReadonlySet<MainView['kind']> = new Set(['diff', 'single']);
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn']);
@@ -95,7 +94,7 @@ function publishPending(target: KeyTarget): void {
   clearTimeout(pendingTimer);
   if (pending) {
     sequenceOwner = ownerOf(target);
-    pendingTimer = setTimeout(cancelPendingKeys, PENDING_TIMEOUT_MS);
+    pendingTimer = setTimeout(cancelPendingKeys, KEY_SEQUENCE_TIMEOUT_MS);
   } else {
     sequenceOwner = null;
   }

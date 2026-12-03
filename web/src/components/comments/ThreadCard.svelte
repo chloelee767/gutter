@@ -5,6 +5,7 @@
   import { draftKeys, drafts } from '../../lib/comments/drafts';
   import { absoluteTime, firstLine, plural, relativeTime, threadLineLabel } from '../../lib/comments/format';
   import { clock, threadUi } from '../../lib/comments/ui.svelte';
+  import { popover } from '../../lib/overlay';
   import { app } from '../../lib/state.svelte';
   import Icon from '../Icon.svelte';
   import CommentBody from './CommentBody.svelte';
@@ -106,28 +107,6 @@
     threadUi.toggle(thread);
   }
 
-  function menu(node: HTMLElement) {
-    const onDown = (e: MouseEvent) => {
-      if (!node.contains(e.target as Node)) menuFor = null;
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        menuFor = null;
-      }
-    };
-    window.addEventListener('mousedown', onDown, true);
-    node.addEventListener('keydown', onKey);
-    node.querySelector<HTMLElement>('[role=menuitem]')?.focus({ preventScroll: true });
-    return {
-      destroy() {
-        window.removeEventListener('mousedown', onDown, true);
-        node.removeEventListener('keydown', onKey);
-      },
-    };
-  }
-
   const summary = $derived(root ? firstLine(root.body) : '');
 </script>
 
@@ -208,7 +187,7 @@
                 onclick={() => (menuFor = menuFor === c.id ? null : c.id)}>⋯</button
               >
               {#if menuFor === c.id}
-                <div class="popover gc-menu" role="menu" use:menu>
+                <div class="popover gc-menu" role="menu" tabindex="-1" use:popover={() => (menuFor = null)}>
                   <button type="button" class="menu-row" role="menuitem" onclick={() => startEdit(c)}>Edit</button>
                   <button
                     type="button"

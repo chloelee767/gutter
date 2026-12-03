@@ -60,13 +60,15 @@ function handle(e: KeyboardEvent, onSave: () => void): boolean {
   const code = physicalKey(e);
   const foreign = isForeignTextInput(e.target);
   const save = mod && !e.altKey && !e.shiftKey && code === 'KeyS';
-  // The menu owns the keys while it is open.
-  if (contextMenu.open && !save) return false;
-
-  if (mod && !e.altKey && !e.shiftKey && (code === 'KeyP' || code === 'KeyK')) {
-    openPalette();
+  const palette = mod && !e.altKey && !e.shiftKey && (code === 'KeyP' || code === 'KeyK');
+  if (palette) {
+    // Never on top of another overlay (a popover closes as focus moves to the palette); never the browser's print.
+    if (!anyOverlayOpen()) openPalette();
     return true;
   }
+  // Menus and popovers own the keys while they have focus.
+  const inPopover = contextMenu.open || (e.target instanceof Element && !!e.target.closest('.popover'));
+  if (inPopover && !save) return false;
   if (save) {
     if (!foreign) onSave();
     return true; // never the browser's "save page"

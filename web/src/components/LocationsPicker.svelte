@@ -1,9 +1,11 @@
 <script lang="ts">
   // Definitions, references or implementations as a list with a live preview: arrows or j/k move, Enter goes there, Esc closes.
   import { onDestroy, onMount, tick } from 'svelte';
+  import { KEY_SEQUENCE_TIMEOUT_MS } from '../lib/keys';
   import { closeLocations, goToLocation, locations, type LocationItem } from '../lib/locations.svelte';
   import { ensureModels } from '../lib/lsp';
   import { forceReadOnly } from '../lib/models';
+  import { closeOnBackdrop } from '../lib/overlay';
   import { baseEditorOptions, monaco } from '../lib/monaco';
 
   let panel: HTMLDivElement;
@@ -47,8 +49,13 @@
     goToLocation(origin, item.uri, item.range);
   }
 
+  // `gg` like vim and the all-files view.
+  let gPressedAt = -Infinity;
+
   function onKeydown(e: KeyboardEvent): void {
     if (e.metaKey || e.altKey) return;
+    const gg = e.key === 'g' && !e.ctrlKey && performance.now() - gPressedAt < KEY_SEQUENCE_TIMEOUT_MS;
+    gPressedAt = e.key === 'g' && !gg ? performance.now() : -Infinity;
     const page = Math.max(1, Math.floor((listEl?.clientHeight ?? 300) / 26) - 2);
     const key = e.ctrlKey ? `C-${e.key}` : e.key;
     const actions: Record<string, () => void> = {
@@ -63,7 +70,9 @@
       PageUp: () => move(-page),
       'C-u': () => move(-page),
       Home: () => (locations.index = 0),
-      g: () => (locations.index = 0),
+      g: () => {
+        if (gg) locations.index = 0;
+      },
       End: () => (locations.index = items.length - 1),
       G: () => (locations.index = items.length - 1),
       Tab: () => moveFile(e.shiftKey ? -1 : 1),
@@ -140,8 +149,7 @@
   });
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="overlay-backdrop" onclick={(e) => e.target === e.currentTarget && closeLocations()}>
+<div class="overlay-backdrop" role="presentation" use:closeOnBackdrop={() => closeLocations()}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="overlay-panel panel" role="dialog" aria-label={locations.title} tabindex="0" bind:this={panel} onkeydown={onKeydown}>
     <header class="overlay-head">
@@ -162,6 +170,7 @@
             </div>
           {/if}
           {@const seg = segments(item)}
+          <!-- svelte-ignore a11y_click_events_have_key_events (the panel owns the keys) -->
           <div
             class="item"
             class:selected={i === locations.index}
@@ -187,6 +196,7 @@
     </div>
     <div class="overlay-footer">
       <span><kbd class="sm">↑↓</kbd><kbd class="sm">j</kbd><kbd class="sm">k</kbd> move</span>
+      <span><kbd class="sm">gg</kbd><kbd class="sm">G</kbd> top / bottom</span>
       <span><kbd class="sm">Tab</kbd> next file</span>
       <span><kbd class="sm">o</kbd><kbd class="sm">↵</kbd> open</span>
       <span><kbd class="sm">q</kbd><kbd class="sm">esc</kbd> close</span>

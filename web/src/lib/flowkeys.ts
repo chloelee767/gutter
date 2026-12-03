@@ -2,16 +2,16 @@
 // cursor in (collapsed cards, binary files).
 import { adjacentFileTarget, markUnviewed, openFile, openPalette, toggleFlowMode, toggleViewedAndAdvance } from './actions';
 import { editors } from './editors.svelte';
+import { KEY_SEQUENCE_TIMEOUT_MS } from './keys';
 import { cardFor, scrollStreamBy, scrollStreamTo, streamFile, streamScroller } from './flow.svelte';
 import { TREE_PANE_SELECTOR } from './vim/windows';
 
 const LINE_STEP = 64;
-const PREFIX_TIMEOUT_MS = 900;
 
 let prefix: { key: string; at: number } | null = null;
 
 function takePrefix(): string | null {
-  const pending = prefix && performance.now() - prefix.at < PREFIX_TIMEOUT_MS ? prefix.key : null;
+  const pending = prefix && performance.now() - prefix.at < KEY_SEQUENCE_TIMEOUT_MS ? prefix.key : null;
   prefix = null;
   return pending;
 }

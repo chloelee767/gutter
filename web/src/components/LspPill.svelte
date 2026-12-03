@@ -2,7 +2,7 @@
   import type { LspStatus } from '../../../src/shared/types';
   import { fetchLspStatus, serverLanguageFor } from '../lib/lsp';
   import { languageFor } from '../lib/models';
-  import { clickOutside } from '../lib/outside';
+  import { popover } from '../lib/overlay';
   import { app } from '../lib/state.svelte';
   import { workspace } from '../lib/workspace.svelte';
 
@@ -56,6 +56,7 @@
     class:compact
     class:offline={!workspace.connected}
     onclick={toggle}
+    aria-expanded={open}
     title={workspace.connected ? 'Language servers' : 'Disconnected from the gutter server: language server state unknown'}
   >
     {#if statuses.length === 0}
@@ -71,7 +72,7 @@
     {/if}
   </button>
   {#if open}
-    <div class="popover menu" use:clickOutside={() => (open = false)}>
+    <div class="popover menu" role="dialog" aria-label="Language servers" tabindex="-1" use:popover={() => (open = false)}>
       {#if !workspace.connected}
         <div class="empty-state">Disconnected from the gutter server; the states below may be out of date.</div>
       {/if}

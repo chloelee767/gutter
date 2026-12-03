@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { editors } from '../lib/editors.svelte';
+  import { closeOnBackdrop, trackOverlayFocus } from '../lib/overlay';
   import { formatKeys } from '../lib/keys';
   import { shortcutGroups } from '../lib/shortcuthelp';
   import { settings } from '../lib/settings.svelte';
@@ -8,7 +10,7 @@
   const groups = $derived(shortcutGroups(app.review, settings.vimKeys));
 
   // Take focus so keys do not reach the editor behind the overlay; give it back on close.
-  const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const origin = trackOverlayFocus(() => editors.focus());
   let dialog = $state<HTMLElement>();
   $effect(() => {
     dialog?.focus();
@@ -16,7 +18,7 @@
 
   function close() {
     workspace.helpOpen = false;
-    previousFocus?.focus({ preventScroll: true });
+    origin.restore();
   }
 
   function onKey(e: KeyboardEvent) {
@@ -30,8 +32,8 @@
 
 <svelte:window onkeydowncapture={onKey} />
 
-<div class="overlay-backdrop" role="presentation" onclick={close}>
-  <div class="overlay-panel dialog" bind:this={dialog} role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
+<div class="overlay-backdrop" role="presentation" use:closeOnBackdrop={close}>
+  <div class="overlay-panel dialog" bind:this={dialog} role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabindex="-1">
     <div class="overlay-head">
       <h2 class="overlay-title">Keyboard shortcuts</h2>
     </div>

@@ -14,6 +14,7 @@
   import { getEntry } from '../lib/models';
   import { monaco } from '../lib/monaco';
   import { jump, navigate, navigateToUri } from '../lib/navigation';
+  import { closeOnBackdrop, trackOverlayFocus } from '../lib/overlay';
   import { formatPathLabel, labelPath } from '../lib/paths';
   import { settings } from '../lib/settings.svelte';
   import { app, openLocation } from '../lib/state.svelte';
@@ -32,6 +33,9 @@
     | { kind: 'message'; text: string };
 
   const MAX_ITEMS = 100;
+
+  // Before the input takes focus: where Esc and a backdrop click send focus back to.
+  const origin = trackOverlayFocus(() => editors.focus());
 
   let query = $state(workspace.paletteInitial);
   let selected = $state(0);
@@ -154,6 +158,12 @@
     wsAbort?.abort();
   }
 
+  /** Closed without running anything. */
+  function dismiss() {
+    close();
+    origin.restore();
+  }
+
   function choose(item: Item | undefined) {
     if (!item || item.kind === 'message') return;
     if (item.kind === 'command' && item.cmd.availability.state === 'disabled') {
@@ -203,14 +213,19 @@
         break;
       }
     }
-    returnFocusIfLost();
+    returnFocusIfLost(item.kind === 'command' || item.kind === 'save' || item.kind === 'quit');
   }
 
-  /** The palette input is gone: a command that left focus nowhere (`:w`, a toggle) gives it back to the editor, like Esc. */
-  function returnFocusIfLost() {
+  /**
+   * The palette input is gone. A jump that left focus nowhere gives it to the editor; a command that did (`:w`, a
+   * toggle) gives it back to where the palette was opened from, like Esc.
+   */
+  function returnFocusIfLost(stayed: boolean) {
     setTimeout(() => {
       const el = document.activeElement;
-      if (!el || el === document.body) editors.focus();
+      if (el && el !== document.body) return;
+      if (stayed) origin.restore();
+      else editors.focus();
     }, 0);
   }
 
@@ -235,8 +250,7 @@
     } else if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      close();
-      editors.focus();
+      dismiss();
     }
   }
 
@@ -269,8 +283,8 @@
   });
 </script>
 
-<div class="overlay-backdrop" role="presentation" onpointerdown={close}>
-  <div class="overlay-panel palette" role="dialog" aria-label="Command palette" tabindex="-1" onpointerdown={(e) => e.stopPropagation()}>
+<div class="overlay-backdrop" role="presentation" use:closeOnBackdrop={dismiss}>
+  <div class="overlay-panel palette" role="dialog" aria-label="Command palette" tabindex="-1">
     <input
       class="query"
       bind:this={inputEl}
