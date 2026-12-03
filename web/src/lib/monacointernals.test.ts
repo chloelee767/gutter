@@ -19,4 +19,11 @@ describe('Monaco internals gutter relies on', () => {
     expect(source).toContain('collapseAllUnchangedRegions()');
     expect(source).toContain('this._diffModel = ');
   });
+
+  it('the diff view model has unchangedRegions and reveals a line hidden in one', () => {
+    const source = monacoSource('browser/widget/diffEditor/diffEditorViewModel.js');
+    expect(source).toContain('this.unchangedRegions = ');
+    expect(source).toContain('ensureModifiedLineIsVisible(lineNumber, preference, tx)');
+    expect(source).toContain('ensureOriginalLineIsVisible(lineNumber, preference, tx)');
+  });
 });

@@ -28,7 +28,7 @@ import {
 import { baseEditorOptions, diffEditorOptions, DIFF_SIZE_LIMIT, liveEditorOptions, monaco } from './monaco';
 import { isPlainRelPath } from './paths';
 import { settings, updateSettings } from './settings.svelte';
-import { collapseAllUnchanged, collapseUnchangedAt } from './unchanged';
+import { collapseAllUnchanged, collapseUnchangedAt, revealUnchangedAt } from './unchanged';
 import { app, notify, refreshReview, type Location } from './state.svelte';
 import type { TextOffsets } from './textoffsets';
 import { hunkRanges, hunkReveal, type Hunk } from './vim/hunks';
@@ -836,8 +836,11 @@ class EditorController {
     const threadId = (loc.kind === 'review-file' ? loc.threadId : undefined) ?? opts.threadId;
     const initial = this.initialReveal;
     this.initialReveal = false;
-    if (settings.vimKeys && s.layout === 'diff' && !opts.viewState && !opts.reload && !threadId && (line || !remembered)) {
-      void this.settleCursor(s, editor, initial && !line);
+    if (s.layout === 'diff' && !opts.reload && !threadId) {
+      // A target (a line, a history entry, the position remembered for this file) is revealed; else vim keeps the
+      // cursor on a shown line.
+      if (line || opts.viewState || remembered) void this.settleCursor(s, editor, 'reveal');
+      else if (settings.vimKeys) void this.settleCursor(s, editor, initial ? 'first-hunk' : 'shown-line');
     }
     this.active = editor;
     this.updateStatus(editor);
@@ -994,17 +997,26 @@ class EditorController {
   }
 
   /**
-   * vim, once the diff is computed (unless the cursor moved meanwhile): the review's first file opens on its first
-   * hunk, like `]f`; otherwise a cursor inside a hidden unchanged region (line 1 of a new file, `:N`, a link) goes
-   * to the nearest shown line, where Monaco draws it anyway.
+   * Once the diff is computed (unless the cursor moved meanwhile), where Monaco has not handled the cursor itself:
+   * - `reveal`: a target the cursor was put on before the diff was computed, or by restoreViewState, may sit in a
+   *   hidden unchanged region; Monaco expands one only on a cursor move, so expand it here (without Monaco's
+   *   internals, vim falls back to `shown-line`).
+   * - `first-hunk` (vim): the review's first file opens on its first hunk, like `]f`.
+   * - `shown-line` (vim): a cursor left in a hidden region (line 1 of a file) goes to the nearest shown line, where
+   *   Monaco draws it anyway.
    */
-  private async settleCursor(s: Shown, editor: ICodeEditor, landOnFirstHunk: boolean): Promise<void> {
+  private async settleCursor(s: Shown, editor: ICodeEditor, mode: 'reveal' | 'first-hunk' | 'shown-line'): Promise<void> {
     const before = editor.getPosition();
     const diff = this.diff;
     if (!diff || !before || !(await diffComputed(diff)) || this.shown !== s || !editor.getPosition()?.equals(before)) return;
+    const side = !workspace.inline && editor === diff.getOriginalEditor() ? 'old' : 'new';
+    if (mode === 'reveal' && revealUnchangedAt(diff, side, before.lineNumber)) {
+      editor.revealPositionInCenterIfOutsideViewport(before, monaco.editor.ScrollType.Immediate);
+      return;
+    }
+    if (mode === 'reveal' && !settings.vimKeys) return;
     const model = editor.getModel();
-    if (landOnFirstHunk && model) {
-      const side = !workspace.inline && editor === diff.getOriginalEditor() ? 'old' : 'new';
+    if (mode === 'first-hunk' && model) {
       const first = hunkRanges(diff.getLineChanges() ?? [], side, model.getLineCount())[0];
       if (first && this.activeEditor() === editor) {
         this.revealHunk(first);
