@@ -208,12 +208,12 @@
                 onclick={() => (menuFor = menuFor === c.id ? null : c.id)}>⋯</button
               >
               {#if menuFor === c.id}
-                <div class="gc-menu" role="menu" use:menu>
-                  <button type="button" role="menuitem" onclick={() => startEdit(c)}>Edit</button>
+                <div class="popover gc-menu" role="menu" use:menu>
+                  <button type="button" class="menu-row" role="menuitem" onclick={() => startEdit(c)}>Edit</button>
                   <button
                     type="button"
                     role="menuitem"
-                    class="danger"
+                    class="menu-row danger"
                     onclick={() => {
                       menuFor = null;
                       confirmDelete = c.id;

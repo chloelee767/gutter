@@ -22,9 +22,11 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="backdrop" role="presentation">
-  <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="conflict-title">
-    <h2 id="conflict-title">File changed on disk</h2>
+<div class="overlay-backdrop conflict" role="presentation">
+  <div class="overlay-panel dialog" role="alertdialog" aria-modal="true" aria-labelledby="conflict-title">
+    <div class="overlay-head">
+      <h2 class="overlay-title" id="conflict-title">File changed on disk</h2>
+    </div>
     <p><code>{conflict.path}</code> was modified on disk after you started editing it. Saving now would overwrite those changes.</p>
     <div class="actions">
       <button class="btn" onclick={() => (workspace.conflict = null)}>Cancel</button>
@@ -36,35 +38,22 @@
 </div>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
+  .conflict {
     z-index: var(--z-dialog);
-    display: grid;
-    place-items: center;
-    background: var(--backdrop);
   }
   .dialog {
-    width: min(520px, calc(100vw - 40px));
-    padding: 18px 20px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-lg);
-    background: var(--bg-elev);
-    box-shadow: var(--shadow-pop);
-  }
-  h2 {
-    margin: 0 0 8px;
-    font-size: var(--fs-lg);
-    font-weight: 600;
+    width: 520px;
   }
   p {
-    margin: 0 0 16px;
+    margin: 0;
+    padding: var(--sp-5) var(--sp-5) var(--sp-6);
     color: var(--text-muted);
     overflow-wrap: anywhere;
   }
   .actions {
     display: flex;
     gap: 8px;
+    padding: 0 var(--sp-5) var(--sp-5);
   }
   .spacer {
     flex: 1;

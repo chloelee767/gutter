@@ -141,15 +141,13 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="backdrop" onclick={(e) => e.target === e.currentTarget && closeLocations()}>
+<div class="overlay-backdrop" onclick={(e) => e.target === e.currentTarget && closeLocations()}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <div class="panel" role="dialog" aria-label={locations.title} tabindex="0" bind:this={panel} onkeydown={onKeydown}>
-    <header>
-      <span class="title">{locations.title}</span>
+  <div class="overlay-panel panel" role="dialog" aria-label={locations.title} tabindex="0" bind:this={panel} onkeydown={onKeydown}>
+    <header class="overlay-head">
+      <span class="overlay-title">{locations.title}</span>
       {#if locations.symbol}<code class="symbol">{locations.symbol}</code>{/if}
       {#if !locations.loading && fileCount > 1}<span class="faint">in {fileCount} files</span>{/if}
-      <span class="grow"></span>
-      <span class="keys"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>Tab</kbd> next file <kbd>↵</kbd> open <kbd>esc</kbd> close</span>
     </header>
     <div class="split">
       <div class="list" bind:this={listEl} role="listbox" aria-label="Locations">
@@ -187,43 +185,19 @@
         {#if missing}<div class="no-preview muted">No preview for this file -- press Enter to open it.</div>{/if}
       </div>
     </div>
+    <div class="overlay-footer">
+      <span><kbd class="sm">↑↓</kbd><kbd class="sm">j</kbd><kbd class="sm">k</kbd> move</span>
+      <span><kbd class="sm">Tab</kbd> next file</span>
+      <span><kbd class="sm">o</kbd><kbd class="sm">↵</kbd> open</span>
+      <span><kbd class="sm">q</kbd><kbd class="sm">esc</kbd> close</span>
+    </div>
   </div>
 </div>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-overlay);
-    display: grid;
-    place-items: start center;
-    padding-top: 9vh;
-    background: var(--backdrop);
-  }
   .panel {
-    display: flex;
-    flex-direction: column;
-    width: min(1180px, calc(100vw - 48px));
-    height: min(680px, 78vh);
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-lg);
-    background: var(--bg);
-    box-shadow: var(--shadow-pop);
-    overflow: hidden;
-    outline: none;
-  }
-  header {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    height: 44px;
-    padding: 0 14px;
-    border-bottom: 1px solid var(--border);
-    white-space: nowrap;
-  }
-  .title {
-    font-weight: 650;
+    width: 1180px;
+    height: min(680px, 80vh);
   }
   .symbol {
     padding: 1px 7px;
@@ -231,22 +205,6 @@
     background: var(--accent-soft);
     color: var(--accent-text);
     font-weight: 600;
-  }
-  .grow {
-    flex: 1;
-  }
-  .keys {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    color: var(--text-faint);
-    font-size: var(--fs-xs);
-  }
-  .keys kbd:not(:first-child) {
-    margin-left: 6px;
-  }
-  .keys kbd + kbd {
-    margin-left: 0;
   }
   .split {
     flex: 1;
@@ -256,9 +214,8 @@
   }
   .list {
     overflow-y: auto;
-    padding: 6px;
+    padding: 4px;
     border-right: 1px solid var(--border);
-    background: var(--bg-elev);
   }
   .file {
     display: flex;
@@ -288,7 +245,7 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    height: 26px;
+    height: var(--row-h-lg);
     padding: 0 8px;
     border-radius: var(--radius-sm);
     cursor: pointer;
@@ -299,8 +256,7 @@
     background: var(--bg-hover);
   }
   .item.selected {
-    background: var(--accent);
-    color: var(--accent-fg);
+    background: var(--bg-active);
   }
   .ln {
     flex: none;
@@ -309,10 +265,6 @@
     color: var(--text-faint);
     font-family: var(--font-mono);
     font-size: var(--fs-xs);
-  }
-  .item.selected .ln {
-    color: inherit;
-    opacity: 0.75;
   }
   .code {
     overflow: hidden;
@@ -325,9 +277,6 @@
     border-radius: var(--radius-xs);
     background: color-mix(in srgb, var(--warn) 30%, transparent);
     color: inherit;
-  }
-  .item.selected mark {
-    background: color-mix(in srgb, var(--accent-fg) 30%, transparent);
   }
   .preview {
     position: relative;

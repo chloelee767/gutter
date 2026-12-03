@@ -26,37 +26,9 @@
 }
 
 .gutter-comments .gc-menu {
-  position: absolute;
   right: 0;
   top: calc(100% + 2px);
-  z-index: var(--z-popover);
   min-width: 130px;
-  padding: 3px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  background: var(--bg-elev);
-  box-shadow: var(--shadow-pop);
-}
-.gutter-comments .gc-menu button {
-  display: block;
-  width: 100%;
-  padding: 4px 8px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--text);
-  font: inherit;
-  font-size: var(--fs-small);
-  text-align: left;
-  cursor: pointer;
-}
-.gutter-comments .gc-menu button:hover,
-.gutter-comments .gc-menu button:focus-visible {
-  background: var(--bg-hover);
-  outline: none;
-}
-.gutter-comments .gc-menu button.danger {
-  color: var(--danger);
 }
 
 /* ---- view zones ---- */

@@ -268,33 +268,6 @@
   .spacer {
     flex: 1;
   }
-  .seg {
-    display: inline-flex;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    overflow: hidden;
-  }
-  .seg button {
-    height: 22px;
-    padding: 0 8px;
-    border: 0;
-    background: transparent;
-    color: var(--text-muted);
-    font: inherit;
-    font-size: var(--fs-small);
-    cursor: pointer;
-  }
-  .seg button + button {
-    border-left: 1px solid var(--border);
-  }
-  .seg button:hover:not(.active) {
-    background: var(--bg-hover);
-  }
-  .seg button.active {
-    background: var(--bg-active);
-    color: var(--text);
-    cursor: default;
-  }
   .small {
     font-size: var(--fs-xs);
   }

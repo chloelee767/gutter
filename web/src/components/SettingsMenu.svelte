@@ -29,24 +29,24 @@
   {#if open}
     <div class="popover menu" role="menu" use:clickOutside={() => (open = false)}>
       {#if diff}
-        <button class="row" role="menuitemcheckbox" aria-checked={!workspace.inline} onclick={toggleDiffMode}>
+        <button class="menu-row" role="menuitemcheckbox" aria-checked={!workspace.inline} onclick={toggleDiffMode}>
           <span class="check">{#if settings.diffMode === 'side-by-side'}<Icon name="check" size={14} />{/if}</span>
           Side-by-side diff
           {#if settings.diffMode === 'side-by-side' && workspace.inline}<span class="faint note">narrow window</span>{/if}
         </button>
       {/if}
       {#each toggles as t (t.key)}
-        <button class="row" role="menuitemcheckbox" aria-checked={settings[t.key]} onclick={() => toggleSetting(t.key)}>
+        <button class="menu-row" role="menuitemcheckbox" aria-checked={settings[t.key]} onclick={() => toggleSetting(t.key)}>
           <span class="check">{#if settings[t.key]}<Icon name="check" size={14} />{/if}</span>
           {t.label}
         </button>
       {/each}
-      <button class="row" role="menuitemcheckbox" aria-checked={settings.vimKeys} onclick={toggleVimKeys}>
+      <button class="menu-row" role="menuitemcheckbox" aria-checked={settings.vimKeys} onclick={toggleVimKeys}>
         <span class="check">{#if settings.vimKeys}<Icon name="check" size={14} />{/if}</span>
         Vim keys
       </button>
-      <div class="sep"></div>
-      <div class="row static">
+      <div class="menu-sep"></div>
+      <div class="menu-row static">
         <span class="check"></span>
         Font size
         <span class="spacer"></span>
@@ -54,12 +54,12 @@
         <span class="mono size">{settings.fontSize}</span>
         <button class="icon-btn sm step" onclick={() => changeFontSize(1)} aria-label="Larger">+</button>
       </div>
-      <div class="sep"></div>
-      <button class="row" role="menuitem" onclick={() => ((open = false), void refresh())}>
+      <div class="menu-sep"></div>
+      <button class="menu-row" role="menuitem" onclick={() => ((open = false), void refresh())}>
         <span class="check"><Icon name="refresh" size={14} /></span>
         {app.review?.target.kind === 'pr' ? 'Refresh (fetch the PR again)' : 'Refresh'}
       </button>
-      <button class="row" role="menuitem" onclick={() => ((open = false), (workspace.helpOpen = true))}>
+      <button class="menu-row" role="menuitem" onclick={() => ((open = false), (workspace.helpOpen = true))}>
         <span class="check"><Icon name="keyboard" size={14} /></span>
         Keyboard shortcuts
       </button>
@@ -76,25 +76,14 @@
     top: calc(100% + 6px);
     width: 270px;
   }
-  .row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    height: 28px;
-    padding: 0 8px 0 4px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    text-align: left;
-    cursor: pointer;
-    font-size: var(--fs-small);
+  .menu-row {
+    padding-left: 4px;
   }
-  .row:hover:not(.static) {
-    background: var(--bg-hover);
-  }
-  .row.static {
+  .static {
     cursor: default;
+  }
+  .menu-row.static:hover {
+    background: transparent;
   }
   .check {
     width: 18px;
@@ -105,11 +94,6 @@
   .note {
     margin-left: auto;
     font-size: var(--fs-xs);
-  }
-  .sep {
-    height: 1px;
-    margin: 4px 0;
-    background: var(--border);
   }
   .spacer {
     flex: 1;

@@ -258,8 +258,8 @@
   });
 </script>
 
-<div class="backdrop" role="presentation" onpointerdown={close}>
-  <div class="palette" role="dialog" aria-label="Command palette" tabindex="-1" onpointerdown={(e) => e.stopPropagation()}>
+<div class="overlay-backdrop" role="presentation" onpointerdown={close}>
+  <div class="overlay-panel palette" role="dialog" aria-label="Command palette" tabindex="-1" onpointerdown={(e) => e.stopPropagation()}>
     <input
       class="query"
       bind:this={inputEl}
@@ -321,37 +321,21 @@
         </div>
       {/each}
     </div>
-    <div class="foot faint">
-      <span><kbd class="sm">↑↓</kbd> select</span><span><kbd class="sm">↩</kbd> open</span><span><kbd class="sm">esc</kbd> close</span>
+    <div class="overlay-footer">
+      <span><kbd class="sm">↑↓</kbd> move</span><span><kbd class="sm">↩</kbd> open</span><span><kbd class="sm">esc</kbd> close</span>
       {#if mode === 'file' && !allFiles.paths}<span class="spacer"></span><span>Loading files…</span>{/if}
     </div>
   </div>
 </div>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-overlay);
-    background: var(--backdrop);
-  }
   .palette {
-    position: absolute;
-    top: 64px;
-    left: 50%;
-    transform: translateX(-50%);
-    width: min(680px, calc(100vw - 32px));
-    display: flex;
-    flex-direction: column;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-lg);
-    background: var(--bg-elev);
-    box-shadow: var(--shadow-pop);
-    overflow: hidden;
+    width: 680px;
   }
   .query {
-    height: 40px;
-    padding: 0 14px;
+    flex: none;
+    height: 36px;
+    padding: 0 12px;
     border: 0;
     border-bottom: 1px solid var(--border);
     background: transparent;
@@ -365,6 +349,7 @@
   }
   .list {
     max-height: min(440px, 60vh);
+    min-height: 0;
     overflow-y: auto;
     padding: 4px;
   }
@@ -372,7 +357,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 28px;
+    height: var(--row-h-lg);
     padding: 0 8px;
     border-radius: var(--radius-sm);
     cursor: pointer;
@@ -431,12 +416,5 @@
   .message {
     align-items: flex-start;
     text-align: left;
-  }
-  .foot {
-    display: flex;
-    gap: 14px;
-    padding: 5px 12px;
-    border-top: 1px solid var(--border);
-    font-size: var(--fs-xs);
   }
 </style>

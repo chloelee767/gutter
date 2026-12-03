@@ -70,20 +70,22 @@
 </script>
 
 <div class="gutter-comments panel">
-  <div class="filters" role="tablist" aria-label="Filter threads" tabindex="-1" onkeydown={onFilterKeydown}>
-    {#each FILTERS as f (f.id)}
-      <button
-        type="button"
-        role="tab"
-        data-filter={f.id}
-        aria-selected={filter === f.id}
-        tabindex={filter === f.id ? 0 : -1}
-        class:active={filter === f.id}
-        onclick={() => setCommentsFilter(f.id)}
-      >
-        {f.label}<span class="n">{counts[f.id]}</span>
-      </button>
-    {/each}
+  <div class="filters">
+    <div class="seg" role="tablist" aria-label="Filter threads" tabindex="-1" onkeydown={onFilterKeydown}>
+      {#each FILTERS as f (f.id)}
+        <button
+          type="button"
+          role="tab"
+          data-filter={f.id}
+          aria-selected={filter === f.id}
+          tabindex={filter === f.id ? 0 : -1}
+          class:active={filter === f.id}
+          onclick={() => setCommentsFilter(f.id)}
+        >
+          {f.label}<span class="n">{counts[f.id]}</span>
+        </button>
+      {/each}
+    </div>
   </div>
 
   {#if threads.length === 0}
@@ -150,37 +152,13 @@
     height: 100%;
   }
   .filters {
-    display: flex;
-    gap: 2px;
+    flex: none;
     padding: 6px 8px;
     border-bottom: 1px solid var(--border);
-    flex: none;
+  }
+  .filters .seg {
     outline: none;
   }
-  .filters button {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    height: 22px;
-    padding: 0 7px;
-    border: none;
-    border-radius: var(--radius-sm);
-    background: none;
-    color: var(--text-muted);
-    font: inherit;
-    font-size: var(--fs-small);
-    cursor: pointer;
-  }
-  .filters button:hover {
-    background: var(--bg-hover);
-    color: var(--text);
-  }
-  .filters button.active {
-    background: var(--bg-active);
-    color: var(--text);
-    font-weight: 600;
-  }
-  .filters button:focus-visible,
   .row:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: -2px;

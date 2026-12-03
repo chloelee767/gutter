@@ -407,6 +407,216 @@ kbd.sm {
   background: var(--bg-elev);
   box-shadow: var(--shadow-pop);
 }
+.menu-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: var(--row-h-lg);
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-small);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.menu-row:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.menu-row:focus-visible {
+  outline-offset: -2px;
+}
+.menu-row:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.menu-row.danger {
+  color: var(--danger);
+}
+.menu-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--border);
+}
+
+/* Modal overlays (palette, locations picker, help, conflict dialog): one shell, key hints in the footer. */
+.overlay-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 10vh 16px 16px;
+  background: var(--backdrop);
+}
+.overlay-panel {
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+  max-height: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+  outline: none;
+}
+.overlay-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.overlay-title {
+  margin: 0;
+  font-size: var(--fs-ui);
+  font-weight: 600;
+}
+.overlay-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 28px;
+  padding: 0 12px;
+  border-top: 1px solid var(--border);
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.overlay-footer kbd + kbd {
+  margin-left: 2px;
+}
+.overlay-footer kbd:last-of-type {
+  margin-right: 4px;
+}
+
+/* Segmented control: a track with a raised thumb on the active option. */
+.seg {
+  --seg-thumb: var(--bg);
+  display: inline-flex;
+  flex: none;
+  padding: 2px;
+  border-radius: var(--radius);
+  background: var(--bg-hover);
+}
+.seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--control-h-sm);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--fs-small);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.seg button:hover:not(.active) {
+  color: var(--text);
+}
+.seg button:focus-visible {
+  outline-offset: -2px;
+}
+@media (prefers-color-scheme: dark) {
+  /* --bg is darker than the track in dark mode, so the thumb would look pressed in. */
+  .seg {
+    --seg-thumb: color-mix(in srgb, var(--text) 14%, var(--bg));
+  }
+}
+.seg button.active {
+  background: var(--seg-thumb);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+/* File trees (FileTree, FolderTree): virtualised rows of --row-h. */
+.tree-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.tree-list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  outline: none;
+}
+.tree-spacer {
+  position: relative;
+}
+.tree-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--row-h);
+  padding-right: 6px;
+  font-size: var(--fs-small);
+  user-select: none;
+  cursor: pointer;
+}
+.tree-row:hover {
+  background: var(--bg-hover);
+}
+.tree-row.current {
+  background: var(--bg-active);
+}
+.tree-list:focus .tree-row.selected {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.tree-row .chev {
+  flex: none;
+  width: 12px;
+  color: var(--text-faint);
+}
+.tree-row .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tree-row .dirname {
+  color: var(--text-muted);
+}
+.tree-row .dir {
+  margin-left: 6px;
+  font-size: var(--fs-xs);
+}
+.tree-row mark {
+  background: none;
+  color: var(--accent);
+  font-weight: 600;
+}
+.tree-row .threads {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--accent);
+  font-size: var(--fs-xs);
+}
 
 .muted {
   color: var(--text-muted);

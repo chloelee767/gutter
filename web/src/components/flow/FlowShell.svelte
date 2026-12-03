@@ -225,28 +225,6 @@
   .cursor {
     font-size: var(--fs-xs);
   }
-  .seg {
-    display: inline-flex;
-    padding: 2px;
-    border-radius: var(--radius-lg);
-    background: var(--bg-hover);
-  }
-  .seg button {
-    height: 24px;
-    padding: 0 11px;
-    border: 0;
-    border-radius: var(--radius);
-    background: transparent;
-    color: var(--text-muted);
-    font-size: var(--fs-small);
-    cursor: pointer;
-  }
-  .seg button.active {
-    background: var(--bg);
-    color: var(--text);
-    font-weight: 600;
-    box-shadow: var(--shadow-sm);
-  }
   .progress {
     display: inline-flex;
     align-items: center;
@@ -347,7 +325,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 40px;
+    height: 36px;
     padding: 0 8px 0 14px;
     border-bottom: 1px solid var(--border);
     font-weight: 650;
