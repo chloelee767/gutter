@@ -153,7 +153,7 @@ export class CommentsController implements CommentsAttachment {
     );
   }
 
-  /** Mod+Alt+C, using the selected lines. */
+  /** The add-comment chord (Ctrl+Alt+C on macOS, Mod+Alt+C elsewhere), using the selected lines. */
   private addCommentAction(): monaco.IDisposable {
     const run = () => this.startCommentAtSelection();
     // Inner editors of a standalone diff editor are standalone editors too; addAction is just not on ICodeEditor's type.
@@ -597,7 +597,6 @@ export class CommentsController implements CommentsAttachment {
           staleDraft: c.staleDraft,
           // focused by syncZones once in the editor (focus() is a no-op while it is being measured off-screen)
           autofocus: false,
-          showSide: !!this.opts.mapOldLineToModified,
           isDirty: () => this.opts.isDirty(),
           onclose: () => {
             close();

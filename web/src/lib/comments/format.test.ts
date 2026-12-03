@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { firstLine, relativeTime, threadLineLabel } from './format';
+import { firstLine, relativeTime, threadLineLabel, threadLocationLabel } from './format';
 import { thread } from './testdata';
 
 const now = Date.parse('2026-11-04T12:00:00Z');
@@ -37,5 +37,24 @@ describe('threadLineLabel', () => {
     expect(threadLineLabel(thread('b', { resolution: { startLine: 3, endLine: 3 } }))).toBe('L3');
     expect(threadLineLabel(thread('c', { resolution: { state: 'orphaned', startLine: null, endLine: null, nearLine: 12 } }))).toBe('~L12');
     expect(threadLineLabel(thread('d', { resolution: { state: 'orphaned', startLine: null, endLine: null, nearLine: null } }))).toBe('outdated');
+  });
+});
+
+describe('threadLocationLabel', () => {
+  it('chars thread in the rendered view has no line label', () => {
+    expect(threadLocationLabel(thread('a', { granularity: 'chars', resolution: { startLine: 4, endLine: 4 } }), { rendered: true })).toBe('');
+  });
+
+  it('chars thread in a code editor has its line label', () => {
+    expect(threadLocationLabel(thread('a', { granularity: 'chars', resolution: { startLine: 4, endLine: 4 } }), { rendered: false })).toBe('L4');
+  });
+
+  it('outdated thread with no line left has no label (its badge says outdated)', () => {
+    const outdated = thread('a', { resolution: { state: 'orphaned', startLine: null, endLine: null, nearLine: null } });
+    expect(threadLocationLabel(outdated, { rendered: false })).toBe('');
+  });
+
+  it('range "L9-12"', () => {
+    expect(threadLocationLabel(thread('a', { resolution: { startLine: 9, endLine: 12 } }), { rendered: false })).toBe('L9-12');
   });
 });

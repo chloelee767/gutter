@@ -3,15 +3,16 @@
   import * as actions from '../../lib/comments/actions';
   import { zoneContext } from '../../lib/comments/context';
   import { draftKeys, drafts } from '../../lib/comments/drafts';
-  import { absoluteTime, firstLine, plural, relativeTime, threadLineLabel } from '../../lib/comments/format';
+  import { absoluteTime, firstLine, plural, relativeTime, threadLocationLabel } from '../../lib/comments/format';
   import { clock, threadUi } from '../../lib/comments/ui.svelte';
   import { popover } from '../../lib/overlay';
   import { app } from '../../lib/state.svelte';
   import Icon from '../Icon.svelte';
   import CommentBody from './CommentBody.svelte';
   import Composer from './Composer.svelte';
+  import OldSideBadge from './OldSideBadge.svelte';
 
-  let { thread, mappedFromOld = false }: { thread: ResolvedThread; mappedFromOld?: boolean } = $props();
+  let { thread, rendered = false }: { thread: ResolvedThread; rendered?: boolean } = $props();
 
   const ctx = zoneContext();
   const reviewId = $derived(app.review?.id ?? '');
@@ -57,6 +58,13 @@
     } finally {
       busy = false;
     }
+  }
+
+  /** Like the new-thread composer's Cancel: the text goes, and the box is back to "Reply…". */
+  function cancelReply() {
+    drafts.remove(replyKey);
+    replyText = '';
+    ctx.focusEditor();
   }
 
   async function submitReply(body: string) {
@@ -108,6 +116,7 @@
   }
 
   const summary = $derived(root ? firstLine(root.body) : '');
+  const location = $derived(threadLocationLabel(thread, { rendered }));
 </script>
 
 {#snippet chevron(open: boolean)}
@@ -115,13 +124,14 @@
 {/snippet}
 
 {#snippet badges()}
-  {#if mappedFromOld}<span class="badge" title="Comment on the old version of this file">old</span>{/if}
+  {#if thread.side === 'old'}<OldSideBadge />{/if}
   {#if anchorState === 'orphaned'}
     <span class="badge warn" title="The commented code is gone from this version of the file">outdated</span>
   {:else if anchorState === 'changed'}
     <span class="badge warn" title="The commented code changed after this comment was written">code changed since comment</span>
   {/if}
-  {#if resolved}<span class="badge success">resolved</span>{/if}
+  <!-- "Resolved by X" says it where the resolver is known. -->
+  {#if resolved && !thread.resolvedBy}<span class="badge success">resolved</span>{/if}
 {/snippet}
 
 <article
@@ -149,7 +159,7 @@
       <button type="button" class="icon-btn sm chev-btn" onclick={toggleCollapsed} aria-expanded="true" title="Collapse thread">
         {@render chevron(true)}
       </button>
-      <span class="where">{threadLineLabel(thread)}</span>
+      {#if location}<span class="where">{location}</span>{/if}
       {@render badges()}
       {#if anchorState === 'changed'}
         <button type="button" class="gc-link" onclick={() => (showOriginal = !showOriginal)} aria-expanded={showOriginal}>
@@ -203,6 +213,22 @@
             </div>
           {/if}
         </div>
+        {#if edits[c.id] !== undefined}
+          <div class="edit">
+            <Composer
+              bind:value={edits[c.id]}
+              pristine={c.body}
+              autofocus
+              submitLabel="Save"
+              {busy}
+              oninput={(v) => updateEdit(c, v)}
+              onsubmit={(body) => saveEdit(c, body)}
+              oncancel={() => endEdit(c)}
+            />
+          </div>
+        {:else}
+          <div class="body"><CommentBody body={c.body} /></div>
+        {/if}
         {#if confirmDelete === c.id}
           <div
             class="confirm"
@@ -229,22 +255,6 @@
             <button type="button" class="btn sm danger-solid" autofocus disabled={busy} onclick={() => remove(c)}>Delete</button>
           </div>
         {/if}
-        {#if edits[c.id] !== undefined}
-          <div class="edit">
-            <Composer
-              bind:value={edits[c.id]}
-              pristine={c.body}
-              autofocus
-              submitLabel="Save"
-              {busy}
-              oninput={(v) => updateEdit(c, v)}
-              onsubmit={(body) => saveEdit(c, body)}
-              oncancel={() => endEdit(c)}
-            />
-          </div>
-        {:else}
-          <div class="body"><CommentBody body={c.body} /></div>
-        {/if}
       </div>
     {/each}
 
@@ -261,6 +271,7 @@
         {busy}
         oninput={(v) => drafts.set(replyKey, v)}
         onsubmit={submitReply}
+        oncancel={cancelReply}
       />
     </div>
   {/if}

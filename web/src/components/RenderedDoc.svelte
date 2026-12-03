@@ -416,7 +416,7 @@
     composers.push({ id, range: sel.range, contentHash: sel.contentHash, autofocus: true, fallbackTop: sel.railTop });
   }
 
-  /** `Mod+Alt+C`: comment on the selected text. */
+  /** The add-comment chord (`Ctrl+Alt+C` on macOS, `Mod+Alt+C` elsewhere): comment on the selected text. */
   function commentOnSelection(): void {
     if (dirty) {
       notify(DIRTY_MESSAGE, 'error');
@@ -665,7 +665,7 @@
             <div class="orphan-list">
               {#each orphans as thread (thread.id)}
                 <div class="orphan-card" id="rendered-card-{thread.id}" class:is-active={activeId === thread.id} onfocusin={() => activate(thread.id)}>
-                  <ThreadCard {thread} />
+                  <ThreadCard {thread} rendered />
                 </div>
               {/each}
             </div>
@@ -716,7 +716,7 @@
           onmouseenter={() => (hoverId = thread.id)}
           onmouseleave={() => (hoverId = hoverId === thread.id ? null : hoverId)}
         >
-          <ThreadCard {thread} />
+          <ThreadCard {thread} rendered />
         </div>
       {/each}
       {#each composers as c (c.id)}
@@ -736,7 +736,6 @@
               contentHash: c.contentHash,
               staleDraft: c.contentHash !== contentHash,
               autofocus: c.autofocus,
-              showSide: false,
               isDirty: () => dirty,
               onclose: () => closeComposer(c.id),
               oncreated: (thread) => composerCreated(c.id, thread),

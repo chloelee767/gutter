@@ -1,11 +1,12 @@
 <script lang="ts">
   import type { ResolvedThread } from '../../../../src/shared/types';
   import '../../lib/comments/comments.css';
-  import { firstLine, plural, relativeTime, threadLineLabel } from '../../lib/comments/format';
+  import { firstLine, plural, relativeTime, threadLocationLabel } from '../../lib/comments/format';
   import { FILTERS, filterCounts, groupThreads, type ThreadFilter } from '../../lib/comments/panel';
   import { commentsFilter, setCommentsFilter } from '../../lib/comments/filter.svelte';
   import { addCommentKeys, clock } from '../../lib/comments/ui.svelte';
   import { editors } from '../../lib/editors.svelte';
+  import OldSideBadge from './OldSideBadge.svelte';
   import { hasDiff } from '../../lib/features';
   import { settings } from '../../lib/settings.svelte';
   import { app, openLocation } from '../../lib/state.svelte';
@@ -129,8 +130,8 @@
           >
             <span class="text">{root ? firstLine(root.body) || '(empty)' : '(no comments)'}</span>
             <span class="meta">
-              <span class="where">{threadLineLabel(t)}</span>
-              {#if t.side === 'old'}<span class="badge" title="On the old (base) side">old</span>{/if}
+              {#if threadLocationLabel(t, { rendered: false })}<span class="where">{threadLocationLabel(t, { rendered: false })}</span>{/if}
+              {#if t.side === 'old'}<OldSideBadge />{/if}
               {#if t.resolution.state === 'orphaned'}
                 <span class="badge warn">outdated</span>
               {:else if t.resolution.state === 'changed'}
