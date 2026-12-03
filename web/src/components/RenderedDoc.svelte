@@ -639,7 +639,7 @@
   {:else if !offsets}
     <div class="banner info notice"><Icon name="info" size={14} /><span>{UNMATCHED_MESSAGE}</span></div>
   {/if}
-  <div class="page">
+  <div class="page" class:bare={railThreads.length === 0 && composers.length === 0}>
     <div class="doc-column" bind:this={docColumn}>
       {#if oldSideCount > 0}
         <p class="old-side-hint">
@@ -693,9 +693,6 @@
     </div>
 
     <aside class="rail gutter-comments" class:ready={railReady} style:min-height="{railMinHeight}px" bind:this={railEl} aria-label="Comments" data-rendered-rail data-keep-selection>
-      {#if railThreads.length === 0 && composers.length === 0}
-        <p class="rail-empty">No comments on this file.</p>
-      {/if}
       {#each railThreads as thread (thread.id)}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
@@ -748,6 +745,7 @@
     overflow: auto;
     background: var(--bg);
     outline: none;
+    container: rendered-view / inline-size;
   }
   .notice {
     position: sticky;
@@ -757,11 +755,18 @@
   }
   .page {
     display: grid;
-    grid-template-columns: minmax(0, 760px) minmax(240px, 320px);
-    gap: 40px;
+    grid-template-columns: minmax(0, 760px) min(280px, 35%);
+    gap: 24px;
     justify-content: center;
     align-items: start;
-    padding: 28px 20px 120px 40px;
+    padding: 24px 16px 120px 24px;
+  }
+  /* No threads: on a stage too narrow for both, the rail is only a margin until a comment is started. Wider, the
+     rail stays reserved, so starting a comment does not move the text under the selection. */
+  @container rendered-view (max-width: 1100px) {
+    .page.bare {
+      grid-template-columns: minmax(0, 760px) 24px;
+    }
   }
   .doc-column {
     position: relative;
@@ -849,13 +854,6 @@
   }
   .rail {
     position: relative;
-  }
-  .rail-empty {
-    margin: 0;
-    padding-left: 12px;
-    border-left: 2px solid var(--border);
-    color: var(--text-faint);
-    font-size: var(--fs-small);
   }
   .slot {
     position: absolute;

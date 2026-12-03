@@ -186,6 +186,12 @@
     font-size: var(--fs-xs);
     margin-top: 3px;
   }
+  /* Very narrow windows: the dots alone (the popover names the servers). */
+  @media (max-width: 699px) {
+    .pill.compact .name {
+      display: none;
+    }
+  }
   @keyframes pulse {
     50% {
       opacity: 0.4;

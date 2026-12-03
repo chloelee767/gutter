@@ -75,8 +75,8 @@
 
       {#if entry}
         <span class="status-letter st-{statusLetter(entry.status)}" title={statusWord(entry.status)}>{statusLetter(entry.status)}</span>
-        <span class="path">
-          {#if entry.oldPath && entry.oldPath !== entry.path}<span class="faint old">{entry.oldPath} →</span>{/if}
+        <span class="path file-path">
+          {#if entry.oldPath && entry.oldPath !== entry.path}<span class="old">{entry.oldPath} →</span>{/if}
           <span class="dir">{dirName(entry.path)}</span><span class="base">{baseName(entry.path)}</span>
         </span>
         <button class="icon-btn sm copy" onclick={() => copyText(entry.path, 'Copied path')} title={labelOf('copy-path')} aria-label={labelOf('copy-path')}><Icon name="copy" size={14} /></button>
@@ -92,7 +92,7 @@
         {#if dirty}<span class="badge warn" title="Unsaved changes ({formatKeys('Mod+S')} to save)">unsaved</span>{/if}
       {:else if opened && fsLabel}
         <Icon name="file" size={14} class="faint" />
-        <span class="path" title={opened.absPath}>
+        <span class="path file-path" title={opened.absPath}>
           {#if fsLabel.prefix}<span class="prefix">{fsLabel.prefix}/</span>{/if}<span class="dir">{dirName(fsLabel.rest)}</span><span class="base">{baseName(fsLabel.rest)}</span>
         </span>
         <button class="icon-btn sm copy" onclick={() => copyText(opened.absPath, 'Copied path')} title={labelOf('copy-path')} aria-label={labelOf('copy-path')}><Icon name="copy" size={14} /></button>
@@ -214,30 +214,21 @@
     display: flex;
     gap: 0;
   }
+  /* Space runs out: the path gives way first, then the counts; badges (unsaved, read-only) always show. */
   .path {
+    flex-shrink: 1000;
+    padding: 0 2px;
+  }
+  .counts {
     min-width: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
-    padding: 0 2px;
-    font-family: var(--font-mono);
-    font-size: var(--fs-code);
   }
   .copy {
     margin-left: -6px;
     color: var(--text-faint);
   }
-  .path .dir,
-  .path .prefix {
-    color: var(--text-muted);
-  }
   .path .prefix {
     color: var(--accent);
-  }
-  .path .base {
-    font-weight: 600;
-  }
-  .old {
-    margin-right: 4px;
   }
   .spacer {
     flex: 1;

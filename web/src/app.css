@@ -650,6 +650,32 @@ kbd.sm {
   color: var(--renamed);
 }
 
+/* A path in a header: the directory gives way, the file name stays whole (the container clips absurd names). */
+.file-path {
+  display: inline-flex;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--fs-code);
+  white-space: nowrap;
+}
+.file-path .old,
+.file-path .prefix,
+.file-path .dir {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+}
+.file-path .old {
+  margin-right: 4px;
+}
+.file-path .base {
+  flex: none;
+  font-weight: 650;
+}
+
 .add-count {
   color: var(--added);
 }

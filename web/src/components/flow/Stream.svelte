@@ -18,7 +18,12 @@
 
   const review = $derived(app.review!);
   const order = $derived(reviewTree(review).order);
-  const inline = $derived(settings.diffMode === 'inline' || scrollerW < INLINE_BREAKPOINT);
+  // Dragging a panel's edge across the breakpoint would switch every diff back and forth: decide on the drop.
+  let layoutW = $state(1200);
+  $effect(() => {
+    if (!flow.resizing) layoutW = scrollerW;
+  });
+  const inline = $derived(settings.diffMode === 'inline' || layoutW < INLINE_BREAKPOINT);
   const body = $derived(review.pr?.body?.trim() ? renderMarkdown(review.pr.body) : null);
 
   let spyFrame = 0;

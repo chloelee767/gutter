@@ -163,7 +163,15 @@
     border-bottom: 1px solid var(--border);
   }
   .filters .seg {
+    max-width: 100%;
     outline: none;
+  }
+  /* Four tabs fit the narrowest drawer (PANEL_MIN_WIDTH); a wider font shrinks them rather than spilling out. */
+  .filters .seg button {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    padding: 0 6px;
   }
   .row:focus-visible {
     outline: 2px solid var(--focus-ring);

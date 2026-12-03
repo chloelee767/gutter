@@ -4,6 +4,7 @@ import type * as monaco from 'monaco-editor/editor';
 import type { Side } from '../../../src/shared/types';
 import type { CommentsAttachment } from './comments';
 import { hasDiff } from './features';
+import { settings, updateSettings } from './settings.svelte';
 import { app, type Location } from './state.svelte';
 import { workspace } from './workspace.svelte';
 
@@ -45,6 +46,8 @@ export interface CardHandle {
   revealThread(threadId: string): Promise<void>;
 }
 
+export const NARROW_WINDOW = 900;
+
 export const flow = $state({
   mode: 'stream' as FlowMode,
   /** The file at the top of the stream (scroll-spy). */
@@ -52,7 +55,39 @@ export const flow = $state({
   commentsOpen: false,
   /** The card that holds the cursor (its editor had the keyboard last); the scroll-spy's card when there is none. */
   cursorCard: null as string | null,
+  /** The window is narrower than NARROW_WINDOW: the file list is an overlay, shown only on request. */
+  narrow: typeof window !== 'undefined' && !!window.matchMedia?.(`(max-width: ${NARROW_WINDOW - 1}px)`).matches,
+  railOverlay: false,
+  /** A side panel's edge is being dragged: the diffs keep their layout until it is dropped. */
+  resizing: false,
 });
+
+export function sidebarShown(): boolean {
+  return flow.narrow ? flow.railOverlay : !settings.sidebarCollapsed;
+}
+
+/** In a narrow window the file list opens over the stage for the moment; the saved setting is for wide windows. */
+export function showSidebar(show: boolean): void {
+  if (flow.narrow) flow.railOverlay = show;
+  else updateSettings({ sidebarCollapsed: !show });
+}
+
+let railOverlayNavigated = false;
+
+/** A file opened from the overlay closes it; focus then goes to the file, not back to where the overlay opened. */
+export function closeRailOverlayForNavigation(): boolean {
+  if (!flow.railOverlay) return false;
+  railOverlayNavigated = true;
+  flow.railOverlay = false;
+  return true;
+}
+
+/** Whether the overlay just closed for a navigation (read once, by the overlay as it goes). */
+export function takeRailOverlayNavigated(): boolean {
+  const navigated = railOverlayNavigated;
+  railOverlayNavigated = false;
+  return navigated;
+}
 
 const cards = new Map<string, CardHandle>();
 let scroller: HTMLElement | null = null;

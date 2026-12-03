@@ -12,6 +12,7 @@ export interface Settings {
   fontSize: number;
   sidebarWidth: number;
   sidebarCollapsed: boolean;
+  drawerWidth: number;
   vimKeys: boolean;
   /** How markdown files open, remembered separately for files reviews and diff reviews. */
   markdownViewFiles: MarkdownView;
@@ -30,6 +31,7 @@ const DEFAULTS: Settings = {
   fontSize: 12,
   sidebarWidth: 300,
   sidebarCollapsed: false,
+  drawerWidth: 360,
   vimKeys: true,
   markdownViewFiles: 'rendered',
   markdownViewDiff: 'source',
@@ -68,6 +70,20 @@ function persist(): void {
 export function saveSettings(): void {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(persist, 200);
+}
+
+export const PANEL_MIN_WIDTH = { sidebarWidth: 180, drawerWidth: 280 };
+export const STAGE_MIN_WIDTH = 480;
+
+/** A side panel takes at most half the window, and leaves the stage STAGE_MIN_WIDTH beside the other panel. */
+export function panelMaxWidth(windowWidth: number, otherPanelWidth: number): number {
+  return Math.min(windowWidth * 0.5, windowWidth - otherPanelWidth - STAGE_MIN_WIDTH);
+}
+
+/** Dragging a panel's edge: at least its minimum, at most `maxWidth` (panelMaxWidth). */
+export function resizePanel(key: keyof typeof PANEL_MIN_WIDTH, width: number, maxWidth: number): void {
+  settings[key] = Math.round(Math.max(PANEL_MIN_WIDTH[key], Math.min(maxWidth, width)));
+  saveSettings();
 }
 
 /** One-off changes (toggles) persist at once: leaving the page right after one must not lose it. */

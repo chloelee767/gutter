@@ -100,14 +100,7 @@
 
   function teardown(): void {
     seq++;
-    for (const a of attachments) {
-      try {
-        a.dispose();
-      } catch (err) {
-        console.error(err);
-      }
-    }
-    attachments = [];
+    disposeAttachments();
     for (const d of disposables) d.dispose();
     disposables = [];
     diff?.dispose();
@@ -157,6 +150,44 @@
     }
   }
 
+  function disposeAttachments(): void {
+    for (const a of attachments) {
+      try {
+        a.dispose();
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    attachments = [];
+  }
+
+  function headOptions(file: FileDiff): AttachOptions {
+    return { path: file.path, side: 'new', contentHash: () => head?.diskHash ?? null, isDirty: () => (head ? isDirty(head) : false) };
+  }
+
+  function oldOptions(file: FileDiff): AttachOptions {
+    return { path: file.oldPath ?? file.path, side: 'old', contentHash: () => base?.diskHash ?? file.old.hash, isDirty: () => false };
+  }
+
+  /** Inline diffs show old-side threads on the modified editor; side by side, each side has its own. */
+  function attachDiffComments(editor: monaco.editor.IStandaloneDiffEditor, file: FileDiff): void {
+    if (builtInline) {
+      attach(editor.getModifiedEditor(), { ...headOptions(file), mapOldLineToModified: (line) => oldLineToModifiedAnchor(line, editor.getLineChanges() ?? []) });
+    } else {
+      attach(editor.getOriginalEditor(), oldOptions(file));
+      attach(editor.getModifiedEditor(), headOptions(file));
+    }
+  }
+
+  /** Side by side <-> inline in place: rebuilding would flash the skeleton and lose the scroll position. */
+  function switchLayout(nextInline: boolean): void {
+    if (!diff || !shownFile || nextInline === builtInline) return;
+    builtInline = nextInline;
+    diff.updateOptions({ renderSideBySide: !nextInline });
+    disposeAttachments();
+    attachDiffComments(diff, shownFile);
+  }
+
   function loadModels(file: FileDiff): { head: ModelEntry | null; base: ModelEntry | null } {
     const language = languageFor(file.path, file.languageId);
     return {
@@ -179,18 +210,6 @@
     shownFile = file;
     headUri = head?.model.uri.toString() ?? null;
     builtInline = inline;
-    const headOpts = (): AttachOptions => ({
-      path: file.path,
-      side: 'new',
-      contentHash: () => head?.diskHash ?? null,
-      isDirty: () => (head ? isDirty(head) : false),
-    });
-    const oldOpts = (): AttachOptions => ({
-      path: file.oldPath ?? file.path,
-      side: 'old',
-      contentHash: () => base?.diskHash ?? file.old.hash,
-      isDirty: () => false,
-    });
 
     if (kindOf(file) === 'diff' && head && base) {
       const editor = monaco.editor.createDiffEditor(host, { ...diffEditorOptions(!inline), ...cardOptions(), renderOverviewRuler: false });
@@ -212,16 +231,11 @@
           linked = link();
         }),
       );
-      if (inline) {
-        attach(main, { ...headOpts(), mapOldLineToModified: (line) => oldLineToModifiedAnchor(line, editor.getLineChanges() ?? []) });
-      } else {
-        attach(original, oldOpts());
-        attach(main, headOpts());
-      }
+      attachDiffComments(editor, file);
       let computed = editor.getLineChanges() !== null;
       disposables.push(
         editor.onDidUpdateDiff(() => {
-          if (inline) for (const a of attachments) a.refresh({ force: false });
+          if (builtInline) for (const a of attachments) a.refresh({ force: false });
           if (!computed && editor.getLineChanges() !== null) {
             computed = true;
             becomeReady();
@@ -247,7 +261,7 @@
     code = editor;
     main = editor;
     editors.adopt(editor);
-    attach(editor, side === 'new' ? headOpts() : oldOpts());
+    attach(editor, side === 'new' ? headOptions(file) : oldOptions(file));
     singleSide = side;
     layoutKind = 'single';
     wire();
@@ -558,11 +572,8 @@
   });
 
   $effect(() => {
-    if (inline === untrack(() => builtInline) || untrack(() => layoutKind) !== 'diff') return;
-    untrack(() => {
-      teardown();
-      void mountEditor();
-    });
+    const next = inline;
+    untrack(() => switchLayout(next));
   });
 
   $effect(() => {
@@ -621,9 +632,9 @@
       <Icon name={collapsed ? 'chevron-right' : 'chevron-down'} size={14} />
     </button>
     <span class="status-letter st-{statusLetter(entry.status)}" title={statusWord(entry.status)}>{statusLetter(entry.status)}</span>
-    <button class="path" onclick={openAlone} title={`Open on its own (${actionKeys('flow-mode')})`}>
+    <button class="path file-path" onclick={openAlone} title={`Open on its own (${actionKeys('flow-mode')})`}>
       {#if renamed}<span class="old">{entry.oldPath} →</span>{/if}
-      <span class="dir">{entry.path.slice(0, slash + 1)}</span><span class="name">{entry.path.slice(slash + 1)}</span>
+      <span class="dir">{entry.path.slice(0, slash + 1)}</span><span class="base">{entry.path.slice(slash + 1)}</span>
     </button>
     <button class="icon-btn sm copy" onclick={() => copyText(entry.path, 'Copied path')} title={labelOf('copy-path')} aria-label={labelOf('copy-path')}><Icon name="copy" size={14} /></button>
     {#if !entry.binary && (counts.add || counts.del)}
@@ -706,36 +717,26 @@
   .copy {
     margin-left: -6px;
   }
+  /* Space runs out: the path gives way first, then the counts; badges (unsaved, changed on disk) always show. */
   .path {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    flex-shrink: 1000;
     padding: 2px 4px;
     margin-left: -2px;
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
-    font-family: var(--font-mono);
-    font-size: var(--fs-code);
+    color: inherit;
     cursor: pointer;
     text-align: left;
   }
-  .path:hover .name {
+  .path:hover .base {
     text-decoration: underline;
-  }
-  .dir,
-  .old {
-    color: var(--text-muted);
-  }
-  .old {
-    margin-right: 6px;
-  }
-  .name {
-    font-weight: 650;
   }
   .counts {
     display: inline-flex;
     gap: 6px;
+    min-width: 0;
+    overflow: hidden;
   }
   .grow {
     flex: 1;

@@ -4,7 +4,7 @@ import { api } from './api';
 import { editors } from './editors.svelte';
 import { adjacentCommentedFile, commentedFiles, hasDiff, NO_DIFF_NOTICE, viewedEnabled } from './features';
 import { adjacentFile, findEntry, setViewed } from './files';
-import { flow, inStream, revealInStream, scrollToFile, setCursorCard, streamAvailable, streamFile } from './flow.svelte';
+import { activateCard, closeRailOverlayForNavigation, flow, inStream, revealInStream, scrollToFile, setCursorCard, showSidebar, sidebarShown, streamAvailable, streamFile } from './flow.svelte';
 import { back, forward, navigate } from './navigation';
 import { monaco } from './monaco';
 import { trackOverlayFocusOrCode } from './overlayfocus';
@@ -15,17 +15,29 @@ import { app, applyReview, notify } from './state.svelte';
 import { workspace } from './workspace.svelte';
 
 export function openFile(path: string, opts: { focusEditor?: boolean } = {}): void {
-  if (revealInStream({ kind: 'review-file', path })) return;
+  // From the narrow window's file list overlay, which goes away: the file takes the keyboard.
+  const fromOverlay = closeRailOverlayForNavigation();
+  const revealed = revealInStream({ kind: 'review-file', path });
+  if (revealed) {
+    if (fromOverlay) landFromOverlay(path, revealed);
+    return;
+  }
   const shown = navigate({ kind: 'review-file', path });
-  if (!opts.focusEditor) return;
+  if (!opts.focusEditor && !fromOverlay) return;
   const navigations = editors.navigationCount();
   const origin = document.activeElement;
   void shown.then(() => {
     // Moved on meanwhile (another file, the filter box, the palette): leave focus where the user put it.
-    if (editors.navigationCount() !== navigations || document.activeElement !== origin) return;
+    if (editors.navigationCount() !== navigations || (!fromOverlay && document.activeElement !== origin)) return;
     if (editors.availableSides().length > 0) editors.focus();
     else focusEditorlessView();
   });
+}
+
+/** In the all-files view, vim keys take the file's code; the view's own keys (vim off) work from the page. */
+function landFromOverlay(path: string, revealed: Promise<void>): void {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  if (settings.vimKeys) void revealed.then(() => activateCard(path));
 }
 
 /**
@@ -169,7 +181,7 @@ export function changeFontSize(delta: number): void {
 }
 
 export function toggleSidebar(): void {
-  updateSettings({ sidebarCollapsed: !settings.sidebarCollapsed });
+  showSidebar(!sidebarShown());
 }
 
 let drawerFocus: { restore(): void } | null = null;
@@ -207,7 +219,7 @@ export function leaveStreamCode(): void {
 }
 
 export function focusFileTree(): void {
-  updateSettings({ sidebarCollapsed: false });
+  showSidebar(true);
   workspace.treeFocusPending = true;
 }
 

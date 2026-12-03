@@ -5,8 +5,9 @@
   import { closeComments, openPalette, showStream, toggleComments, toggleFlowMode, toggleSidebar } from '../../lib/actions';
   import { hasDiff, openThreadCount, viewedEnabled } from '../../lib/features';
   import { viewedProgress } from '../../lib/files';
-  import { flow, scrollToFile, streamAvailable } from '../../lib/flow.svelte';
-  import { saveSettings, settings } from '../../lib/settings.svelte';
+  import { flow, NARROW_WINDOW, scrollToFile, showSidebar, sidebarShown, streamAvailable, takeRailOverlayNavigated } from '../../lib/flow.svelte';
+  import { trackOverlayFocus } from '../../lib/overlay';
+  import { PANEL_MIN_WIDTH, panelMaxWidth, resizePanel, settings, STAGE_MIN_WIDTH } from '../../lib/settings.svelte';
   import { formatKeys } from '../../lib/keys';
   import { actionTitle, labelOf } from '../../lib/commands';
   import { app } from '../../lib/state.svelte';
@@ -19,6 +20,7 @@
   import Icon from '../Icon.svelte';
   import LspPill from '../LspPill.svelte';
   import Main from '../Main.svelte';
+  import Resizer from '../Resizer.svelte';
   import Revs from '../Revs.svelte';
   import SettingsMenu from '../SettingsMenu.svelte';
   import Stream from './Stream.svelte';
@@ -37,28 +39,56 @@
   // The stream shows the position of the card holding the cursor; one file shows its editor's.
   const cursorShown = $derived(mode === 'stream' ? flow.cursorCard !== null : editorView);
 
-  let dragging = $state(false);
+  let windowWidth = $state(window.innerWidth);
+  const railWidth = $derived(!flow.narrow && !settings.sidebarCollapsed ? Math.min(settings.sidebarWidth, windowWidth * 0.5) : 0);
+  const DRAWER_MARGIN = 8;
+  const drawerMax = $derived(panelMaxWidth(windowWidth, railWidth + DRAWER_MARGIN));
+  const drawerWidth = $derived(Math.max(PANEL_MIN_WIDTH.drawerWidth, Math.min(settings.drawerWidth, drawerMax)));
+  // Where the drawer would leave the stage too narrow, it opens over the stage instead.
+  const drawerOverlay = $derived(flow.narrow || windowWidth - railWidth - drawerWidth - DRAWER_MARGIN < STAGE_MIN_WIDTH);
 
-  function startResize(e: PointerEvent) {
-    e.preventDefault();
-    const handle = e.currentTarget as HTMLElement;
-    handle.setPointerCapture(e.pointerId);
-    const startX = e.clientX;
-    const startW = settings.sidebarWidth;
-    dragging = true;
-    const move = (ev: PointerEvent) => {
-      settings.sidebarWidth = Math.max(180, Math.min(window.innerWidth * 0.5, startW + ev.clientX - startX));
+  /**
+   * The file list over the stage (narrow window), like a popover: it takes the keyboard; Esc, Mod+B or a click
+   * outside closes it and gives the keyboard back; focus moving out closes it in place. Opening a file closes it
+   * too, and the file takes the keyboard (openFile).
+   */
+  function railOverlay(node: HTMLElement) {
+    const focus = trackOverlayFocus();
+    node.querySelector<HTMLElement>('[role="tree"]')?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault();
+      showSidebar(false);
     };
-    const up = () => {
-      dragging = false;
-      saveSettings();
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', up);
-      handle.removeEventListener('pointercancel', up);
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Element;
+      if (!node.contains(target) && !target.closest?.('[data-sidebar-toggle]')) showSidebar(false);
     };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', up);
-    handle.addEventListener('pointercancel', up);
+    const onFocusOut = (e: FocusEvent) => {
+      const to = e.relatedTarget as Node | null;
+      if (to && !node.contains(to)) showSidebar(false);
+    };
+    node.addEventListener('keydown', onKey);
+    node.addEventListener('focusout', onFocusOut);
+    window.addEventListener('pointerdown', onDown, true);
+    return {
+      destroy() {
+        node.removeEventListener('keydown', onKey);
+        node.removeEventListener('focusout', onFocusOut);
+        window.removeEventListener('pointerdown', onDown, true);
+        if (takeRailOverlayNavigated()) return;
+        const active = document.activeElement;
+        if (!active || active === document.body || node.contains(active)) focus.restore();
+      },
+    };
+  }
+
+  function startResize() {
+    flow.resizing = true;
+  }
+
+  function endResize() {
+    flow.resizing = false;
   }
 
   // A link to a line opens that file on its own; a link to a file scrolls the stream to it.
@@ -85,12 +115,22 @@
       const path = hashed.path;
       requestAnimationFrame(() => scrollToFile(path));
     }
+    const narrow = window.matchMedia(`(max-width: ${NARROW_WINDOW - 1}px)`);
+    const update = () => {
+      flow.narrow = narrow.matches;
+      flow.railOverlay = false;
+    };
+    update();
+    narrow.addEventListener('change', update);
+    return () => narrow.removeEventListener('change', update);
   });
 </script>
 
+<svelte:window bind:innerWidth={windowWidth} />
+
 <div class="flow-shell">
   <header class="bar">
-    <button class="icon-btn" class:on={!settings.sidebarCollapsed} onclick={toggleSidebar} title={actionTitle('sidebar')} aria-label={labelOf('sidebar')}>
+    <button class="icon-btn" class:on={sidebarShown()} data-sidebar-toggle onclick={toggleSidebar} title={actionTitle('sidebar')} aria-label={labelOf('sidebar')}>
       <Icon name="sidebar" />
     </button>
     <a class="logo" href="/" title="All reviews">gutter</a>
@@ -135,10 +175,21 @@
   </header>
 
   <div class="body">
-    {#if !settings.sidebarCollapsed}
-      <aside class="rail" style:width="{settings.sidebarWidth}px">
+    {#if flow.narrow && flow.railOverlay}
+      <aside class="rail overlay" style:width="{settings.sidebarWidth}px" use:railOverlay>
         {#if hasDiff(review)}<FileTree />{:else}<FolderTree />{/if}
-        <div class="resizer" class:dragging role="separator" aria-orientation="vertical" onpointerdown={startResize}></div>
+      </aside>
+    {:else if !flow.narrow && !settings.sidebarCollapsed}
+      <aside class="rail" style:width="{railWidth}px">
+        {#if hasDiff(review)}<FileTree />{:else}<FolderTree />{/if}
+        <Resizer
+          edge="right"
+          width={railWidth}
+          label="Resize the file list"
+          onstart={startResize}
+          onend={endResize}
+          onresize={(w) => resizePanel('sidebarWidth', w, panelMaxWidth(windowWidth, flow.commentsOpen && !drawerOverlay ? drawerWidth + DRAWER_MARGIN : 0))}
+        />
       </aside>
     {/if}
 
@@ -152,7 +203,10 @@
     </main>
 
     {#if flow.commentsOpen}
-      <aside class="drawer" data-own-keys data-comments-drawer use:drawerKeys>
+      <aside class="drawer" class:overlay={drawerOverlay} style:width="{drawerWidth}px" data-own-keys data-comments-drawer use:drawerKeys>
+        {#if !drawerOverlay}
+          <Resizer edge="left" width={drawerWidth} label="Resize the comments drawer" onstart={startResize} onend={endResize} onresize={(w) => resizePanel('drawerWidth', w, drawerMax)} />
+        {/if}
         <div class="drawer-head">
           <span>Comments</span>
           <button class="icon-btn" onclick={closeComments} title="Close (Esc)" aria-label="Close comments"><Icon name="x" size={14} /></button>
@@ -190,7 +244,7 @@
   }
   .repo {
     font-weight: 650;
-    min-width: 40px;
+    min-width: 6ch;
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -264,6 +318,7 @@
     color: var(--accent-text);
   }
   .body {
+    position: relative;
     flex: 1;
     min-height: 0;
     display: flex;
@@ -274,20 +329,20 @@
     display: flex;
     flex-direction: column;
     min-width: 180px;
+    max-width: 50vw;
     padding: 0 0 8px 4px;
   }
-  .resizer {
+  .rail.overlay {
     position: absolute;
     top: 0;
-    right: -3px;
     bottom: 0;
-    width: 7px;
-    cursor: col-resize;
-    z-index: 5;
-  }
-  .resizer:hover,
-  .resizer.dragging {
-    background: linear-gradient(to right, transparent 2px, var(--accent) 2px, var(--accent) 4px, transparent 4px);
+    left: 0;
+    z-index: var(--z-popover);
+    max-width: calc(100vw - 48px);
+    padding-right: 4px;
+    border-right: 1px solid var(--border);
+    background: var(--canvas);
+    box-shadow: var(--shadow-pop);
   }
   .stage {
     position: relative;
@@ -317,16 +372,25 @@
     overflow: hidden;
   }
   .drawer {
+    position: relative;
     flex: none;
     display: flex;
     flex-direction: column;
-    width: 360px;
     margin: 0 8px 8px 0;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     background: var(--bg);
     box-shadow: var(--card-shadow);
-    overflow: hidden;
+  }
+  .drawer.overlay {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: var(--z-popover);
+    min-width: 0;
+    max-width: calc(100vw - 24px);
+    box-shadow: var(--shadow-pop);
   }
   .drawer-head {
     flex: none;
@@ -342,10 +406,17 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   }
-  @media (max-width: 1100px) {
+  @media (max-width: 899px) {
     .revs,
+    .track,
     .search kbd {
+      display: none;
+    }
+  }
+  @media (max-width: 699px) {
+    .cursor {
       display: none;
     }
   }

@@ -1,7 +1,7 @@
 <script lang="ts">
   // A files review before a file is open (no root README): what is being reviewed, and how to start.
   import { openThreadCount } from '../lib/features';
-  import { settings } from '../lib/settings.svelte';
+  import { sidebarShown } from '../lib/flow.svelte';
   import { formatKeys } from '../lib/keys';
   import { app } from '../lib/state.svelte';
 
@@ -26,7 +26,7 @@
     </div>
   {/if}
   <p class="muted">
-    {#if settings.sidebarCollapsed}Show the file list (<kbd>{formatKeys('Mod+B')}</kbd>) and pick a file{:else}Pick a file in the file list{/if}
+    {#if !sidebarShown()}Show the file list (<kbd>{formatKeys('Mod+B')}</kbd>) and pick a file{:else}Pick a file in the file list{/if}
     or press <kbd>{formatKeys('Mod+P')}</kbd>.
   </p>
 </div>

@@ -618,7 +618,7 @@ export class CommentsController implements CommentsAttachment {
 
   private cardWidth(): number {
     const info = this.editor.getLayoutInfo();
-    return Math.max(240, Math.min(MAX_CARD_WIDTH, info.contentWidth - info.verticalScrollbarWidth - 4));
+    return Math.max(160, Math.min(MAX_CARD_WIDTH, info.contentWidth - info.verticalScrollbarWidth - 4));
   }
 
   private updateWidths(): void {

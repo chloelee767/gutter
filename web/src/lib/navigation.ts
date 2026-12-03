@@ -6,14 +6,13 @@ import { coalescesWithPreviousJump, NavigationHistory, reselectsOpenFile, sameFi
 import { BASE_SCHEME } from './models';
 import { monaco } from './monaco';
 import { isPlainRelPath } from './paths';
-import { updateSettings } from './settings.svelte';
 import { app, setNavigator, type Location } from './state.svelte';
 import { formatHash, parseHash } from './urlstate';
 import { workspace } from './workspace.svelte';
 import { api } from './api';
 import { hasDiff, readmeOf } from './features';
 import { findEntry, firstFile } from './files';
-import { flow, inStream, revealInStream, streamAvailable } from './flow.svelte';
+import { flow, inStream, revealInStream, showSidebar, streamAvailable } from './flow.svelte';
 
 interface Entry {
   loc: Location;
@@ -244,7 +243,7 @@ function onPopState(e: PopStateEvent): void {
 /** `#d=<dir>`: a files review's folder tree (shown for it) expands to the folder. */
 export function revealDir(path: string): void {
   if (hasDiff(app.review) || !isPlainRelPath(path)) return;
-  updateSettings({ sidebarCollapsed: false });
+  showSidebar(true);
   workspace.treeRevealDir = path;
 }
 
