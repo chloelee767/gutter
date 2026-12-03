@@ -34,11 +34,6 @@ export function matchesStatusFilter(t: ResolvedThread, filter: ThreadFilter): bo
   return true;
 }
 
-/** Threads shown in one document: the filtered ones, plus the one navigated to (it must show, as in Monaco). */
-export function shownInDocument(threads: readonly ResolvedThread[], filter: ThreadFilter, revealedId: string | null): ResolvedThread[] {
-  return threads.filter((t) => t.id === revealedId || matchesStatusFilter(t, filter));
-}
-
 export function filterCounts(threads: readonly ResolvedThread[]): Record<ThreadFilter, number> {
   const counts: Record<ThreadFilter, number> = { open: 0, resolved: 0, outdated: 0, all: threads.length };
   for (const t of threads) {

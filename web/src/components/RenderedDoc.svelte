@@ -8,11 +8,9 @@
   import { api } from '../lib/api';
   import { DIRTY_MESSAGE } from '../lib/comments/actions';
   import { ZONE_CONTEXT, type ZoneContext } from '../lib/comments/context';
-  import { commentsFilter } from '../lib/comments/filter.svelte';
   import { drafts } from '../lib/comments/drafts';
   import { hasDiff } from '../lib/features';
   import { plural } from '../lib/comments/format';
-  import { shownInDocument } from '../lib/comments/panel';
   import { addCommentKeys, threadUi } from '../lib/comments/ui.svelte';
   import { editors } from '../lib/editors.svelte';
   import { replaceHashWithCurrent, revealDir } from '../lib/navigation';
@@ -102,11 +100,8 @@
   const zone: ZoneContext = { focusEditor: () => scroller?.focus({ preventScroll: true }) };
   setContext(ZONE_CONTEXT, zone);
 
-  /** Shown despite the filter until the next navigation to a thread (or to another file, which remounts this). */
-  let revealedId = $state<string | null>(null);
-  /** The Comments tab filter's open/resolved choice applies here too. */
-  const shownThreads = $derived(shownInDocument(threads, commentsFilter.value, revealedId));
-  const threadHighlights = $derived(highlightsFor(shownThreads, path, offsets));
+  /** Every thread, like the editors: resolved ones collapsed (the drawer's filter is the drawer's). */
+  const threadHighlights = $derived(highlightsFor(threads, path, offsets));
   /** Composers whose offsets are in the shown text get a pending highlight. */
   const highlights = $derived.by<HighlightRange[]>(() => {
     if (dirty || !offsets) return threadHighlights;
@@ -115,9 +110,9 @@
       .map((c) => ({ id: c.id, start: offsets.toModel(c.range.start), end: offsets.toModel(c.range.end), className: 'm-pending' }));
     return [...threadHighlights, ...pending];
   });
-  const fileThreads = $derived(shownThreads.filter((t) => t.path === path && t.side === 'new'));
+  const fileThreads = $derived(threads.filter((t) => t.path === path && t.side === 'new'));
   /** Comments on removed lines (diff reviews) have no place in the rendered new version. */
-  const oldSideCount = $derived(shownThreads.filter((t) => t.path === path && t.side === 'old').length);
+  const oldSideCount = $derived(threads.filter((t) => t.path === path && t.side === 'old').length);
   /** Threads with a highlight, in document order. */
   const railThreads = $derived.by(() => {
     const byId = new Map(fileThreads.map((t) => [t.id, t]));
@@ -332,7 +327,6 @@
   }
 
   function revealThread(id: string): boolean {
-    revealedId = id;
     sync();
     const thread = fileThreads.find((t) => t.id === id);
     if (!thread) return false;
