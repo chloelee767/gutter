@@ -87,12 +87,12 @@
   </div>
 
   {#if threads.length === 0}
-    <div class="empty">
-      <p class="empty-title">No comments yet</p>
+    <div class="empty-state">
+      <p class="title">No comments yet</p>
       <p>Hover a line number and click <span class="plus">+</span> (drag to cover several lines), or select lines and press <kbd>{addCommentKeys}</kbd>.</p>
     </div>
   {:else if groups.length === 0}
-    <div class="empty">
+    <div class="empty-state">
       <p>No {filter === 'all' ? '' : filter} threads.</p>
       {#if filter !== 'all'}<button type="button" class="gc-link" onclick={() => setCommentsFilter('all')}>Show all {counts.all}</button>{/if}
     </div>
@@ -123,13 +123,13 @@
             <span class="text">{root ? firstLine(root.body) || '(empty)' : '(no comments)'}</span>
             <span class="meta">
               <span class="where">{threadLineLabel(t)}</span>
-              {#if t.side === 'old'}<span class="gc-badge" title="On the old (base) side">old</span>{/if}
+              {#if t.side === 'old'}<span class="badge" title="On the old (base) side">old</span>{/if}
               {#if t.resolution.state === 'orphaned'}
-                <span class="gc-badge warn">outdated</span>
+                <span class="badge warn">outdated</span>
               {:else if t.resolution.state === 'changed'}
-                <span class="gc-badge warn" title="Code changed since comment">changed</span>
+                <span class="badge warn" title="Code changed since comment">changed</span>
               {/if}
-              {#if t.status === 'resolved'}<span class="gc-badge success">resolved</span>{/if}
+              {#if t.status === 'resolved'}<span class="badge success">resolved</span>{/if}
               <span class="spacer"></span>
               {#if root}<span class="author">{root.author}</span>{/if}
               {#if replies > 0}<span class="replies" title={plural(replies, 'reply', 'replies')}>↩ {replies}</span>{/if}
@@ -286,18 +286,12 @@
   time {
     white-space: nowrap;
   }
-  .empty {
-    padding: 16px 14px;
-    color: var(--text-muted);
-    font-size: var(--fs-small);
+  .empty-state {
+    padding: var(--sp-6) var(--sp-5);
     line-height: 1.5;
   }
-  .empty p {
-    margin: 0 0 6px;
-  }
-  .empty-title {
-    color: var(--text);
-    font-weight: 600;
+  .empty-state p {
+    margin: 0;
   }
   .plus {
     display: inline-flex;
@@ -310,13 +304,5 @@
     color: var(--accent-fg);
     font-weight: 600;
     line-height: 1;
-  }
-  kbd {
-    font-family: var(--font-mono);
-    font-size: var(--fs-xs);
-    padding: 0 4px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    background: var(--bg-sunken);
   }
 </style>

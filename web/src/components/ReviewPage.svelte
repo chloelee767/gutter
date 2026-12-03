@@ -118,9 +118,9 @@
     <NotFound title="Could not load the review" detail={loadError.message} />
   {/if}
 {:else if !app.review}
-  <div class="loading">
+  <div class="empty-state loading">
     <span class="logo">gutter</span>
-    <span class="muted">Loading review…</span>
+    <span>Loading review…</span>
   </div>
 {:else}
   <FlowShell onready={onEditorsReady} />
@@ -143,8 +143,7 @@
 <style>
   .loading {
     height: 100%;
-    display: flex;
-    align-items: center;
+    flex-direction: row;
     justify-content: center;
     gap: 10px;
   }

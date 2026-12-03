@@ -99,9 +99,9 @@
       <span class="hint">{modKey}+Enter to {submitLabel.toLowerCase()} · Esc to leave · Markdown</span>
       <div class="buttons">
         {#if oncancel}
-          <button type="button" class="gc-btn ghost" disabled={busy} onclick={() => oncancel?.()}>Cancel</button>
+          <button type="button" class="btn sm ghost" disabled={busy} onclick={() => oncancel?.()}>Cancel</button>
         {/if}
-        <button type="button" class="gc-btn primary" disabled={!canSubmit} onclick={submit}>
+        <button type="button" class="btn sm primary" disabled={!canSubmit} onclick={submit}>
           {busy ? 'Saving…' : submitLabel}
         </button>
       </div>

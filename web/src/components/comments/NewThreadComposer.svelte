@@ -64,7 +64,7 @@
     <span class="title">New comment</span>
     <span class="where">{model.showSide ? `${model.side} ` : ''}{'range' in model ? 'selection' : lineLabel(model.startLine, model.endLine)}</span>
     {#if model.staleDraft}
-      <span class="gc-badge warn" title="This draft was written against another version of the file; check the {'range' in model ? 'selection' : 'lines'}">restored draft -- file changed</span>
+      <span class="badge warn" title="This draft was written against another version of the file; check the {'range' in model ? 'selection' : 'lines'}">restored draft -- file changed</span>
     {/if}
   </div>
   <Composer

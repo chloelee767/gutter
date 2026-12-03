@@ -6,6 +6,7 @@
   import { absoluteTime, firstLine, plural, relativeTime, threadLineLabel } from '../../lib/comments/format';
   import { clock, threadUi } from '../../lib/comments/ui.svelte';
   import { app } from '../../lib/state.svelte';
+  import Icon from '../Icon.svelte';
   import CommentBody from './CommentBody.svelte';
   import Composer from './Composer.svelte';
 
@@ -131,19 +132,17 @@
 </script>
 
 {#snippet chevron(open: boolean)}
-  <svg class="chev" class:open viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
-    ><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg
-  >
+  <span class="chev" class:open><Icon name="chevron-right" size={12} /></span>
 {/snippet}
 
 {#snippet badges()}
-  {#if mappedFromOld}<span class="gc-badge" title="Comment on the old version of this file">old</span>{/if}
+  {#if mappedFromOld}<span class="badge" title="Comment on the old version of this file">old</span>{/if}
   {#if anchorState === 'orphaned'}
-    <span class="gc-badge warn" title="The commented code is gone from this version of the file">outdated</span>
+    <span class="badge warn" title="The commented code is gone from this version of the file">outdated</span>
   {:else if anchorState === 'changed'}
-    <span class="gc-badge warn" title="The commented code changed after this comment was written">code changed since comment</span>
+    <span class="badge warn" title="The commented code changed after this comment was written">code changed since comment</span>
   {/if}
-  {#if resolved}<span class="gc-badge success">resolved</span>{/if}
+  {#if resolved}<span class="badge success">resolved</span>{/if}
 {/snippet}
 
 <article
@@ -168,7 +167,7 @@
     </button>
   {:else}
     <header class="bar">
-      <button type="button" class="gc-icon chev-btn" onclick={toggleCollapsed} aria-expanded="true" title="Collapse thread">
+      <button type="button" class="icon-btn sm chev-btn" onclick={toggleCollapsed} aria-expanded="true" title="Collapse thread">
         {@render chevron(true)}
       </button>
       <span class="where">{threadLineLabel(thread)}</span>
@@ -179,7 +178,7 @@
         </button>
       {/if}
       <span class="spacer"></span>
-      <button type="button" class="gc-btn" class:success={!resolved} disabled={busy} onclick={toggleStatus}>
+      <button type="button" class="btn sm" class:success={!resolved} disabled={busy} onclick={toggleStatus}>
         {resolved ? 'Reopen' : 'Resolve'}
       </button>
     </header>
@@ -202,7 +201,7 @@
             <div class="menu-wrap">
               <button
                 type="button"
-                class="gc-icon more"
+                class="icon-btn sm more"
                 aria-label="Comment actions"
                 aria-haspopup="menu"
                 aria-expanded={menuFor === c.id}
@@ -246,9 +245,9 @@
               {/if}
             </span>
             <span class="spacer"></span>
-            <button type="button" class="gc-btn ghost" onclick={() => (confirmDelete = null)}>Cancel</button>
+            <button type="button" class="btn sm ghost" onclick={() => (confirmDelete = null)}>Cancel</button>
             <!-- svelte-ignore a11y_autofocus -->
-            <button type="button" class="gc-btn danger" autofocus disabled={busy} onclick={() => remove(c)}>Delete</button>
+            <button type="button" class="btn sm danger-solid" autofocus disabled={busy} onclick={() => remove(c)}>Delete</button>
           </div>
         {/if}
         {#if edits[c.id] !== undefined}
@@ -352,7 +351,7 @@
     color: var(--text-faint);
   }
   .chev {
-    display: block;
+    display: inline-flex;
     color: var(--text-faint);
     transition: transform 120ms ease;
     flex: none;
@@ -426,6 +425,11 @@
   }
   .edit {
     margin-top: 4px;
+  }
+  .btn.success:hover:not(:disabled) {
+    border-color: transparent;
+    background: var(--success-soft);
+    color: var(--success-text);
   }
   .more {
     opacity: 0;

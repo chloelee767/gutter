@@ -93,10 +93,10 @@
           <span class="mono">{targetLabel(review.target)}</span>
         {/if}
         <span>{order.length} {order.length === 1 ? 'file' : 'files'}</span>
-        <span class="mono"><span class="add-count">+{totals.add}</span> <span class="del-count">−{totals.del}</span></span>
+        <span class="counts"><span class="add-count">+{totals.add}</span> <span class="del-count">−{totals.del}</span></span>
       </div>
       {#each review.warnings as warning, i (i)}
-        <div class="warning">{warning}</div>
+        <div class="banner warn warning">{warning}</div>
       {/each}
       {#if body}
         <details class="desc">
@@ -113,7 +113,7 @@
     {/if}
 
     {#if order.length === 0}
-      <div class="empty">No changes in this review.</div>
+      <div class="empty-state">No changes in this review.</div>
     {:else}
       <div class="end">End of changes</div>
     {/if}
@@ -156,6 +156,7 @@
   .meta {
     display: flex;
     flex-wrap: wrap;
+    align-items: baseline;
     gap: 6px 16px;
     margin-top: 6px;
     color: var(--text-muted);
@@ -163,11 +164,8 @@
   }
   .warning {
     margin-top: 8px;
-    padding: 6px 10px;
+    border: 0;
     border-radius: var(--radius);
-    background: var(--warn-soft);
-    color: var(--warn-text);
-    font-size: var(--fs-small);
   }
   .desc {
     margin-top: 12px;
@@ -187,8 +185,7 @@
     padding: 2px 16px 14px;
     max-width: 860px;
   }
-  .end,
-  .empty {
+  .end {
     padding: 28px 0;
     text-align: center;
     color: var(--text-faint);

@@ -45,29 +45,29 @@
       {/if}
     </div>
     {#if error}
-      <div class="empty">
+      <div class="empty-state empty">
         <p>Could not reach the gutter server: {error}</p>
-        <button class="btn" onclick={load}>Retry</button>
+        <button class="btn sm" onclick={load}>Retry</button>
       </div>
     {:else if reviews === null}
-      <div class="empty muted">Loading…</div>
+      <div class="empty-state">Loading…</div>
     {:else if reviews.length === 0}
-      <div class="empty">
-        <p>No reviews yet.</p>
-        <p class="muted">Run <code>gutter</code> in a git repository (or <code>gutter main</code>, <code>gutter pr 123</code>), or <code>gutter &lt;folder&gt;</code> to review plain files.</p>
+      <div class="empty-state empty">
+        <p class="title">No reviews yet.</p>
+        <p>Run <code>gutter</code> in a git repository (or <code>gutter main</code>, <code>gutter pr 123</code>), or <code>gutter &lt;folder&gt;</code> to review plain files.</p>
       </div>
     {:else}
       <ul class="list">
         {#each shown as r (r.id)}
           <li>
             <a class="row" href={`/r/${encodeURIComponent(r.id)}`}>
-              <Icon name={r.target.kind === 'pr' ? 'pull-request' : r.target.kind === 'files' ? 'folder' : 'branch'} size={15} />
+              <Icon name={r.target.kind === 'pr' ? 'pull-request' : r.target.kind === 'files' ? 'folder' : 'branch'} size={16} />
               <span class="main">
                 <span class="title">{r.title}</span>
-                <span class="sub"><span class="repo">{r.repoName}</span> · <span class="mono" class:tag={r.target.kind === 'files'}>{targetLabel(r.target)}</span></span>
+                <span class="sub"><span class="repo">{r.repoName}</span> · {#if r.target.kind === 'files'}<span class="badge">{targetLabel(r.target)}</span>{:else}<span class="mono">{targetLabel(r.target)}</span>{/if}</span>
               </span>
               <span class="meta">
-                {#if r.openThreads > 0}<span class="threads"><Icon name="comment" size={13} />{r.openThreads}</span>{/if}
+                {#if r.openThreads > 0}<span class="threads"><Icon name="comment" size={14} />{r.openThreads}</span>{/if}
                 <span class="faint" title={r.updatedAt}>{relativeTime(r.updatedAt)}</span>
               </span>
             </a>
@@ -79,12 +79,6 @@
 </div>
 
 <style>
-  .tag {
-    padding: 0 6px;
-    border-radius: var(--radius-pill);
-    background: var(--bg-hover);
-    font-size: var(--fs-xs);
-  }
   .page {
     height: 100%;
     overflow: auto;
@@ -192,6 +186,6 @@
     text-align: center;
   }
   .empty p {
-    margin: 4px 0 12px;
+    margin: 0;
   }
 </style>

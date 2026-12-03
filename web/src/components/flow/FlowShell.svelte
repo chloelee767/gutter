@@ -86,9 +86,9 @@
       {/if}
     </span>
     {#if review.pr}
-      <a class="pr" href={review.pr.url} target="_blank" rel="noreferrer noopener" title="Open on GitHub">#{review.pr.number}<Icon name="external" size={11} /></a>
+      <a class="pr" href={review.pr.url} target="_blank" rel="noreferrer noopener" title="Open on GitHub">#{review.pr.number}<Icon name="external" size={12} /></a>
     {/if}
-    {#if !workspace.connected}<span class="pill danger" title="Lost connection to the gutter server; retrying">offline</span>{/if}
+    {#if !workspace.connected}<span class="badge danger" title="Lost connection to the gutter server; retrying">offline</span>{/if}
 
     <span class="grow"></span>
 
@@ -99,7 +99,7 @@
     {#if mode === 'focus' && editorView && workspace.cursor}
       <span class="faint cursor mono">{workspace.cursor.line}:{workspace.cursor.column}</span>
     {/if}
-    {#if dirtyCount > 0}<span class="pill warn">{dirtyCount} unsaved</span>{/if}
+    {#if dirtyCount > 0}<span class="badge warn" title={`Unsaved changes (${formatKeys('Mod+S')} to save)`}>{dirtyCount} unsaved</span>{/if}
 
     {#if stream}
       <div class="seg" role="group" aria-label="View" title={`Switch view (${formatKeys('Alt+A')})`}>
@@ -113,11 +113,11 @@
         {progress.viewed}/{progress.total}
       </span>
     {/if}
-    <button class="chip-btn" class:on={flow.commentsOpen} onclick={() => (flow.commentsOpen = !flow.commentsOpen)} title="Comments" aria-pressed={flow.commentsOpen}>
+    <button class="btn ghost chip-btn" class:on={flow.commentsOpen} onclick={() => (flow.commentsOpen = !flow.commentsOpen)} title="Comments" aria-pressed={flow.commentsOpen}>
       <Icon name="comment" size={14} />{openThreads}
     </button>
-    <button class="chip-btn search" onclick={() => openPalette()} title="Go to file, symbol, command">
-      <Icon name="search" size={13} /><kbd>{formatKeys('Mod+P')}</kbd>
+    <button class="btn ghost chip-btn search" onclick={() => openPalette()} title="Go to file, symbol, command">
+      <Icon name="search" size={14} /><kbd class="sm">{formatKeys('Mod+P')}</kbd>
     </button>
     <LspPill compact />
     <SettingsMenu />
@@ -203,20 +203,6 @@
   .grow {
     flex: 1;
   }
-  .pill {
-    padding: 0 8px;
-    border-radius: var(--radius-pill);
-    font-size: var(--fs-xs);
-    line-height: 18px;
-  }
-  .pill.danger {
-    background: var(--danger-soft);
-    color: var(--danger-text);
-  }
-  .pill.warn {
-    background: var(--warn-soft);
-    color: var(--warn-text);
-  }
   .vim {
     padding: 0 7px;
     border-radius: var(--radius-sm);
@@ -284,25 +270,11 @@
     transition: width 0.2s;
   }
   .chip-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 9px;
-    border: 0;
-    border-radius: var(--radius);
-    background: transparent;
-    color: var(--text-muted);
-    font-size: var(--fs-small);
+    padding: 0 8px;
     font-variant-numeric: tabular-nums;
-    cursor: pointer;
-  }
-  .chip-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text);
   }
   .chip-btn.on {
-    background: var(--accent-soft);
+    --btn-bg: var(--accent-soft);
     color: var(--accent-text);
   }
   .body {

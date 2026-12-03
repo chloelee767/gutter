@@ -30,7 +30,7 @@
   {#if review.pr}
     <h2><a href={review.pr.url} target="_blank" rel="noreferrer noopener">{review.pr.title}</a> <span class="faint">#{review.pr.number}</span></h2>
     <div class="meta">
-      <span class="state {review.pr.state.toLowerCase()}">{review.pr.state.toLowerCase()}</span>
+      <span class="badge state {review.pr.state.toLowerCase()}" class:success={review.pr.state.toLowerCase() === 'open'}>{review.pr.state.toLowerCase()}</span>
       <span>{review.pr.author}</span>
       <span class="mono faint">{review.pr.baseRef} ← {review.pr.headRef}</span>
     </div>
@@ -69,7 +69,7 @@
   {/if}
 
   {#if review.warnings.length > 0}
-    <div class="warnings">
+    <div class="banner warn warnings">
       {#each review.warnings as w, i (i)}<div>{w}</div>{/each}
     </div>
   {/if}
@@ -107,15 +107,7 @@
     color: var(--text-muted);
   }
   .state {
-    padding: 0 6px;
-    border-radius: var(--radius-pill);
-    background: var(--bg-hover);
     text-transform: capitalize;
-    font-size: var(--fs-xs);
-  }
-  .state.open {
-    background: var(--success-soft);
-    color: var(--success-text);
   }
   .state.merged {
     background: color-mix(in srgb, var(--renamed) 15%, transparent);
@@ -139,11 +131,10 @@
     font-size: var(--fs-xs);
   }
   .warnings {
+    display: block;
     margin: 10px 0;
-    padding: 8px 10px;
+    border: 0;
     border-radius: var(--radius);
-    background: var(--warn-soft);
-    color: var(--warn-text);
   }
   .desc {
     margin-top: 12px;

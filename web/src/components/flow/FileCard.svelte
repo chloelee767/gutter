@@ -17,6 +17,7 @@
   import { baseEditorOptions, diffEditorOptions, DIFF_SIZE_LIMIT, monaco } from '../../lib/monaco';
   import { navigate } from '../../lib/navigation';
   import { settings } from '../../lib/settings.svelte';
+  import { formatKeys } from '../../lib/shortcuts';
   import { app, notify } from '../../lib/state.svelte';
   import { collapseAllUnchanged, collapseUnchangedAt } from '../../lib/unchanged';
   import { workspace } from '../../lib/workspace.svelte';
@@ -623,7 +624,7 @@
 <article class="card" class:collapsed class:viewed={entry.viewed} bind:this={cardEl} data-path={entry.path}>
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <header class="head" style:height="{CARD_HEADER_H}px" onclick={(e) => !(e.target as Element).closest('button, label, a') && toggleCollapsed()}>
-    <button class="chev" onclick={toggleCollapsed} aria-label={collapsed ? 'Expand file' : 'Collapse file'} aria-expanded={!collapsed}>
+    <button class="icon-btn sm chev" onclick={toggleCollapsed} aria-label={collapsed ? 'Expand file' : 'Collapse file'} aria-expanded={!collapsed}>
       <Icon name={collapsed ? 'chevron-right' : 'chevron-down'} size={14} />
     </button>
     <span class="status s-{entry.status}" title={statusWord(entry.status)}></span>
@@ -631,27 +632,27 @@
       {#if renamed}<span class="old">{entry.oldPath} →</span>{/if}
       <span class="dir">{entry.path.slice(0, slash + 1)}</span><span class="name">{entry.path.slice(slash + 1)}</span>
     </button>
-    <button class="ghost copy" onclick={() => copyText(entry.path, 'Copied path')} title="Copy path" aria-label="Copy path"><Icon name="copy" size={13} /></button>
+    <button class="icon-btn sm copy" onclick={() => copyText(entry.path, 'Copied path')} title="Copy path" aria-label="Copy path"><Icon name="copy" size={14} /></button>
     {#if !entry.binary}
       <span class="counts">
         {#if entry.additions > 0}<span class="add-count">+{entry.additions}</span>{/if}
         {#if entry.deletions > 0}<span class="del-count">−{entry.deletions}</span>{/if}
       </span>
     {/if}
-    {#if entry.status === 'added' || entry.status === 'untracked'}<span class="tag">new</span>{:else if entry.status === 'deleted'}<span class="tag">deleted</span>{/if}
-    {#if entry.generated}<span class="tag">generated</span>{/if}
-    {#if dirtyHead}<span class="tag warn" title="Unsaved edits">unsaved</span>{/if}
+    {#if entry.status === 'added' || entry.status === 'untracked'}<span class="badge">new</span>{:else if entry.status === 'deleted'}<span class="badge">deleted</span>{/if}
+    {#if entry.generated}<span class="badge">generated</span>{/if}
+    {#if dirtyHead}<span class="badge warn" title="Unsaved changes ({formatKeys('Mod+S')} to save)">unsaved</span>{/if}
     {#if diskChanged && headUri}
       {@const uri = headUri}
-      <span class="tag warn">changed on disk</span>
-      <button class="btn mini" onclick={() => editors.reloadFromDisk(uri)}>Reload</button>
+      <span class="badge warn">changed on disk</span>
+      <button class="btn sm" onclick={() => editors.reloadFromDisk(uri)}>Reload</button>
     {/if}
     <span class="grow"></span>
     {#if layoutKind === 'diff' && settings.hideUnchanged && !collapsed}
-      <button class="ghost fold" onclick={collapseUnchanged} title="Collapse the unchanged lines again (zc)" aria-label="Collapse unchanged lines"><Icon name="fold" size={14} /></button>
+      <button class="icon-btn sm fold" onclick={collapseUnchanged} title="Collapse the unchanged lines again (zc)" aria-label="Collapse unchanged lines"><Icon name="fold" size={14} /></button>
     {/if}
     {#if entry.threadCount > 0}
-      <span class="threads" title="Open comment threads"><Icon name="comment" size={13} />{entry.threadCount}</span>
+      <span class="threads" title="Open comment threads"><Icon name="comment" size={14} />{entry.threadCount}</span>
     {/if}
     <label class="viewed-toggle" title="Mark as viewed (v)">
       <input type="checkbox" checked={entry.viewed} onchange={(e) => void toggleViewed(e.currentTarget.checked)} />
@@ -664,7 +665,7 @@
       {#if phase === 'placeholder' || phase === 'error'}
         <div class="notice">
           <span>{phase === 'error' ? `Could not load this file: ${note}` : note}</span>
-          {#if phase === 'error'}<button class="btn" onclick={() => (unmountEditor(), void mountEditor())}>Retry</button>{/if}
+          {#if phase === 'error'}<button class="btn sm" onclick={() => (unmountEditor(), void mountEditor())}>Retry</button>{/if}
         </div>
       {:else}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -709,24 +710,9 @@
     color: var(--text-muted);
   }
   .chev,
-  .ghost {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
+  .copy,
+  .fold {
     color: var(--text-faint);
-    cursor: pointer;
-    flex: none;
-  }
-  .chev:hover,
-  .ghost:hover {
-    background: var(--bg-hover);
-    color: var(--text);
   }
   .copy,
   .fold {
@@ -740,11 +726,6 @@
   .copy:focus-visible,
   .fold:focus-visible {
     opacity: 1;
-  }
-  .mini {
-    height: 20px;
-    padding: 0 7px;
-    font-size: var(--fs-xs);
   }
   .status {
     flex: none;
@@ -794,20 +775,6 @@
   .counts {
     display: inline-flex;
     gap: 6px;
-    font-family: var(--font-mono);
-    font-size: var(--fs-small);
-  }
-  .tag {
-    padding: 0 7px;
-    border-radius: var(--radius-pill);
-    background: var(--bg-hover);
-    color: var(--text-muted);
-    font-size: var(--fs-xs);
-    line-height: 18px;
-  }
-  .tag.warn {
-    background: var(--warn-soft);
-    color: var(--warn-text);
   }
   .grow {
     flex: 1;
@@ -860,9 +827,6 @@
   .host.pending {
     visibility: hidden;
   }
-  .host.inline :global(.editor.original .gutter-delete) {
-    background: transparent;
-  }
   .veil {
     position: absolute;
     inset: 0;
@@ -887,5 +851,6 @@
     height: 100%;
     padding: 0 20px;
     color: var(--text-muted);
+    font-size: var(--fs-small);
   }
 </style>

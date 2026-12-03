@@ -40,13 +40,13 @@
     font-family: var(--font-mono);
     font-size: 0.92em;
     padding: 0.05em 0.3em;
-    border-radius: var(--radius-sm);
-    background: var(--bg-sunken);
+    border-radius: var(--radius-xs);
+    background: var(--code-inline-bg);
   }
   .gc-md :global(pre) {
     padding: 6px 8px;
     border-radius: var(--radius-sm);
-    background: var(--bg-sunken);
+    background: var(--code-bg);
     border: 1px solid var(--border);
     overflow-x: auto;
     font-size: var(--fs-code);

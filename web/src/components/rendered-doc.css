@@ -10,8 +10,6 @@
   --hl-resolved: rgba(110, 110, 100, 0.13);
   --hl-pending: color-mix(in srgb, var(--accent) 20%, transparent);
   --code-bg: var(--bg-elev);
-  --code-inline-bg: rgba(135, 131, 120, 0.13);
-  --code-inline-text: #c0392b;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -21,8 +19,6 @@
     --hl-active: rgba(250, 196, 40, 0.38);
     --hl-resolved: rgba(200, 200, 190, 0.1);
     --hl-pending: color-mix(in srgb, var(--accent) 26%, transparent);
-    --code-inline-bg: rgba(160, 160, 170, 0.16);
-    --code-inline-text: #f08c7f;
   }
 }
 
@@ -240,9 +236,8 @@
 }
 .rendered-view .md :not(pre) > code {
   padding: 0.15em 0.38em;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: var(--code-inline-bg);
-  color: var(--code-inline-text);
   font-size: 0.84em;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;

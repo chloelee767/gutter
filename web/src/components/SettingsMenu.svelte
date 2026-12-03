@@ -50,17 +50,17 @@
         <span class="check"></span>
         Font size
         <span class="spacer"></span>
-        <button class="icon-btn small" onclick={() => changeFontSize(-1)} aria-label="Smaller">−</button>
+        <button class="icon-btn sm step" onclick={() => changeFontSize(-1)} aria-label="Smaller">−</button>
         <span class="mono size">{settings.fontSize}</span>
-        <button class="icon-btn small" onclick={() => changeFontSize(1)} aria-label="Larger">+</button>
+        <button class="icon-btn sm step" onclick={() => changeFontSize(1)} aria-label="Larger">+</button>
       </div>
       <div class="sep"></div>
       <button class="row" role="menuitem" onclick={() => ((open = false), void refresh())}>
-        <span class="check"><Icon name="refresh" size={13} /></span>
+        <span class="check"><Icon name="refresh" size={14} /></span>
         {app.review?.target.kind === 'pr' ? 'Refresh (fetch the PR again)' : 'Refresh'}
       </button>
       <button class="row" role="menuitem" onclick={() => ((open = false), (workspace.helpOpen = true))}>
-        <span class="check"><Icon name="keyboard" size={13} /></span>
+        <span class="check"><Icon name="keyboard" size={14} /></span>
         Keyboard shortcuts
       </button>
     </div>
@@ -75,7 +75,6 @@
     right: 0;
     top: calc(100% + 6px);
     width: 270px;
-    padding: 4px;
   }
   .row {
     display: flex;
@@ -115,9 +114,7 @@
   .spacer {
     flex: 1;
   }
-  .small {
-    width: 22px;
-    height: 22px;
+  .step {
     font-size: var(--fs-lg);
   }
   .size {

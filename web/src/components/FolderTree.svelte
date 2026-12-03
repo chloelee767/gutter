@@ -335,7 +335,7 @@
     onkeydown={onListKey}
   >
     {#if rows.length === 0}
-      <div class="empty muted">{emptyMessage}</div>
+      <div class="empty-state">{emptyMessage}</div>
     {/if}
     <div class="spacer-box" style:height="{rows.length * ROW_H}px">
       {#each visible as { row, index } (rowKey(row))}
@@ -458,9 +458,5 @@
     gap: 2px;
     color: var(--accent);
     font-size: var(--fs-xs);
-  }
-  .empty {
-    padding: 14px;
-    font-size: var(--fs-small);
   }
 </style>

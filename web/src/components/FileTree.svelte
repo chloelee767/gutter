@@ -236,11 +236,6 @@
     if (!positions) return [{ text: name, hit: false }];
     return highlightSegments(name, positions, entry.path.length - name.length);
   }
-
-  function counts(entry: FileEntry): string {
-    if (entry.binary) return 'bin';
-    return '';
-  }
 </script>
 
 <div class="tree-pane">
@@ -274,7 +269,7 @@
     onkeydown={onListKey}
   >
     {#if rows.length === 0}
-      <div class="empty muted">{filter ? 'No matching files' : 'No changes'}</div>
+      <div class="empty-state">{filter ? 'No matching files' : 'No changes'}</div>
     {/if}
     <div class="spacer-box" style:height="{rows.length * ROW_H}px">
       {#each visible as { row, index } (row.key)}
@@ -302,7 +297,7 @@
             </span>
             {#if e.threadCount > 0}<span class="threads" title="Open comment threads"><Icon name="comment" size={12} />{e.threadCount}</span>{/if}
             <span class="counts">
-              {#if e.binary}<span class="faint">{counts(e)}</span>{:else}
+              {#if e.binary}<span class="faint">bin</span>{:else}
                 {#if e.additions > 0}<span class="add-count">+{e.additions}</span>{/if}
                 {#if e.deletions > 0}<span class="del-count">−{e.deletions}</span>{/if}
               {/if}
@@ -446,8 +441,6 @@
   .counts {
     display: inline-flex;
     gap: 4px;
-    font-family: var(--font-mono);
-    font-size: var(--fs-xs);
   }
   .viewed {
     flex: none;
@@ -469,9 +462,5 @@
   .viewed.on {
     background: var(--accent);
     border-color: var(--accent);
-  }
-  .empty {
-    padding: 14px;
-    font-size: var(--fs-small);
   }
 </style>

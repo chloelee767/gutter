@@ -154,13 +154,13 @@
     <div class="split">
       <div class="list" bind:this={listEl} role="listbox" aria-label="Locations">
         {#if locations.loading}
-          <div class="loading muted">Asking the language server…</div>
+          <div class="empty-state">Loading…</div>
         {/if}
         {#each items as item, i (i)}
           {#if item.firstOfFile}
             <div class="file">
               <span class="dir">{item.dir}</span><span class="name">{item.name}</span>
-              {#if item.inReview}<span class="in-review" title="This file is part of the review">in review</span>{/if}
+              {#if item.inReview}<span class="badge accent in-review" title="This file is part of the review">in review</span>{/if}
             </div>
           {/if}
           {@const seg = segments(item)}
@@ -260,9 +260,6 @@
     border-right: 1px solid var(--border);
     background: var(--bg-elev);
   }
-  .loading {
-    padding: 14px 10px;
-  }
   .file {
     display: flex;
     align-items: baseline;
@@ -284,14 +281,8 @@
     font-weight: 650;
   }
   .in-review {
-    flex: none;
     margin-left: 8px;
-    padding: 0 6px;
-    border-radius: var(--radius-pill);
-    background: var(--accent-soft);
-    color: var(--accent-text);
-    font-size: var(--fs-xs);
-    line-height: 16px;
+    align-self: center;
   }
   .item {
     display: flex;

@@ -18,6 +18,15 @@
     stopped: 'stopped',
   };
 
+  const BADGE: Record<LspStatus['state'], string> = {
+    starting: 'warn',
+    indexing: 'warn',
+    ready: 'success',
+    error: 'danger',
+    unavailable: 'danger',
+    stopped: '',
+  };
+
   const ACTIVE: ReadonlySet<LspStatus['state']> = new Set(['ready', 'indexing', 'starting']);
 
   // Languages this review touches (plus the file on screen): a server that failed for a language nobody looks at
@@ -43,7 +52,7 @@
 
 <div class="wrap">
   <button
-    class="pill"
+    class="btn ghost sm pill"
     class:compact
     class:offline={!workspace.connected}
     onclick={toggle}
@@ -64,10 +73,10 @@
   {#if open}
     <div class="popover menu" use:clickOutside={() => (open = false)}>
       {#if !workspace.connected}
-        <div class="empty">Disconnected from the gutter server; the states below may be out of date.</div>
+        <div class="empty-state">Disconnected from the gutter server; the states below may be out of date.</div>
       {/if}
       {#if statuses.length === 0}
-        <div class="empty">No language server started yet. One starts on the first hover or jump in a supported file.</div>
+        <div class="empty-state">No language server started yet. One starts on the first hover or jump in a supported file.</div>
       {/if}
       {#each statuses as s (s.languageId + s.root)}
         <div class="server">
@@ -75,7 +84,7 @@
             <span class="dot {s.state}"></span>
             <strong>{s.serverName}</strong>
             <span class="faint">{s.languageId}</span>
-            <span class="state-badge {s.state}">{STATE_LABEL[s.state]}</span>
+            <span class="badge state-badge {BADGE[s.state]}">{STATE_LABEL[s.state]}</span>
           </div>
           {#if s.message}<div class="message">{s.message}</div>{/if}
           <div class="root mono faint" title={s.root}>{s.root}</div>
@@ -91,25 +100,11 @@
     position: relative;
   }
   .pill {
-    display: inline-flex;
-    align-items: center;
     gap: 10px;
-    height: 24px;
-    padding: 0 9px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-pill);
-    background: transparent;
-    cursor: pointer;
-    font-size: var(--fs-small);
-  }
-  .pill:hover {
-    background: var(--bg-hover);
+    color: var(--text);
   }
   .pill.compact {
-    height: 18px;
-    border: 0;
     padding: 0 6px;
-    border-radius: var(--radius-xs);
     font-size: var(--fs-xs);
   }
   .pill.offline .dot {
@@ -150,7 +145,6 @@
     right: 0;
     top: calc(100% + 6px);
     width: 340px;
-    padding: 4px;
   }
   .server {
     padding: 8px;
@@ -166,25 +160,6 @@
   }
   .state-badge {
     margin-left: auto;
-    font-size: var(--fs-xs);
-    padding: 0 6px;
-    border-radius: var(--radius-pill);
-    background: var(--bg-hover);
-    color: var(--text-muted);
-  }
-  .state-badge.ready {
-    background: var(--success-soft);
-    color: var(--success-text);
-  }
-  .state-badge.error,
-  .state-badge.unavailable {
-    background: var(--danger-soft);
-    color: var(--danger-text);
-  }
-  .state-badge.indexing,
-  .state-badge.starting {
-    background: var(--warn-soft);
-    color: var(--warn-text);
   }
   .message {
     margin-top: 5px;
@@ -202,11 +177,6 @@
   .small {
     font-size: var(--fs-xs);
     margin-top: 3px;
-  }
-  .empty {
-    padding: 8px;
-    font-size: var(--fs-small);
-    color: var(--text-muted);
   }
   @keyframes pulse {
     50% {

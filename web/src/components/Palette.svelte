@@ -1,6 +1,3 @@
-<script lang="ts" module>
-</script>
-
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
   import type { FileEntry } from '../../../src/shared/types';
@@ -275,7 +272,7 @@
     />
     <div class="list" bind:this={listEl} role="listbox">
       {#each items.filter((i) => i.kind === 'message') as item, i (i)}
-        {#if item.kind === 'message'}<div class="message">{item.text}</div>{/if}
+        {#if item.kind === 'message'}<div class="empty-state message">{item.text}</div>{/if}
       {/each}
       {#each items.filter((i) => i.kind !== 'message') as item, i (i)}
         <div
@@ -296,7 +293,7 @@
             </span>
             <span class="primary">{#each highlightSegments(base, item.positions, item.path.length - base.length) as s, si (si)}{#if s.hit}<mark>{s.text}</mark>{:else}{s.text}{/if}{/each}</span>
             <span class="secondary">{#each highlightSegments(dir, item.positions) as s, si (si)}{#if s.hit}<mark>{s.text}</mark>{:else}{s.text}{/if}{/each}</span>
-            {#if item.entry?.viewed}<span class="tag">viewed</span>{/if}
+            {#if item.entry?.viewed}<span class="badge outline">viewed</span>{/if}
           {:else if item.kind === 'command'}
             <span class="primary">{#each highlightSegments(item.cmd.label, item.positions) as s, si (si)}{#if s.hit}<mark>{s.text}</mark>{:else}{s.text}{/if}{/each}</span>
             <span class="spacer"></span>
@@ -325,8 +322,8 @@
       {/each}
     </div>
     <div class="foot faint">
-      <span><kbd>↑↓</kbd> select</span><span><kbd>↩</kbd> open</span><span><kbd>esc</kbd> close</span>
-      {#if mode === 'file' && !allFiles.paths}<span class="spacer"></span><span>loading all files…</span>{/if}
+      <span><kbd class="sm">↑↓</kbd> select</span><span><kbd class="sm">↩</kbd> open</span><span><kbd class="sm">esc</kbd> close</span>
+      {#if mode === 'file' && !allFiles.paths}<span class="spacer"></span><span>Loading files…</span>{/if}
     </div>
   </div>
 </div>
@@ -426,29 +423,20 @@
     font-family: var(--font-mono);
     font-size: var(--fs-xs);
   }
-  .tag {
-    font-size: var(--fs-xs);
-    color: var(--text-faint);
-  }
   mark {
     background: none;
     color: var(--accent);
     font-weight: 600;
   }
   .message {
-    padding: 8px 10px;
-    color: var(--text-muted);
-    font-size: var(--fs-small);
+    align-items: flex-start;
+    text-align: left;
   }
   .foot {
     display: flex;
     gap: 14px;
     padding: 5px 12px;
     border-top: 1px solid var(--border);
-    font-size: var(--fs-xs);
-  }
-  .foot kbd {
-    line-height: 13px;
     font-size: var(--fs-xs);
   }
 </style>

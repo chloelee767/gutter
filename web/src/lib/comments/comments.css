@@ -12,75 +12,6 @@
   font-feature-settings: normal;
 }
 
-.gutter-comments .gc-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--bg-elev);
-  color: var(--text);
-  font: inherit;
-  font-size: var(--fs-small);
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.gutter-comments .gc-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-  border-color: var(--border-strong);
-}
-.gutter-comments .gc-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.gutter-comments .gc-btn.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-fg);
-}
-.gutter-comments .gc-btn.primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 88%, black);
-  border-color: transparent;
-}
-.gutter-comments .gc-btn.ghost {
-  border-color: transparent;
-  background: transparent;
-  color: var(--text-muted);
-}
-.gutter-comments .gc-btn.success:hover:not(:disabled) {
-  color: var(--success-text);
-  background: var(--success-soft);
-  border-color: transparent;
-}
-.gutter-comments .gc-btn.danger {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: var(--danger-fg);
-}
-
-.gutter-comments .gc-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--text-muted);
-  font: inherit;
-  cursor: pointer;
-  line-height: 1;
-}
-.gutter-comments .gc-icon:hover {
-  background: var(--bg-hover);
-  color: var(--text);
-}
-
 .gutter-comments .gc-link {
   padding: 0;
   border: none;
@@ -92,28 +23,6 @@
 }
 .gutter-comments .gc-link:hover {
   text-decoration: underline;
-}
-
-.gutter-comments .gc-badge {
-  display: inline-flex;
-  align-items: center;
-  height: 17px;
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
-  background: var(--bg-sunken);
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
-  font-weight: 500;
-  white-space: nowrap;
-  flex: none;
-}
-.gutter-comments .gc-badge.warn {
-  background: var(--warn-soft);
-  color: var(--warn-text);
-}
-.gutter-comments .gc-badge.success {
-  background: var(--success-soft);
-  color: var(--success-text);
 }
 
 .gutter-comments .gc-menu {

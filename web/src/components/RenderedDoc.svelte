@@ -643,9 +643,9 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div class="rendered-view" role="document" aria-label="Rendered {path}" data-rendered-view tabindex="0" bind:this={scroller} onscroll={onScroll} onkeydown={onKeydown}>
   {#if dirty}
-    <div class="notice"><Icon name="info" size={14} /><span>Unsaved edits are shown; comment highlights may be misplaced and new comments wait until you save.</span></div>
+    <div class="banner info notice"><Icon name="info" size={14} /><span>Unsaved edits are shown; comment highlights may be misplaced and new comments wait until you save.</span></div>
   {:else if !offsets}
-    <div class="notice"><Icon name="info" size={14} /><span>{UNMATCHED_MESSAGE}</span></div>
+    <div class="banner info notice"><Icon name="info" size={14} /><span>{UNMATCHED_MESSAGE}</span></div>
   {/if}
   <div class="page">
     <div class="doc-column" bind:this={docColumn}>
@@ -762,17 +762,7 @@
     position: sticky;
     top: 0;
     z-index: var(--z-sticky);
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 5px 12px;
-    font-size: var(--fs-small);
-    background: var(--accent-soft);
-    border-bottom: 1px solid var(--border);
     backdrop-filter: blur(6px);
-  }
-  .notice :global(.icon) {
-    color: var(--accent);
   }
   .page {
     display: grid;

@@ -82,23 +82,23 @@
           {#if entry.oldPath && entry.oldPath !== entry.path}<span class="faint old">{entry.oldPath} →</span>{/if}
           <span class="dir">{dirName(entry.path)}</span><span class="base">{baseName(entry.path)}</span>
         </button>
-        {#if dirty}<span class="dirty" title="Unsaved changes ({formatKeys('Mod+S')} to save)">●</span>{/if}
         {#if !entry.binary}
-          <span class="counts mono"><span class="add-count">+{entry.additions}</span> <span class="del-count">−{entry.deletions}</span></span>
+          <span class="counts"><span class="add-count">+{entry.additions}</span> <span class="del-count">−{entry.deletions}</span></span>
         {/if}
-        {#if modeNote}<span class="chip">{modeNote}</span>{/if}
-        {#if entry.generated}<span class="chip">generated</span>{/if}
+        {#if modeNote}<span class="badge">{modeNote}</span>{/if}
+        {#if entry.generated}<span class="badge">generated</span>{/if}
+        {#if dirty}<span class="badge warn" title="Unsaved changes ({formatKeys('Mod+S')} to save)">unsaved</span>{/if}
       {:else if opened && fsLabel}
         <Icon name="file" size={14} class="faint" />
         <button class="path" title={`${opened.absPath} (click to copy)`} onclick={() => copyText(opened.absPath, 'Copied path')}>
           {#if fsLabel.prefix}<span class="prefix">{fsLabel.prefix}/</span>{/if}<span class="dir">{dirName(fsLabel.rest)}</span><span class="base">{baseName(fsLabel.rest)}</span>
         </button>
-        {#if dirty}<span class="dirty" title="Unsaved changes">●</span>{/if}
-        {#if !opened.relPath}<span class="chip">outside the review</span>{:else if diffReview}<span class="chip">not in diff</span>{/if}
+        {#if !opened.relPath}<span class="badge">outside the review</span>{:else if diffReview}<span class="badge">not in diff</span>{/if}
+        {#if dirty}<span class="badge warn" title="Unsaved changes ({formatKeys('Mod+S')} to save)">unsaved</span>{/if}
       {:else if view.kind === 'loading' || view.kind === 'error'}
         <span class="path static">{view.loc.kind === 'review-file' ? view.loc.path : formatPathLabel(labelPath(view.loc.absPath, { headRoot: app.review?.headRoot }))}</span>
       {/if}
-      {#if readOnly && (view.kind === 'diff' || view.kind === 'single')}<span class="chip faint-chip" title="Edits are disabled for this file">read-only</span>{/if}
+      {#if readOnly && (view.kind === 'diff' || view.kind === 'single')}<span class="badge outline" title="Edits are disabled for this file">read-only</span>{/if}
       {#if markdownToggle}
         <div class="seg" role="group" aria-label="Markdown view" title={`Toggle rendered markdown (${formatKeys('Mod+Shift+V')})`}>
           <button class:active={view.kind === 'rendered'} aria-pressed={view.kind === 'rendered'} onclick={() => view.kind !== 'rendered' && editors.toggleMarkdownView()}>Rendered</button>
@@ -130,8 +130,8 @@
     <div class="banner warn">
       <Icon name="alert" size={14} />
       <span>This file changed on disk while you have unsaved edits.</span>
-      <button class="btn" onclick={() => editors.reloadFromDisk(uri)}>Reload from disk</button>
-      <button class="btn" onclick={() => editors.keepMine(uri)}>Keep my edits</button>
+      <button class="btn sm" onclick={() => editors.reloadFromDisk(uri)}>Reload from disk</button>
+      <button class="btn sm" onclick={() => editors.keepMine(uri)}>Keep my edits</button>
     </div>
   {/if}
   {#if (view.kind === 'diff' || view.kind === 'single' || view.kind === 'rendered') && view.notice}
@@ -156,33 +156,33 @@
       {/key}
     {:else if view.kind === 'placeholder'}
       <div class="overlay">
-        <div class="placeholder">
+        <div class="empty-state">
           <Icon name="file" size={28} />
           <div class="title">{view.title}</div>
-          <div class="muted">{view.detail}</div>
+          <div>{view.detail}</div>
         </div>
       </div>
     {:else if view.kind === 'error'}
       <div class="overlay">
-        <div class="placeholder">
+        <div class="empty-state">
           <Icon name="alert" size={28} />
           <div class="title">Could not open this file</div>
-          <div class="muted msg">{view.message}</div>
-          <button class="btn" onclick={() => editors.show(view.loc, { reload: true })}>Retry</button>
+          <div>{view.message}</div>
+          <button class="btn sm" onclick={() => editors.show(view.loc, { reload: true })}>Retry</button>
         </div>
       </div>
     {:else if view.kind === 'loading'}
-      <div class="overlay soft"><div class="muted">Loading…</div></div>
+      <div class="overlay soft"><div class="empty-state">Loading…</div></div>
     {:else if view.kind === 'empty' && !diffReview}
       <div class="overlay scroll"><Overview /></div>
     {:else if view.kind === 'empty'}
       <div class="overlay">
-        <div class="placeholder">
+        <div class="empty-state">
           {#if app.review && app.review.files.length === 0}
             <div class="title">No changes</div>
-            <div class="muted">There is nothing to review in this target. Use {formatKeys('Mod+P')} to browse files anyway.</div>
+            <div>There is nothing to review in this target. Use {formatKeys('Mod+P')} to browse files anyway.</div>
           {:else}
-            <div class="muted">Select a file</div>
+            <div>Select a file</div>
           {/if}
         </div>
       </div>
@@ -265,26 +265,6 @@
   .old {
     margin-right: 4px;
   }
-  .dirty {
-    color: var(--warn);
-    font-size: var(--fs-small);
-  }
-  .counts {
-    font-size: var(--fs-xs);
-  }
-  .chip {
-    padding: 0 6px;
-    border-radius: var(--radius-pill);
-    background: var(--bg-hover);
-    color: var(--text-muted);
-    font-size: var(--fs-xs);
-    line-height: 17px;
-  }
-  .faint-chip {
-    background: transparent;
-    border: 1px solid var(--border);
-    color: var(--text-faint);
-  }
   .spacer {
     flex: 1;
   }
@@ -337,27 +317,6 @@
     margin: 0;
     accent-color: var(--accent);
   }
-  .banner {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 5px 12px;
-    font-size: var(--fs-small);
-    border-bottom: 1px solid var(--border);
-  }
-  .banner.warn {
-    background: var(--warn-soft);
-  }
-  .banner.warn :global(.icon) {
-    color: var(--warn);
-  }
-  .banner.info {
-    background: var(--accent-soft);
-  }
-  .banner.info :global(.icon) {
-    color: var(--accent);
-  }
   .editors {
     position: relative;
     flex: 1;
@@ -366,11 +325,6 @@
   .host {
     position: absolute;
     inset: 0;
-  }
-  /* Inline mode: the original editor is only a line-number strip; Monaco's deletion tint there does not line
-     up with the deleted lines shown in the modified editor. */
-  .host.inline :global(.editor.original .gutter-delete) {
-    background: transparent;
   }
   .host.hidden {
     visibility: hidden;
@@ -390,20 +344,7 @@
   .overlay.soft {
     background: color-mix(in srgb, var(--bg) 70%, transparent);
   }
-  .placeholder {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
+  .overlay .empty-state {
     max-width: 460px;
-    text-align: center;
-    color: var(--text-muted);
-  }
-  .placeholder .title {
-    color: var(--text);
-    font-weight: 600;
-  }
-  .msg {
-    overflow-wrap: anywhere;
   }
 </style>

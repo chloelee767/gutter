@@ -11,6 +11,8 @@
   --bg-active: #e1e7f5;
   --border: #e4e4e8;
   --border-strong: #cfd0d6;
+  --code-bg: var(--bg-sunken);
+  --code-inline-bg: rgba(135, 131, 120, 0.13);
   --backdrop: rgba(0, 0, 0, 0.28);
 
   /* text */
@@ -107,6 +109,7 @@
     --bg-active: #2c3547;
     --border: #2d2f35;
     --border-strong: #3c3f47;
+    --code-inline-bg: rgba(160, 160, 170, 0.16);
     --text: #e2e4e8;
     --text-muted: #a0a5ae;
     --text-faint: #6d727b;
@@ -189,6 +192,12 @@ kbd {
   line-height: 16px;
   text-align: center;
 }
+kbd.sm {
+  min-width: 16px;
+  padding: 0 4px;
+  border-bottom-width: 1px;
+  line-height: 14px;
+}
 
 :focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -197,6 +206,7 @@ kbd {
 
 /* Generic controls */
 .btn {
+  --btn-bg: var(--bg);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -204,31 +214,47 @@ kbd {
   padding: 0 10px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  background: var(--bg);
+  background: var(--btn-bg);
   color: var(--text);
   font-size: var(--fs-small);
   cursor: pointer;
   white-space: nowrap;
 }
-.btn:hover {
-  background: color-mix(in srgb, var(--text) 6%, var(--bg));
+.btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 8%, var(--btn-bg));
 }
 .btn:disabled {
   opacity: 0.5;
   cursor: default;
 }
+.btn.sm {
+  gap: 4px;
+  height: var(--control-h-sm);
+  padding: 0 8px;
+}
 .btn.primary {
-  background: var(--accent);
+  --btn-bg: var(--accent);
   border-color: var(--accent);
   color: var(--accent-fg);
 }
-.btn.primary:hover {
-  filter: brightness(1.06);
+.btn.ghost {
+  --btn-bg: transparent;
+  border-color: transparent;
+  color: var(--text-muted);
+}
+.btn.ghost:hover:not(:disabled) {
+  color: var(--text);
 }
 .btn.danger {
   color: var(--danger);
 }
+.btn.danger-solid {
+  --btn-bg: var(--danger);
+  border-color: var(--danger);
+  color: var(--danger-fg);
+}
 
+/* Icon sizes: 16 in toolbars, 14 inline in text rows, 12 in dense rows. */
 .icon-btn {
   display: inline-flex;
   align-items: center;
@@ -240,8 +266,14 @@ kbd {
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
+  font: inherit;
+  line-height: 1;
   cursor: pointer;
   flex: none;
+}
+.icon-btn.sm {
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
 }
 .icon-btn:hover:not(:disabled) {
   background: var(--bg-hover);
@@ -254,6 +286,95 @@ kbd {
 .icon-btn.on {
   color: var(--accent-text);
   background: var(--accent-soft);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: var(--badge-h);
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
+}
+.badge.outline {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-faint);
+}
+.badge.accent {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.badge.success {
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+.badge.warn {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+.badge.danger {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.counts {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-small);
+}
+.banner.info {
+  background: var(--accent-soft);
+}
+.banner.info .icon {
+  color: var(--accent);
+}
+.banner.warn {
+  background: var(--warn-soft);
+}
+.banner.warn .icon {
+  color: var(--warn);
+}
+.banner.danger {
+  background: var(--danger-soft);
+}
+.banner.danger .icon {
+  color: var(--danger);
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: var(--sp-4);
+  color: var(--text-muted);
+  font-size: var(--fs-small);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.empty-state .title {
+  color: var(--text);
+  font-size: var(--fs-ui);
+  font-weight: 600;
 }
 
 .input {
@@ -280,7 +401,7 @@ kbd {
   position: absolute;
   z-index: var(--z-popover);
   min-width: 220px;
-  padding: 6px;
+  padding: 4px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   background: var(--bg-elev);
@@ -347,13 +468,13 @@ kbd {
 .markdown pre {
   padding: 8px;
   border-radius: var(--radius-sm);
-  background: var(--bg-sunken);
+  background: var(--code-bg);
   overflow-x: auto;
 }
 .markdown code {
   padding: 0.1em 0.3em;
   border-radius: var(--radius-xs);
-  background: var(--bg-sunken);
+  background: var(--code-inline-bg);
 }
 .markdown pre code {
   padding: 0;
@@ -384,6 +505,11 @@ kbd {
 }
 .monaco-hover {
   font-family: var(--font-ui);
+}
+/* Inline diff: the original editor is only a line-number strip; Monaco's deletion tint there does not line
+   up with the deleted lines shown in the modified editor. */
+.host.inline .editor.original .gutter-delete {
+  background: transparent;
 }
 .monaco-hover code {
   font-size: var(--fs-code);
