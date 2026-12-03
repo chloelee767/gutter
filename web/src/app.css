@@ -716,6 +716,10 @@ kbd.sm {
 .monaco-hover {
   font-family: var(--font-ui);
 }
+/* The closed find widget stays in the DOM above the editor; its shadow would show as a band under the header. */
+.monaco-editor .find-widget:not(.visible) {
+  box-shadow: none;
+}
 /* Inline diff: the original editor is only a line-number strip; Monaco's deletion tint there does not line
    up with the deleted lines shown in the modified editor. */
 .host.inline .editor.original .gutter-delete {
