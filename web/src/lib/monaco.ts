@@ -83,7 +83,7 @@ export function baseEditorOptions(): monaco.editor.IEditorOptions & monaco.edito
     lightbulb: { enabled: monaco.editor.ShowLightbulbIconMode.Off },
     inlayHints: { enabled: 'off' },
     links: true,
-    contextmenu: true,
+    contextmenu: false, // gutter's own menu (contextmenu.svelte.ts)
     largeFileOptimizations: true,
     maxTokenizationLineLength: 4000,
     stopRenderingLineAfter: 10000,

@@ -162,9 +162,10 @@ class EditorController {
   mount(diffHost: HTMLElement, codeHost: HTMLElement): void {
     this.diffHost = diffHost;
     this.codeHost = codeHost;
-    // With fixedOverflowWidgets, Monaco mounts the context menu in a shadow root inside the host element, outside
-    // .monaco-editor. The theme stylesheet does not reach into that shadow root, so the menu relies on inheriting
-    // the --vscode-* color variables, which Monaco only defines on .monaco-editor/.monaco-component.
+    // With fixedOverflowWidgets, Monaco mounts its context views (eg. the code action list; its context menu is off)
+    // in a shadow root inside the host element, outside .monaco-editor. The theme stylesheet does not reach into that
+    // shadow root, so they rely on inheriting the --vscode-* color variables, which Monaco only defines on
+    // .monaco-editor/.monaco-component.
     diffHost.classList.add('monaco-component');
     codeHost.classList.add('monaco-component');
     this.resizeObserver = new ResizeObserver((entries) => {
@@ -237,18 +238,6 @@ class EditorController {
     app.diffMode = inline ? 'inline' : 'side-by-side';
     this.trackEditor(this.diff.getOriginalEditor());
     this.trackEditor(this.diff.getModifiedEditor());
-    for (const editor of [this.diff.getOriginalEditor(), this.diff.getModifiedEditor()]) {
-      (editor as monaco.editor.IStandaloneCodeEditor).addAction({
-        id: 'gutter.unchanged.collapse',
-        label: 'Collapse Unchanged Lines Here',
-        contextMenuGroupId: 'navigation',
-        contextMenuOrder: 9,
-        run: () => {
-          editor.focus();
-          if (!this.collapseUnchanged('cursor')) notify('No unchanged lines to collapse here');
-        },
-      });
-    }
     this.diff.onDidUpdateDiff(() => {
       // Only the old->new mapping changed: keep threads where unsaved edits moved them.
       if (workspace.inline) for (const a of this.attachments) a.refresh({ force: false });
@@ -1331,6 +1320,11 @@ class EditorController {
   private shownDiff(): monaco.editor.IStandaloneDiffEditor | null {
     if (inStream()) return activeSurface()?.diff ?? null;
     return this.shown?.layout === 'diff' ? this.diff : null;
+  }
+
+  /** The active editor is a side of a diff editor. */
+  activeInDiff(): boolean {
+    return this.shownDiff() !== null;
   }
 
   goToChange(direction: 'next' | 'previous'): boolean {

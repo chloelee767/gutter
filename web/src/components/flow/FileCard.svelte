@@ -19,8 +19,8 @@
   import { settings } from '../../lib/settings.svelte';
   import { formatKeys } from '../../lib/keys';
   import { actionKeys, actionTitle, labelOf, viewedCheckboxTitle } from '../../lib/commands';
-  import { app, notify } from '../../lib/state.svelte';
-  import { collapseAllUnchanged, collapseUnchangedAt } from '../../lib/unchanged';
+  import { app } from '../../lib/state.svelte';
+  import { collapseAllUnchanged } from '../../lib/unchanged';
   import { workspace } from '../../lib/workspace.svelte';
   import Icon from '../Icon.svelte';
 
@@ -170,7 +170,7 @@
 
   function build(file: FileDiff): void {
     const host = hostEl!;
-    host.classList.add('monaco-component'); // context menu colors, see EditorController.mount
+    host.classList.add('monaco-component'); // context view colors, see EditorController.mount
     const models = loadModels(file);
     head = models.head;
     base = models.base;
@@ -198,7 +198,6 @@
       editor.setModel({ original: base.model, modified: head.model });
       editors.adopt(main);
       editors.adopt(original);
-      disposables.push(collapseHereAction(main, 'new'), collapseHereAction(original, 'old'));
       const headModel = head.model;
       const baseModel = base.model;
       const link = () => linkBaseModel(baseModel, { modified: () => headModel, lineChanges: () => editor.getLineChanges() });
@@ -251,20 +250,6 @@
     layoutKind = 'single';
     wire();
     becomeReady();
-  }
-
-  /** Context menu: hide the unchanged lines around the cursor again after they were expanded. */
-  function collapseHereAction(editor: ICodeEditor, side: Side): monaco.IDisposable {
-    return (editor as monaco.editor.IStandaloneCodeEditor).addAction({
-      id: 'gutter.unchanged.collapse',
-      label: 'Collapse Unchanged Lines Here',
-      contextMenuGroupId: 'navigation',
-      contextMenuOrder: 9,
-      run: () => {
-        const line = editor.getPosition()?.lineNumber;
-        if (!diff || !line || !collapseUnchangedAt(diff, side, line)) notify('The cursor is not in unchanged lines');
-      },
-    });
   }
 
   function collapseUnchanged(): void {

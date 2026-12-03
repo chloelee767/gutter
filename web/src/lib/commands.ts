@@ -37,9 +37,10 @@ import {
   type Availability,
 } from './actiontable';
 import { editors } from './editors.svelte';
+import type { monaco } from './monaco';
 import { hasDiff } from './features';
 import { cardFor, inStream, streamFile } from './flow.svelte';
-import { goToLocations } from './locations.svelte';
+import { goToLocations, locations } from './locations.svelte';
 import { canResolveTarget, statusForLanguage, type LocationQuery } from './lsp';
 import { jump } from './navigation';
 import { hasLanguageServer } from './paths';
@@ -158,6 +159,7 @@ export function actionContext(): ActionContext {
     const status = statusForLanguage(model.getLanguageId());
     editorContext = {
       side,
+      inDiff: editors.activeInDiff(),
       oldSideResolvable: side === 'new' || (!!position && canResolveTarget(model, position)),
       lspUnavailable:
         status?.state === 'unavailable'
@@ -168,7 +170,16 @@ export function actionContext(): ActionContext {
     };
   }
   const file = stream || (kind !== 'empty' && kind !== 'loading');
-  return { diff: hasDiff(app.review), stream, file, markdown: editors.canToggleMarkdownView(), viewKind, editor: editorContext };
+  return {
+    diff: hasDiff(app.review),
+    pr: !!app.review?.pr,
+    hideUnchanged: settings.hideUnchanged,
+    stream,
+    file,
+    markdown: editors.canToggleMarkdownView(),
+    viewKind,
+    editor: editorContext,
+  };
 }
 
 export function actionAvailability(id: ActionId): Availability {
@@ -183,6 +194,16 @@ export function runAction(id: ActionId): void {
     return;
   }
   if (state.state === 'enabled') RUNNERS[id]();
+}
+
+/**
+ * Actions run on the active editor, which follows focus among the review's editors. Another editor invoking one
+ * (the picker's preview, with the active editor waiting behind the picker) is ignored rather than acting there.
+ */
+export function runFrom(invoker: monaco.editor.ICodeEditor | null, run: ActionId | (() => void)): void {
+  if (locations.open || (invoker && invoker !== editors.activeEditor())) return;
+  if (typeof run === 'function') run();
+  else runAction(run);
 }
 
 /** A button title with the keys that work here: "Next file (⌥J)". */

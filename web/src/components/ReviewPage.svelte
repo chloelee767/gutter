@@ -12,6 +12,7 @@
   import { app, applyReview, onReviewChanged, refreshReview, setReviewId } from '../lib/state.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import ConflictDialog from './ConflictDialog.svelte';
+  import ContextMenu from './ContextMenu.svelte';
   import FlowShell from './flow/FlowShell.svelte';
   import LocationsPicker from './LocationsPicker.svelte';
   import HelpOverlay from './HelpOverlay.svelte';
@@ -141,6 +142,7 @@
   {#if locations.open}
     <LocationsPicker />
   {/if}
+  <ContextMenu />
 {/if}
 
 <style>

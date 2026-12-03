@@ -4,11 +4,13 @@ import { formatKeys } from './keys';
 
 const diffReview: ActionContext = {
   diff: true,
+  pr: false,
+  hideUnchanged: true,
   stream: false,
   file: true,
   markdown: true,
   viewKind: 'diff',
-  editor: { side: 'new', oldSideResolvable: true, lspUnavailable: null },
+  editor: { side: 'new', inDiff: true, oldSideResolvable: true, lspUnavailable: null },
 };
 
 describe('ACTIONS', () => {
@@ -45,7 +47,7 @@ describe('availability', () => {
   });
 
   it("needs 'lsp' on the old side with oldSideResolvable false -> disabled, old-side reason", () => {
-    const ctx: ActionContext = { ...diffReview, editor: { side: 'old', oldSideResolvable: false, lspUnavailable: null } };
+    const ctx: ActionContext = { ...diffReview, editor: { side: 'old', inDiff: true, oldSideResolvable: false, lspUnavailable: null } };
     expect(availability(action('definition'), ctx)).toEqual({
       state: 'disabled',
       reason: 'Navigation on the old side works on unchanged lines only',
@@ -58,7 +60,7 @@ describe('availability', () => {
   });
 
   it("needs 'lsp' with lspUnavailable 'gopls not found' -> disabled with that message", () => {
-    const ctx: ActionContext = { ...diffReview, editor: { side: 'new', oldSideResolvable: true, lspUnavailable: 'gopls not found' } };
+    const ctx: ActionContext = { ...diffReview, editor: { side: 'new', inDiff: true, oldSideResolvable: true, lspUnavailable: 'gopls not found' } };
     expect(availability(action('hover'), ctx)).toEqual({ state: 'disabled', reason: 'gopls not found' });
   });
 
@@ -73,7 +75,7 @@ describe('availability', () => {
   });
 
   it("needs 'editor' on the old side of a changed line -> enabled", () => {
-    const ctx: ActionContext = { ...diffReview, editor: { side: 'old', oldSideResolvable: false, lspUnavailable: null } };
+    const ctx: ActionContext = { ...diffReview, editor: { side: 'old', inDiff: true, oldSideResolvable: false, lspUnavailable: null } };
     expect(availability(action('add-comment'), ctx)).toEqual({ state: 'enabled' });
   });
 

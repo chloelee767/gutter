@@ -1,12 +1,12 @@
 // Monaco's own ways into its navigation UIs run gutter's equivalent instead (the locations picker, the palette):
 // - its command ids (its keybindings such as Alt+F12 or F1, its context menu): registering an id again makes ours
 //   the one Monaco's command service runs;
-// - Mod+click: Monaco's link gesture keeps its underline, but the jump itself is gutter's go to definition.
+// - Mod+click: Monaco's link gesture keeps its underline, but the jump itself is gutter's go to definition;
+// - its context menu (turned off in the options): right-click and Shift+F10 open gutter's.
 import { openPalette } from './actions';
 import type { ActionId } from './actiontable';
-import { runAction } from './commands';
-import { editors } from './editors.svelte';
-import { locations } from './locations.svelte';
+import { runFrom } from './commands';
+import { onEditorContextMenu, openAtCursor } from './contextmenu.svelte';
 import { monaco } from './monaco';
 
 const OVERRIDES: Record<string, ActionId | (() => void)> = {
@@ -25,21 +25,17 @@ const OVERRIDES: Record<string, ActionId | (() => void)> = {
   'editor.action.quickCommand': () => openPalette('>'),
 };
 
-/**
- * Actions run on the active editor, which follows focus among the review's editors. Another editor invoking one
- * (the picker's preview, with the active editor waiting behind the picker) is ignored rather than acting there.
- */
-function runFrom(invoker: monaco.editor.ICodeEditor | null, run: ActionId | (() => void)): void {
-  if (locations.open || (invoker && invoker !== editors.activeEditor())) return;
-  if (typeof run === 'function') run();
-  else runAction(run);
-}
-
 interface LinkGesture extends monaco.editor.IEditorContribution {
   gotoDefinition(position: monaco.IPosition, openToSide: boolean): Promise<unknown>;
 }
 
 const LINK_GESTURE = 'editor.contrib.gotodefinitionatposition';
+
+function hook(editor: monaco.editor.ICodeEditor): monaco.IDisposable {
+  const modClick = routeModClick(editor);
+  const menu = editor.onContextMenu((e) => onEditorContextMenu(editor, e));
+  return { dispose: () => [modClick, menu].forEach((d) => d.dispose()) };
+}
 
 /** Patches a private method (see monaco-internals.d.ts). Without it, Mod+click falls back to Monaco's own jump. */
 function routeModClick(editor: monaco.editor.ICodeEditor): monaco.IDisposable {
@@ -60,8 +56,24 @@ function routeModClick(editor: monaco.editor.ICodeEditor): monaco.IDisposable {
 export function installEditorCommands(): monaco.IDisposable {
   const textFocused = () => monaco.editor.getEditors().find((e) => e.hasTextFocus()) ?? null;
   const registered = Object.entries(OVERRIDES).map(([id, run]) => monaco.editor.registerCommand(id, () => runFrom(textFocused(), run)));
-  monaco.editor.getEditors().forEach(routeModClick);
+  registered.push(
+    monaco.editor.registerCommand('editor.action.showContextMenu', () => {
+      const editor = textFocused();
+      if (editor) openAtCursor(editor);
+    }),
+  );
+  // Cards and picker previews come and go: a hook is dropped with its editor, so disposed editors are not retained.
+  const hooked = new Set<monaco.IDisposable>();
+  const track = (editor: monaco.editor.ICodeEditor) => {
+    const hooks = hook(editor);
+    hooked.add(hooks);
+    editor.onDidDispose(() => {
+      hooks.dispose();
+      hooked.delete(hooks);
+    });
+  };
+  monaco.editor.getEditors().forEach(track);
   // Contributions are created after the editor is announced.
-  const created = monaco.editor.onDidCreateEditor((editor) => queueMicrotask(() => routeModClick(editor)));
-  return { dispose: () => [...registered, created].forEach((d) => d.dispose()) };
+  const created = monaco.editor.onDidCreateEditor((editor) => queueMicrotask(() => track(editor)));
+  return { dispose: () => [...registered, ...hooked, created].forEach((d) => d.dispose()) };
 }

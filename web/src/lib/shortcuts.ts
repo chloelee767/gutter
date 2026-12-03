@@ -9,6 +9,7 @@ import {
   toggleViewedAndAdvance,
 } from './actions';
 import { runAction } from './commands';
+import { contextMenu } from './contextmenu.svelte';
 import { editors } from './editors.svelte';
 import { inStream } from './flow.svelte';
 import { handleStreamKey } from './flowkeys';
@@ -42,7 +43,7 @@ function isAnyTextInput(target: EventTarget | null): boolean {
 }
 
 function anyOverlayOpen(): boolean {
-  return workspace.paletteOpen || workspace.helpOpen || workspace.conflict !== null || locations.open;
+  return workspace.paletteOpen || workspace.helpOpen || workspace.conflict !== null || locations.open || contextMenu.open;
 }
 
 /** Physical key (layout- and Option-independent: macOS Alt+J types "∆"); falls back to `key` when code is unset. */
@@ -58,12 +59,15 @@ function handle(e: KeyboardEvent, onSave: () => void): boolean {
   const mod = isModifier(e);
   const code = physicalKey(e);
   const foreign = isForeignTextInput(e.target);
+  const save = mod && !e.altKey && !e.shiftKey && code === 'KeyS';
+  // The menu owns the keys while it is open.
+  if (contextMenu.open && !save) return false;
 
   if (mod && !e.altKey && !e.shiftKey && (code === 'KeyP' || code === 'KeyK')) {
     openPalette();
     return true;
   }
-  if (mod && !e.altKey && !e.shiftKey && code === 'KeyS') {
+  if (save) {
     if (!foreign) onSave();
     return true; // never the browser's "save page"
   }

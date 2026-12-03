@@ -100,7 +100,7 @@ function semanticRules(p: Palette): editor.ITokenThemeRule[] {
   return rules;
 }
 
-/** Widget, menu and list colours (hover, find, suggest, context menu), shared by both themes. */
+/** Widget, menu and list colours (hover, find, suggest, the code action list), shared by both themes. */
 function chromeColors(t: Record<TokenName, string>): Record<string, string> {
   const hover = mixHex(t['--text'], t['--bg-elev'], BG_HOVER_MIX); // --bg-hover on a popover
   return {

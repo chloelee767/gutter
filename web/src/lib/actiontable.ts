@@ -36,7 +36,8 @@ export interface ActionDef {
   prOnly?: boolean;
   /** Left out of the palette: it is open already, or another entry does the same. */
   notInPalette?: boolean;
-  needs?: 'file' | 'editor' | 'lsp' | 'one-file' | 'stream';
+  /** `diff`: an editor of a diff with unchanged lines hidden. */
+  needs?: 'file' | 'editor' | 'diff' | 'lsp' | 'one-file' | 'stream';
   /** With `needs: 'editor'`: also runs in the rendered view (on the selected text). */
   inRendered?: boolean;
 }
@@ -122,7 +123,7 @@ export const ACTIONS: readonly ActionDef[] = [
   // The "Hide unchanged lines" toggle does the same in the palette.
   { id: 'collapse-unchanged', label: 'Collapse all unchanged lines', vimKeys: ['zM'], helpGroup: 'view', diffOnly: true, notInPalette: true },
   { id: 'expand-unchanged', label: 'Expand all unchanged lines', vimKeys: ['zR'], helpGroup: 'view', diffOnly: true, notInPalette: true },
-  { id: 'collapse-unchanged-here', label: 'Collapse unchanged lines here', vimKeys: ['zc'], helpGroup: 'view', diffOnly: true, needs: 'editor' },
+  { id: 'collapse-unchanged-here', label: 'Collapse unchanged lines here', vimKeys: ['zc'], helpGroup: 'view', diffOnly: true, needs: 'diff' },
   { id: 'help', label: 'Keyboard shortcuts', keys: ['?'], helpGroup: 'view' },
   { id: 'diff-mode', label: 'Side-by-side diff', keywords: 'diff layout inline', diffOnly: true },
   { id: 'unchanged', label: 'Hide unchanged lines', diffOnly: true },
@@ -144,6 +145,10 @@ export function action(id: ActionId): ActionDef {
 export interface ActionContext {
   /** The review has a diff (not a files review). */
   diff: boolean;
+  /** A PR review (some labels name what the action does to the PR). */
+  pr: boolean;
+  /** The "Hide unchanged lines" setting. */
+  hideUnchanged: boolean;
   /** The all-files view is shown. */
   stream: boolean;
   /** A file is shown (the all-files view always shows files). */
@@ -152,7 +157,7 @@ export interface ActionContext {
   markdown: boolean;
   viewKind: 'diff' | 'single' | 'rendered' | 'placeholder' | 'empty' | 'other';
   /** The code editor actions apply to, if any. */
-  editor: { side: 'old' | 'new'; oldSideResolvable: boolean; lspUnavailable: string | null } | null;
+  editor: { side: 'old' | 'new'; inDiff: boolean; oldSideResolvable: boolean; lspUnavailable: string | null } | null;
 }
 
 export type Availability = { state: 'enabled' } | { state: 'disabled'; reason: string } | { state: 'hidden' };
@@ -166,6 +171,8 @@ export const REASONS = {
   oneFile: 'Switch to one file to toggle rendered markdown',
   stream: 'Only in the all files view',
   notMarkdown: 'Not a markdown file',
+  notDiff: 'Not a diff',
+  unchangedShown: 'Unchanged lines are shown (Hide unchanged lines is off)',
 } as const;
 
 /** Actions that switch the open palette to one of its modes. */
@@ -195,11 +202,16 @@ export function availability(def: ActionDef, ctx: ActionContext): Availability {
     case 'stream':
       return ctx.stream ? ENABLED : disabled(REASONS.stream);
     case 'editor':
+    case 'diff':
     case 'lsp': {
       if (ctx.viewKind === 'rendered') return def.inRendered ? ENABLED : disabled(REASONS.rendered);
       const editor = ctx.editor;
       if (!editor) return disabled(REASONS.noEditor);
       if (def.needs === 'editor') return ENABLED;
+      if (def.needs === 'diff') {
+        if (!editor.inDiff) return disabled(REASONS.notDiff);
+        return ctx.hideUnchanged ? ENABLED : disabled(REASONS.unchangedShown);
+      }
       if (editor.lspUnavailable) return disabled(editor.lspUnavailable);
       return editor.side === 'old' && !editor.oldSideResolvable ? disabled(REASONS.oldSide) : ENABLED;
     }
