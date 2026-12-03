@@ -1,5 +1,5 @@
 // Editor-level vim commands: motions, scrolling, visual mode, undo/redo, entering INSERT, search and LSP jumps.
-import { showLocations } from '../locations.svelte';
+import { goToLocations } from '../locations.svelte';
 import { getEntry } from '../models';
 import { jump } from '../navigation';
 import { monaco } from '../monaco';
@@ -409,16 +409,16 @@ async function execute(editor: ICodeEditor, model: ITextModel, command: VimComma
       editor.setScrollTop(editor.getTopForLineNumber(cursorLine(editor, model)) + lineHeight(editor) - editor.getLayoutInfo().height);
       return;
     case 'definition':
-      editor.trigger(SOURCE, 'editor.action.revealDefinition', null);
+      void goToLocations('definition', editor);
       return;
     case 'typeDefinition':
-      editor.trigger(SOURCE, 'editor.action.goToTypeDefinition', null);
+      void goToLocations('typeDefinition', editor);
       return;
     case 'implementation':
-      void showLocations('implementations', editor);
+      void goToLocations('implementations', editor);
       return;
     case 'references':
-      void showLocations('references', editor);
+      void goToLocations('references', editor);
       return;
     case 'hover':
       editor.trigger(SOURCE, 'editor.action.showHover', null);

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { api, ApiRequestError } from '../lib/api';
+  import { installEditorCommands } from '../lib/editorcommands';
   import { editors } from '../lib/editors.svelte';
   import { connectEvents } from '../lib/events';
   import { fetchLspStatus, registerLspProviders, updateLspStatus } from '../lib/lsp';
@@ -101,6 +102,8 @@
   onMount(() => {
     void load();
     cleanups.push(installShortcuts({ onSave: () => void editors.save() }));
+    const commands = installEditorCommands();
+    cleanups.push(() => commands.dispose());
     window.addEventListener('beforeunload', beforeUnload);
     cleanups.push(() => window.removeEventListener('beforeunload', beforeUnload));
   });

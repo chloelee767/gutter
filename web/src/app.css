@@ -709,10 +709,6 @@ kbd.sm {
 }
 
 /* Monaco tweaks */
-.monaco-editor .peekview-widget .head .peekview-title .filename,
-.monaco-editor .peekview-widget .head .peekview-title .dirname {
-  font-family: var(--font-ui);
-}
 .monaco-hover {
   font-family: var(--font-ui);
 }

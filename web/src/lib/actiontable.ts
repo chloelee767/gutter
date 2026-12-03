@@ -45,7 +45,7 @@ export const ACTIONS: readonly ActionDef[] = [
   // Navigation
   { id: 'palette', label: 'Go to file or command', keys: ['Mod+P', 'Mod+K'], streamKeys: ['/'], helpGroup: 'navigation', notInPalette: true },
   { id: 'go-to-line', label: 'Go to line', keys: ['Ctrl+G'], vimKeys: [':N'], helpGroup: 'navigation', needs: 'file' },
-  { id: 'symbol-in-file', label: 'Go to symbol in file', needs: 'file' },
+  { id: 'symbol-in-file', label: 'Go to symbol in file', keys: ['Mod+Shift+O'], helpGroup: 'navigation', needs: 'file' },
   { id: 'workspace-symbol', label: 'Go to symbol in workspace' },
   { id: 'back', label: 'Navigate back', keys: ['Ctrl+-'], vimKeys: ['<C-o>'], helpGroup: 'navigation' },
   { id: 'forward', label: 'Navigate forward', keys: ['Ctrl+Shift+-'], vimKeys: IS_MAC ? ['<C-i>'] : [], helpGroup: 'navigation' },
@@ -161,7 +161,7 @@ export const REASONS = {
   noFile: 'No file open',
   rendered: 'Not available in the rendered view',
   noEditor: 'No code editor',
-  oldSide: 'No language server answer for the old side of a changed line',
+  oldSide: 'Navigation on the old side works on unchanged lines only',
   noServer: 'No language server for this file',
   oneFile: 'Switch to one file to toggle rendered markdown',
   stream: 'Only in the all files view',

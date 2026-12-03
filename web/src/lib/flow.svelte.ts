@@ -25,7 +25,7 @@ export interface EditorSurface {
   headUri: string | null;
   attachments: CommentsAttachment[];
   /** Scrolls the stream so these lines of `editor` are on screen: as little as needed, or centered / to an edge. */
-  showLines(editor: ICodeEditor, startLine: number, endLine: number, align: 'nearest' | 'center' | 'top' | 'bottom'): void;
+  showLines(editor: ICodeEditor, startLine: number, endLine: number, align: 'nearest' | 'center' | 'centerIfOutside' | 'top' | 'bottom'): void;
 }
 
 export interface CardHandle {

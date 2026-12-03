@@ -3,8 +3,9 @@
 // Providers are registered once for every language and dispatch on the model URI:
 //   file://...      head side / on-disk files: sent to the language server as is
 //   gutter-base://  old side: positions are mapped to the head side through the diff (unchanged lines only)
-// Cross-file results get models created first (GET /api/fs) so Monaco's peek widgets can preview them.
+// Cross-file results get models created first (GET /api/fs) so the locations picker can preview them.
 import type { LspResponse, LspStatus } from '../../../src/shared/types';
+import { REASONS } from './actiontable';
 import { api } from './api';
 import { mapColumn, mapNewToOld, mapOldToNew, type LineChange } from './linemap';
 import { BASE_SCHEME, ensureHeadModel, languageFor, modelHooks, type ModelEntry } from './models';
@@ -61,7 +62,7 @@ interface LspSymbolInformation {
 
 // ---------- status ----------
 
-const OLD_SIDE_NOTICE = 'Navigation on the old side works on unchanged lines only';
+const OLD_SIDE_NOTICE = REASONS.oldSide;
 
 const semanticChange = new monaco.Emitter<void>();
 
@@ -151,6 +152,18 @@ export function canResolveTarget(model: ITextModel, position: monaco.IPosition):
   return resolveTarget(model, position, false) !== null;
 }
 
+/** Where a request at `position` is made on the head side; null on a changed line of the old side. */
+export function mapOriginToHead(model: ITextModel, position: monaco.IPosition): { uri: string; position: monaco.IPosition } | null {
+  const t = resolveTarget(model, position, false);
+  return t ? { uri: t.model.uri.toString(), position: t.position } : null;
+}
+
+/** The head-side model an editor's model stands for: itself, or for an old-side model the head of its diff. */
+export function headUriOf(model: ITextModel): string | null {
+  if (model.uri.scheme === 'file') return model.uri.toString();
+  return baseLinks.get(model.uri.toString())?.modified()?.uri.toString() ?? null;
+}
+
 function resolveTarget(model: ITextModel, position: monaco.IPosition, explicit: boolean): Target | null {
   if (model.uri.scheme === 'file') return identityTarget(model, position);
   if (model.uri.scheme !== BASE_SCHEME) return null;
@@ -218,15 +231,17 @@ function noticeFor(unavailable: NonNullable<LspResponse['unavailable']>, languag
   if (unavailable.state === 'indexing' || unavailable.state === 'starting') {
     return `${name} is ${unavailable.state === 'starting' ? 'starting' : 'still indexing'}${unavailable.message ? ` (${unavailable.message})` : ''} -- try again in a moment`;
   }
-  return unavailable.message || `No language server available for ${languageId}`;
+  return unavailable.message || REASONS.noServer;
 }
 
-interface CallOptions {
+interface CallOptions<T> {
   explicit: boolean;
   languageId: string;
+  /** What a null result means when the server did answer (locations: none found); default null = no answer. */
+  answeredNull?: T;
 }
 
-async function call<T>(method: string, params: unknown, token: CancellationToken | null, opts: CallOptions): Promise<T | null> {
+async function call<T>(method: string, params: unknown, token: CancellationToken | null, opts: CallOptions<T>): Promise<T | null> {
   const reviewId = app.review?.id;
   if (!reviewId) return null;
   const blockedUntil = unavailableUntil.get(opts.languageId);
@@ -247,7 +262,7 @@ async function call<T>(method: string, params: unknown, token: CancellationToken
       return null;
     }
     unavailableUntil.delete(opts.languageId);
-    return (res.result ?? null) as T | null;
+    return (res.result ?? opts.answeredNull ?? null) as T | null;
   } catch (err) {
     if (controller.signal.aborted) return null;
     if (opts.explicit) pushToastThrottled(`LSP ${method} failed: ${(err as Error).message}`, 'error', 4000);
@@ -265,10 +280,10 @@ function positionParams(t: Target) {
 
 const MAX_PREFETCH = 50;
 const PREFETCH_CONCURRENCY = 8;
-const PREFETCH_MAX_FILE_CHARS = 2 * 1024 * 1024; // bigger files open fine on click, just without a peek preview
+const PREFETCH_MAX_FILE_CHARS = 2 * 1024 * 1024; // bigger files open fine, just without a preview
 const PREFETCH_MAX_TOTAL_CHARS = 20 * 1024 * 1024;
 
-/** Create models for result URIs so peek widgets can render them. Failures are ignored (best effort). */
+/** Create models for result URIs so the picker can preview them. Failures are ignored (best effort). */
 export async function ensureModels(uris: monaco.Uri[], token: CancellationToken | null = null): Promise<void> {
   const reviewId = app.review?.id;
   if (!reviewId) return;
@@ -295,7 +310,7 @@ export async function ensureModels(uris: monaco.Uri[], token: CancellationToken 
         // Create at the result's URI (not file.absPath) so it matches what Monaco looks up.
         ensureHeadModel(uri.fsPath, file.content, file.hash, languageFor(uri.fsPath, file.languageId), file.editable);
       } catch {
-        // not readable (or cancelled): the peek shows the location without a preview
+        // not readable (or cancelled): the picker shows the location without a preview
       }
     }
   };
@@ -530,19 +545,28 @@ const locationProvider = (method: string) => ({
   async provide(model: ITextModel, position: monaco.IPosition, token: CancellationToken | null, extra?: object) {
     const t = resolveTarget(model, position, true);
     if (!t) return null;
-    const result = await call<unknown>(method, { ...positionParams(t), ...extra }, token, { explicit: true, languageId: model.getLanguageId() });
+    const result = await call<unknown>(method, { ...positionParams(t), ...extra }, token, {
+      explicit: true,
+      languageId: model.getLanguageId(),
+      answeredNull: [],
+    });
     return toMonacoLocations(result, t, token);
   },
 });
 
-export type LocationQuery = 'references' | 'implementations';
+export type LocationQuery = 'definition' | 'typeDefinition' | 'references' | 'implementations';
 
-/** References / implementations of the symbol at `position` (the locations picker); null when the server gave no answer. */
+const LOCATION_METHODS: Record<LocationQuery, string> = {
+  definition: 'textDocument/definition',
+  typeDefinition: 'textDocument/typeDefinition',
+  references: 'textDocument/references',
+  implementations: 'textDocument/implementation',
+};
+
+/** Locations for the symbol at `position` (the locations picker); null when the server gave no answer. */
 export async function findLocations(query: LocationQuery, model: ITextModel, position: monaco.IPosition): Promise<monaco.languages.Location[] | null> {
-  const found =
-    query === 'references'
-      ? await locationProvider('textDocument/references').provide(model, position, null, { context: { includeDeclaration: true } })
-      : await locationProvider('textDocument/implementation').provide(model, position, null);
+  const extra = query === 'references' ? { context: { includeDeclaration: true } } : undefined;
+  const found = await locationProvider(LOCATION_METHODS[query]).provide(model, position, null, extra);
   if (!found) return null;
   return found.map((l) => ({ uri: l.uri, range: (l as monaco.languages.LocationLink).targetSelectionRange ?? l.range }));
 }

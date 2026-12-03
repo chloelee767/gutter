@@ -37,11 +37,26 @@ let shownWithoutEntry = false;
 /** Entries that were current while the stream was on screen: going back to one shows the stream again, as it was left. */
 const streamEntries = new Set<number>();
 
-/** A jump out of the stream (definition, reference, a file outside the diff) continues in the single-file view. */
-function leaveStream(): void {
-  if (!inStream()) return;
+/**
+ * A jump out of the stream (definition, reference, a file outside the diff) continues in the single-file view.
+ * true = a stream editor had the keyboard.
+ */
+function leaveStream(): boolean {
+  if (!inStream()) return false;
   if (history.current) streamEntries.add(history.current.id);
   flow.mode = 'focus';
+  return !!document.activeElement?.closest('[data-flow-stream]');
+}
+
+/** The stream's editor is hidden with the stream: the keyboard follows to the single-file view once it is on screen. */
+function keepKeyboard(shown: Promise<void>): Promise<void> {
+  void shown.then(() =>
+    requestAnimationFrame(() => {
+      const el = document.activeElement;
+      if (!el || el === document.body || el.closest('[data-flow-stream]')) editors.focus();
+    }),
+  );
+  return shown;
 }
 
 function persist(): void {
@@ -148,7 +163,7 @@ function pushEntry(value: Entry, browser: 'push' | 'replace'): { id: number } | 
 export function commitJump(): void {
   const current = history.current;
   const captured = current ? editors.capture(current.value.loc) : null;
-  if (!current || !captured || captured.loc.line === current.value.loc.line) return;
+  if (!current || !captured || (captured.loc.line === current.value.loc.line && sameFile(captured.loc, current.value.loc))) return;
   const now = { at: performance.now(), entryId: current.id };
   const value = { loc: captured.loc, viewState: captured.viewState };
   if (coalescesWithPreviousJump(lastJump, now, !!lastJump && sameFile(lastJump.loc, captured.loc))) {
@@ -175,16 +190,17 @@ function sameFile(a: Location, b: Location): boolean {
 
 /** Resolves when the editor shows `loc` (or a newer navigation superseded it). */
 export function navigate(loc: Location): Promise<void> {
-  leaveStream();
+  const hadKeyboard = leaveStream();
+  const show = () => (hadKeyboard ? keepKeyboard(editors.show(loc)) : editors.show(loc));
   const current = history.current;
   if (current && !loc.line && !(loc.kind === 'review-file' && loc.threadId) && sameFile(current.value.loc, loc)) {
     // Re-selecting the open file (tree click, palette) is not a jump: no new history entry.
-    return editors.show(loc);
+    return show();
   }
   rememberCurrent();
   shownWithoutEntry = !pushEntry({ loc }, 'push');
   syncFlags();
-  return editors.show(loc);
+  return show();
 }
 
 /** A location we have no entry for (first load, hand-edited hash): add it and label the browser entry with it. */

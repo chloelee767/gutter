@@ -1,11 +1,10 @@
 <script lang="ts">
-  // References / implementations as a list with a live preview: arrows or j/k move, Enter goes there, Esc closes.
+  // Definitions, references or implementations as a list with a live preview: arrows or j/k move, Enter goes there, Esc closes.
   import { onDestroy, onMount, tick } from 'svelte';
-  import { closeLocations, locations, type LocationItem } from '../lib/locations.svelte';
+  import { closeLocations, goToLocation, locations, type LocationItem } from '../lib/locations.svelte';
   import { ensureModels } from '../lib/lsp';
   import { forceReadOnly } from '../lib/models';
   import { baseEditorOptions, monaco } from '../lib/monaco';
-  import { navigateToUri } from '../lib/navigation';
 
   let panel: HTMLDivElement;
   let listEl: HTMLDivElement;
@@ -42,9 +41,10 @@
   }
 
   function accept(item: LocationItem | null = selected): void {
-    if (!item) return;
+    const origin = locations.origin;
+    if (!item || !origin) return;
     closeLocations({ refocus: false });
-    navigateToUri(item.uri, { lineNumber: item.range.startLineNumber, column: item.range.startColumn });
+    goToLocation(origin, item.uri, item.range);
   }
 
   function onKeydown(e: KeyboardEvent): void {

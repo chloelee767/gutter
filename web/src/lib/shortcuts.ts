@@ -8,11 +8,11 @@ import {
   toggleSidebar,
   toggleViewedAndAdvance,
 } from './actions';
+import { runAction } from './commands';
 import { editors } from './editors.svelte';
 import { inStream } from './flow.svelte';
 import { handleStreamKey } from './flowkeys';
-import { focusedCodeEditor, locations, showLocations } from './locations.svelte';
-import { handlePeekKey } from './peekkeys';
+import { locations } from './locations.svelte';
 import { IS_MAC } from './keys';
 import { settings } from './settings.svelte';
 import { handleVimKey, handleVimSearchKey, handleVimTreeFilterKey, installVim, streamHasVimTarget } from './vim/dispatch';
@@ -70,13 +70,16 @@ function handle(e: KeyboardEvent, onSave: () => void): boolean {
   if (anyOverlayOpen()) return false;
   if (handleVimSearchKey(e) || handleVimTreeFilterKey(e)) return true;
   if (foreign) return false;
-  if (handlePeekKey(e)) return true;
   const stream = inStream();
 
-  if (code === 'F12' && !e.altKey && (e.shiftKey || mod)) {
-    const editor = focusedCodeEditor();
-    if (!editor) return false;
-    void showLocations(e.shiftKey ? 'references' : 'implementations', editor);
+  // Without a file on screen F12 stays the browser's (devtools).
+  if (code === 'F12' && !e.altKey && (editors.activeEditor() || editors.renderedView())) {
+    if (mod) runAction('implementations'); // Mod+Shift+F12 is Monaco's peek implementation: the same list here
+    else runAction(e.shiftKey ? 'references' : 'definition');
+    return true;
+  }
+  if (mod && e.shiftKey && !e.altKey && code === 'KeyO') {
+    runAction('symbol-in-file');
     return true;
   }
 

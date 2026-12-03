@@ -741,7 +741,7 @@ class EditorController {
     let entry: ModelEntry;
     const reused = !!existing && !opts.reload && !existing.model.isDisposed();
     if (existing && reused) {
-      // Model prefetched for a peek widget (or visited before): reuse it, but fetch metadata for the breadcrumb.
+      // Model prefetched for a preview (or visited before): reuse it, but fetch metadata for the breadcrumb.
       entry = existing;
       opened = {
         absPath,
@@ -1379,6 +1379,21 @@ class EditorController {
   /** Model behind the active editor (palette @-symbols, go to line). */
   activeModel(): monaco.editor.ITextModel | null {
     return this.activeEditor()?.getModel() ?? null;
+  }
+
+  /** A jump inside the file on screen (definition, reference): the cursor moves in place, the all-files view stays. */
+  revealPosition(editor: ICodeEditor, position: monaco.IPosition): void {
+    const surface = this.streamSurface();
+    const surfaceEditors: (ICodeEditor | null | undefined)[] = [surface?.code, surface?.diff?.getOriginalEditor(), surface?.diff?.getModifiedEditor()];
+    if (surface && surfaceEditors.includes(editor)) {
+      // Before the cursor moves: the card would otherwise scroll it only just on screen, at an edge.
+      surface.showLines(editor, position.lineNumber, position.lineNumber, 'centerIfOutside');
+      editor.setPosition(position);
+    } else {
+      editor.setPosition(position);
+      editor.revealPositionInCenterIfOutsideViewport(position, monaco.editor.ScrollType.Immediate);
+    }
+    editor.focus();
   }
 
   /** Palette `:N` on a model without a file location; vim: first non-blank, never a hidden line (like `NG`). */

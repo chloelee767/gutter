@@ -39,7 +39,7 @@ import {
 import { editors } from './editors.svelte';
 import { hasDiff } from './features';
 import { cardFor, inStream, streamFile } from './flow.svelte';
-import { showLocations } from './locations.svelte';
+import { goToLocations } from './locations.svelte';
 import { canResolveTarget, statusForLanguage, type LocationQuery } from './lsp';
 import { jump } from './navigation';
 import { hasLanguageServer } from './paths';
@@ -48,9 +48,9 @@ import { app, notify } from './state.svelte';
 import { commentHere, jumpThread, markViewedAndAdvance } from './vim/review';
 import { workspace } from './workspace.svelte';
 
-function showLocationsHere(query: LocationQuery): void {
+function goToLocationsHere(query: LocationQuery): void {
   const editor = editors.activeEditor();
-  if (editor) void showLocations(query, editor);
+  if (editor) void goToLocations(query, editor);
 }
 
 /**
@@ -77,10 +77,10 @@ function nextThread(direction: 1 | -1): void {
 }
 
 const RUNNERS: Record<ActionId, () => void> = {
-  definition: () => runInActiveEditor('editor.action.revealDefinition'),
-  'type-definition': () => runInActiveEditor('editor.action.goToTypeDefinition'),
-  references: () => showLocationsHere('references'),
-  implementations: () => showLocationsHere('implementations'),
+  definition: () => goToLocationsHere('definition'),
+  'type-definition': () => goToLocationsHere('typeDefinition'),
+  references: () => goToLocationsHere('references'),
+  implementations: () => goToLocationsHere('implementations'),
   hover: () => runInActiveEditor('editor.action.showHover'),
   find: () => runInActiveEditor('actions.find'),
   'add-comment': addComment,

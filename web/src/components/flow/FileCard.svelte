@@ -284,7 +284,7 @@
       editor.onDidContentSizeChange(measure),
       editor.onDidScrollChange((e) => {
         if (!e.scrollTopChanged || applyingScroll || Math.abs(e.scrollTop - expectedScroll) < 1) return;
-        // Monaco scrolled by itself. With focus in the card it is revealing something (cursor keys, find, peek):
+        // Monaco scrolled by itself. With focus in the card it is revealing something (cursor keys, find, a jump):
         // the stream follows. Otherwise it is only re-clamping after a layout change: put it back.
         if (hostEl?.contains(document.activeElement)) scroller.scrollTop = spacerTop() - CARD_HEADER_H + e.scrollTop;
         else syncScroll();
@@ -338,12 +338,16 @@
     }
   }
 
-  function showLines(editor: ICodeEditor, startLine: number, endLine: number, align: 'nearest' | 'center' | 'top' | 'bottom'): void {
+  function showLines(editor: ICodeEditor, startLine: number, endLine: number, align: 'nearest' | 'center' | 'centerIfOutside' | 'top' | 'bottom'): void {
     const top = spacerTop() + editor.getTopForLineNumber(startLine);
     const bottom = spacerTop() + editor.getTopForLineNumber(endLine) + lineHeight;
     const visibleTop = scroller.scrollTop + CARD_HEADER_H + 8;
     const visibleBottom = scroller.scrollTop + scroller.clientHeight - 8;
     const room = visibleBottom - visibleTop;
+    if (align === 'centerIfOutside') {
+      if (top >= visibleTop && bottom <= visibleBottom) return;
+      align = 'center';
+    }
     if (align === 'top') scroller.scrollTop += top - visibleTop;
     else if (align === 'bottom') scroller.scrollTop += bottom - visibleBottom;
     else if (align === 'center') {

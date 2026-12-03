@@ -48,7 +48,7 @@ describe('availability', () => {
     const ctx: ActionContext = { ...diffReview, editor: { side: 'old', oldSideResolvable: false, lspUnavailable: null } };
     expect(availability(action('definition'), ctx)).toEqual({
       state: 'disabled',
-      reason: 'No language server answer for the old side of a changed line',
+      reason: 'Navigation on the old side works on unchanged lines only',
     });
   });
 
