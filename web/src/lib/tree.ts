@@ -1,4 +1,5 @@
 // File tree for the sidebar: nested dirs with single-child chains compressed ("a/b/c"), dirs before files.
+import { compareEntries, comparePaths } from '../../../src/shared/pathorder';
 import type { FileEntry } from '../../../src/shared/types';
 
 export interface DirNode {
@@ -28,13 +29,6 @@ export type Row =
   | { kind: 'dir'; key: string; depth: number; node: DirNode; collapsed: boolean }
   | { kind: 'file'; key: string; depth: number; node: FileNode }
   | { kind: 'group'; key: string; depth: number; label: string; count: number; collapsed: boolean };
-
-function compareNames(a: string, b: string): number {
-  const al = a.toLowerCase();
-  const bl = b.toLowerCase();
-  if (al !== bl) return al < bl ? -1 : 1;
-  return a < b ? -1 : a > b ? 1 : 0;
-}
 
 function newDir(name: string, path: string): DirNode {
   return { kind: 'dir', name, path, children: [], fileCount: 0 };
@@ -77,7 +71,7 @@ function finish(dir: DirNode): number {
       count++;
     }
   }
-  dir.children.sort((a, b) => (a.kind !== b.kind ? (a.kind === 'dir' ? -1 : 1) : compareNames(a.name, b.name)));
+  dir.children.sort(compareEntries);
   dir.fileCount = count;
   return count;
 }
@@ -151,4 +145,15 @@ export function ancestorKeys(tree: FileTree, path: string): string[] {
   keys.length = 0;
   if (tree.generated && walk(tree.generated, 'gen:')) return [GENERATED_GROUP_KEY, ...keys];
   return [];
+}
+
+/**
+ * Quick-open candidates in file-list order: the review's files as the diff file list shows them, then the repo's other
+ * files as a folder tree lists them (in a files review, the whole list: its sidebar is that folder tree).
+ */
+export function paletteFileCandidates(files: readonly FileEntry[], allPaths: readonly string[]): { path: string; entry: FileEntry | null }[] {
+  const out: { path: string; entry: FileEntry | null }[] = buildFileTree(files).order.map((f) => ({ path: f.path, entry: f }));
+  const reviewPaths = new Set(files.map((f) => f.path));
+  for (const p of [...allPaths].sort(comparePaths)) if (!reviewPaths.has(p)) out.push({ path: p, entry: null });
+  return out;
 }

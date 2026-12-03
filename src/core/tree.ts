@@ -3,6 +3,7 @@
 import type { Dirent } from 'node:fs';
 import { readdir, realpath, stat } from 'node:fs/promises';
 import { join, relative } from 'node:path';
+import { compareEntries } from '../shared/pathorder.js';
 import type { TreeEntry, TreeListing } from '../shared/types.js';
 import { GutterError } from './contracts.js';
 import { checkIgnored } from './git.js';
@@ -46,11 +47,6 @@ async function entryKind(entry: Dirent, abs: string, realRoot: string): Promise<
   }
 }
 
-function byDirsThenName(a: TreeEntry, b: TreeEntry): number {
-  if (a.kind !== b.kind) return a.kind === 'dir' ? -1 : 1;
-  return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
-}
-
 export function isGitDirPath(relPath: string): boolean {
   // Case-insensitive: `.GIT` is `.git` on macOS and Windows file systems.
   return relPath.split(/[\\/]/).some((segment) => segment.toLowerCase() === '.git');
@@ -82,7 +78,7 @@ export async function listDirectory(root: string, dir: string, git: boolean, cap
     const kind = await entryKind(d, join(absDir, d.name), realRoot);
     if (kind !== null) entries.push({ name: d.name, path, kind });
   }
-  entries.sort(byDirsThenName);
+  entries.sort(compareEntries);
   return { dir, entries: entries.slice(0, cap), truncated: entries.length > cap };
 }
 

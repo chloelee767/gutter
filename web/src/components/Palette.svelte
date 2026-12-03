@@ -5,7 +5,6 @@
   import { PALETTE_PREFIX } from '../lib/actiontable';
   import { commands, labelOf, runAction, type PaletteCommand } from '../lib/commands';
   import { editors } from '../lib/editors.svelte';
-  import { inStream } from '../lib/flow.svelte';
   import { hasDiff } from '../lib/features';
   import { ensureAllFiles } from '../lib/files';
   import { statusLetter } from '../lib/format';
@@ -13,9 +12,11 @@
   import { documentSymbols, workspaceSymbols, type WorkspaceSymbol } from '../lib/lsp';
   import { getEntry } from '../lib/models';
   import { monaco } from '../lib/monaco';
+  import { goToLocation } from '../lib/locations.svelte';
   import { jump, navigate, navigateToUri } from '../lib/navigation';
   import { closeOnBackdrop, trackOverlayFocus } from '../lib/overlay';
   import { formatPathLabel, labelPath } from '../lib/paths';
+  import { paletteFileCandidates } from '../lib/tree';
   import { settings } from '../lib/settings.svelte';
   import { app, openLocation } from '../lib/state.svelte';
   import { pushToast } from '../lib/toasts.svelte';
@@ -110,13 +111,7 @@
   });
 
   // Built once per file list, not per keystroke.
-  const fileCandidates = $derived.by(() => {
-    const files = app.review?.files ?? [];
-    const reviewPaths = new Set(files.map((f) => f.path));
-    const out: { path: string; entry: FileEntry | null }[] = files.map((f) => ({ path: f.path, entry: f }));
-    for (const p of allFiles.paths ?? []) if (!reviewPaths.has(p)) out.push({ path: p, entry: null });
-    return out;
-  });
+  const fileCandidates = $derived(paletteFileCandidates(app.review?.files ?? [], allFiles.paths ?? []));
 
   const items: Item[] = $derived.by(() => {
     const review = app.review;
@@ -187,15 +182,9 @@
       case 'command':
         runAction(item.cmd.def.id);
         break;
-      case 'line': {
-        const model = editors.activeModel();
-        const uri = model?.uri;
-        // vim: `:N` lands like `NG`, on the first non-blank.
-        const column = item.column ?? (settings.vimKeys && model ? model.getLineFirstNonWhitespaceColumn(Math.min(item.line, model.getLineCount())) || 1 : 1);
-        if (uri && uri.scheme === 'file' && !inStream()) navigateToUri(uri, { lineNumber: item.line, column });
-        else void jump(() => editors.revealLine(item.line));
+      case 'line':
+        void jump(() => editors.revealLine(item.line, item.column));
         break;
-      }
       case 'save':
         void saveWithFeedback();
         break;
@@ -204,16 +193,21 @@
         break;
       case 'symbol': {
         const model = symbolModel();
-        if (model) navigateToUri(model.uri, { lineNumber: item.range.startLineNumber, column: item.range.startColumn });
+        if (model) goTo(model.uri, item.range);
         break;
       }
-      case 'wsymbol': {
-        const r = item.sym.range;
-        navigateToUri(item.sym.uri, r ? { lineNumber: r.startLineNumber, column: r.startColumn } : undefined);
+      case 'wsymbol':
+        goTo(item.sym.uri, item.sym.range);
         break;
-      }
     }
     returnFocusIfLost(item.kind === 'command' || item.kind === 'save' || item.kind === 'quit');
+  }
+
+  /** Like a definition: in the file being read the cursor moves in place (the all-files view stays), else it opens. */
+  function goTo(uri: monaco.Uri, range: monaco.IRange | null) {
+    const origin = editors.activeEditor();
+    if (origin && range) goToLocation(origin, uri, range);
+    else navigateToUri(uri, range ? { lineNumber: range.startLineNumber, column: range.startColumn } : undefined);
   }
 
   /**

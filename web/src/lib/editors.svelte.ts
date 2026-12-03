@@ -1416,8 +1416,8 @@ class EditorController {
     editor.focus();
   }
 
-  /** Palette `:N` on a model without a file location; vim: first non-blank, never a hidden line (like `NG`). */
-  revealLine(line: number): void {
+  /** Palette `:N[:C]` in the file on screen; vim: first non-blank, never a hidden line (like `NG`). */
+  revealLine(line: number, column: number | null = null): void {
     if (this.shown?.rendered) {
       this.renderedDoc?.revealLine(line);
       this.renderedDoc?.focus();
@@ -1426,8 +1426,8 @@ class EditorController {
     const editor = this.activeEditor();
     const model = editor?.getModel();
     if (!editor || !model) return;
-    const column = settings.vimKeys ? model.getLineFirstNonWhitespaceColumn(Math.min(line, model.getLineCount())) || 1 : 1;
-    const pos = { lineNumber: line, column };
+    const firstColumn = settings.vimKeys ? model.getLineFirstNonWhitespaceColumn(Math.min(line, model.getLineCount())) || 1 : 1;
+    const pos = { lineNumber: line, column: column ?? firstColumn };
     editor.setPosition(pos);
     const surface = this.streamSurface();
     if (surface) surface.showLines(editor, line, line, 'center');

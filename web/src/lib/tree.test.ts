@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FileEntry } from '../../../src/shared/types';
-import { GENERATED_GROUP_KEY, ancestorKeys, buildFileTree, visibleRows } from './tree';
+import { GENERATED_GROUP_KEY, ancestorKeys, buildFileTree, paletteFileCandidates, visibleRows } from './tree';
 
 function entry(path: string, generated = false): FileEntry {
   return {
@@ -80,5 +80,28 @@ describe('ancestorKeys', () => {
   it('includes the generated group for generated files', () => {
     const tree = buildFileTree([entry('x/y.pb.go', true), entry('m.go')]);
     expect(ancestorKeys(tree, 'x/y.pb.go')).toEqual([GENERATED_GROUP_KEY, 'gen:dir:x']);
+  });
+});
+
+describe('paletteFileCandidates', () => {
+  it('review files come first in tree order, then other files, without duplicates', () => {
+    const files = [entry('z.go'), entry('gen/api.pb.go', true), entry('pkg/b.go'), entry('pkg/a.go')];
+
+    const candidates = paletteFileCandidates(files, ['README.md', 'pkg/a.go', 'z.go', 'docs/x.md']);
+
+    expect(candidates.map((c) => [c.path, !!c.entry])).toEqual([
+      ['pkg/a.go', true],
+      ['pkg/b.go', true],
+      ['z.go', true],
+      ['gen/api.pb.go', true],
+      ['docs/x.md', false],
+      ['README.md', false],
+    ]);
+  });
+
+  it('a files review (no review files) lists every file in folder-tree order', () => {
+    const candidates = paletteFileCandidates([], ['README.md', 'docs/b.md', 'Makefile', 'docs/a/x.md', 'a.md']);
+
+    expect(candidates.map((c) => c.path)).toEqual(['docs/a/x.md', 'docs/b.md', 'a.md', 'Makefile', 'README.md']);
   });
 });
