@@ -146,8 +146,32 @@ describe('static files', () => {
     const asset = await api('/assets/app.js');
     expect(asset.headers.get('cache-control')).toContain('immutable');
     expect(await asset.text()).toBe('console.log(1)');
-    expect((await api('/nope')).status).toBe(404);
     expect((await api('/assets/../../repo/main.go')).status).toBe(404);
+  });
+
+  it('GET /nonsense/path -> 404 with the SPA index html (it shows the not-found page)', async () => {
+    const res = await api('/nonsense/path');
+    expect(res.status).toBe(404);
+    expect(res.headers.get('content-type')).toContain('text/html');
+    expect(await res.text()).toContain('<title>gutter</title>');
+  });
+
+  it('GET /missing.js -> 404 text', async () => {
+    const res = await api('/missing.js');
+    expect(res.status).toBe(404);
+    expect(await res.text()).toBe('not found\n');
+  });
+
+  it('GET /assets/missing -> 404 text', async () => {
+    const res = await api('/assets/missing');
+    expect(res.status).toBe(404);
+    expect(await res.text()).toBe('not found\n');
+  });
+
+  it('GET /r/<id> -> 200 index', async () => {
+    const res = await api(`/r/${reviewId}`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('<title>gutter</title>');
   });
 
   it('answers unknown API paths with a JSON 404', async () => {

@@ -5,10 +5,10 @@
   import { editors } from '../../lib/editors.svelte';
   import { cardFor, dropCursorCardIfOffScreen, flow, inStream, setStreamScroller, settleStreamCursor, streamFile } from '../../lib/flow.svelte';
   import { vim } from '../../lib/vim/mode.svelte';
-  import { targetLabel } from '../../lib/format';
   import { settings } from '../../lib/settings.svelte';
   import { app } from '../../lib/state.svelte';
   import { workspace } from '../../lib/workspace.svelte';
+  import Revs from '../Revs.svelte';
   import FileCard from './FileCard.svelte';
 
   const INLINE_BREAKPOINT = 1000;
@@ -88,9 +88,9 @@
       <div class="meta">
         {#if review.pr}
           <span>{review.pr.author}</span>
-          <span class="mono">{review.pr.baseRef} ← {review.pr.headRef}</span>
+          <span class="mono">{review.pr.baseRef} → {review.pr.headRef}</span>
         {:else}
-          <span class="mono">{targetLabel(review.target)}</span>
+          <Revs {review} />
         {/if}
         <span>{order.length} {order.length === 1 ? 'file' : 'files'}</span>
         <span class="counts"><span class="add-count">+{totals.add}</span> <span class="del-count">−{totals.del}</span></span>

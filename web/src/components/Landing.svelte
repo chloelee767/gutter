@@ -2,18 +2,21 @@
   import type { ReviewSummary } from '../../../src/shared/types';
   import { api } from '../lib/api';
   import { relativeTime } from '../lib/comments/format';
-  import { targetLabel } from '../lib/format';
+  import { revsLabel } from '../lib/format';
   import Icon from './Icon.svelte';
+  import Revs from './Revs.svelte';
+  import TopBar from './TopBar.svelte';
 
   let reviews = $state<ReviewSummary[] | null>(null);
   let error = $state<string | null>(null);
   let filter = $state('');
 
+
   const shown = $derived(
     (reviews ?? []).filter((r) => {
       const q = filter.trim().toLowerCase();
       if (!q) return true;
-      return `${r.repoName} ${r.title} ${targetLabel(r.target)} ${r.repoRoot}`.toLowerCase().includes(q);
+      return `${r.repoName} ${r.title} ${revsLabel(r)} ${r.repoRoot}`.toLowerCase().includes(q);
     }),
   );
 
@@ -33,10 +36,7 @@
 </script>
 
 <div class="page">
-  <header>
-    <span class="logo">gutter</span>
-    <span class="muted">local reviews</span>
-  </header>
+  <TopBar />
   <main>
     <div class="head">
       <h1>Reviews</h1>
@@ -64,7 +64,7 @@
               <Icon name={r.target.kind === 'pr' ? 'pull-request' : r.target.kind === 'files' ? 'folder' : 'branch'} size={16} />
               <span class="main">
                 <span class="title">{r.title}</span>
-                <span class="sub"><span class="repo">{r.repoName}</span> · {#if r.target.kind === 'files'}<span class="badge">{targetLabel(r.target)}</span>{:else}<span class="mono">{targetLabel(r.target)}</span>{/if}</span>
+                <span class="sub"><span class="repo">{r.repoName}</span> · {#if r.target.kind === 'files'}<span class="badge">files</span>{:else}<Revs review={r} />{/if}</span>
               </span>
               <span class="meta">
                 {#if r.openThreads > 0}<span class="threads"><Icon name="comment" size={14} />{r.openThreads}</span>{/if}
@@ -84,25 +84,10 @@
     overflow: auto;
     background: var(--bg);
   }
-  header {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    height: var(--topbar-h);
-    padding: 0 18px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-elev);
-    line-height: var(--topbar-h);
-  }
-  .logo {
-    font-weight: 650;
-    letter-spacing: -0.02em;
-    color: var(--accent);
-  }
   main {
     max-width: 860px;
     margin: 0 auto;
-    padding: 28px 20px 60px;
+    padding: 16px 20px 60px;
   }
   .head {
     display: flex;
@@ -134,7 +119,7 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 10px 14px;
+    padding: 8px 12px;
     color: var(--text);
   }
   .row:hover {

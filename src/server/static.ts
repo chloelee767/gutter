@@ -12,9 +12,9 @@ function isFile(path: string): boolean {
   }
 }
 
-function sendFile(res: ServerResponse, path: string, cacheControl: string, headOnly: boolean): void {
+function sendFile(res: ServerResponse, path: string, cacheControl: string, headOnly: boolean, status = 200): void {
   const data = readFileSync(path);
-  res.writeHead(200, {
+  res.writeHead(status, {
     'Content-Type': mimeType(path),
     'Content-Length': data.length,
     'Cache-Control': cacheControl,
@@ -26,6 +26,13 @@ function sendFile(res: ServerResponse, path: string, cacheControl: string, headO
 /** SPA routes that get index.html. */
 function isAppRoute(pathname: string): boolean {
   return pathname === '/' || pathname === '/index.html' || pathname === '/r' || pathname.startsWith('/r/');
+}
+
+/** A mistyped page address (no file extension, not an asset): the SPA answers it with its styled not-found page. */
+function isPageLike(pathname: string): boolean {
+  if (pathname.startsWith('/assets/')) return false;
+  const last = pathname.slice(pathname.lastIndexOf('/') + 1);
+  return !last.includes('.');
 }
 
 export function serveStatic(res: ServerResponse, webDir: string, pathname: string, headOnly = false): void {
@@ -61,6 +68,10 @@ export function serveStatic(res: ServerResponse, webDir: string, pathname: strin
   if ((target === root || target.startsWith(root + sep)) && isFile(target)) {
     const immutable = target.startsWith(join(root, 'assets') + sep);
     sendFile(res, target, immutable ? 'public, max-age=31536000, immutable' : 'no-cache', headOnly);
+    return;
+  }
+  if (isPageLike(decoded)) {
+    sendFile(res, indexFile, 'no-cache', headOnly, 404);
     return;
   }
   sendText(res, 404, 'not found\n');

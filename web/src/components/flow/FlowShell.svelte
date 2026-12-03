@@ -19,6 +19,7 @@
   import Icon from '../Icon.svelte';
   import LspPill from '../LspPill.svelte';
   import Main from '../Main.svelte';
+  import Revs from '../Revs.svelte';
   import SettingsMenu from '../SettingsMenu.svelte';
   import Stream from './Stream.svelte';
 
@@ -78,14 +79,7 @@
     </button>
     <a class="logo" href="/" title="All reviews">gutter</a>
     <span class="repo" title={review.repoRoot}>{review.repoName}</span>
-    <span class="revs mono">
-      {#if !hasDiff(review)}
-        files
-      {:else}
-        {#if review.base}{review.base.label} <span class="arrow">→</span>{/if}
-        {review.head.label}
-      {/if}
-    </span>
+    <span class="revs"><Revs {review} /></span>
     {#if review.pr}
       <a class="pr" href={review.pr.url} target="_blank" rel="noreferrer noopener" title={labelOf('github')}>#{review.pr.number}<Icon name="external" size={12} /></a>
     {/if}
@@ -190,9 +184,6 @@
     text-overflow: ellipsis;
     color: var(--text-muted);
     font-size: var(--fs-small);
-  }
-  .arrow {
-    color: var(--text-faint);
   }
   .pr {
     display: inline-flex;

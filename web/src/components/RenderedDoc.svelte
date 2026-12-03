@@ -528,7 +528,7 @@
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
         if (docPath) openLocation({ kind: 'review-file', path: docPath });
-        else if (hasDiff(app.review)) notify('Folders are listed in the Files tab of a files review, not in a diff review');
+        else if (hasDiff(app.review)) notify('Folders open in the file list of a files review, not in a diff review');
         else revealDir(dirPath!);
       } else if (href.startsWith('#')) {
         e.preventDefault();

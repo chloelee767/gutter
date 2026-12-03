@@ -13,6 +13,27 @@ export function targetLabel(target: Target): string {
   }
 }
 
+/** What is compared, base first, as in the review header: "HEAD → working tree". */
+export function formatRevs(review: { target: Target; base?: { label: string } | null; head?: { label: string } }): {
+  base: string | null;
+  head: string;
+} {
+  const t = review.target;
+  if (t.kind === 'files') return { base: null, head: 'files' };
+  // `main...topic` and `main..topic` are different reviews: the three-dot one diffs from the merge base.
+  const mergeBase = (base: string) => ('mergeBase' in t && t.mergeBase ? `${base} (merge base)` : base);
+  if (review.head) return { base: review.base ? mergeBase(review.base.label) : null, head: review.head.label };
+  if (t.kind === 'local') return { base: mergeBase(t.base), head: 'working tree' };
+  if (t.kind === 'range') return { base: mergeBase(t.base), head: t.head };
+  return { base: null, head: targetLabel(t) };
+}
+
+/** formatRevs as one line of text. */
+export function revsLabel(review: Parameters<typeof formatRevs>[0]): string {
+  const revs = formatRevs(review);
+  return revs.base ? `${revs.base} → ${revs.head}` : revs.head;
+}
+
 export function statusLetter(status: FileStatus): string {
   switch (status) {
     case 'added':
