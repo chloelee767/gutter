@@ -12,7 +12,7 @@ type ICodeEditor = monaco.editor.ICodeEditor;
 export type FlowMode = 'stream' | 'focus';
 
 /** Height of a file card's sticky header: the code under it sticks right below. */
-export const CARD_HEADER_H = 40;
+export const CARD_HEADER_H = 32;
 
 /** The editors of a card, lent to the editor controller so vim keys, hunks, panes and saving work on them. */
 export interface EditorSurface {
@@ -50,12 +50,12 @@ export const flow = $state({
   /** The file at the top of the stream (scroll-spy). */
   current: null as string | null,
   commentsOpen: false,
+  /** The card that holds the cursor (its editor had the keyboard last); the scroll-spy's card when there is none. */
+  cursorCard: null as string | null,
 });
 
 const cards = new Map<string, CardHandle>();
 let scroller: HTMLElement | null = null;
-/** The card that holds the cursor (its editor had the keyboard last); the scroll-spy's card when there is none. */
-let cursorCard: string | null = null;
 let settleSerial = 0;
 
 /** The stream needs a diff: files reviews only have the single-file view. */
@@ -80,20 +80,20 @@ export function registerCard(path: string, handle: CardHandle): () => void {
   return () => {
     if (cards.get(path) !== handle) return;
     cards.delete(path);
-    if (cursorCard === path) cursorCard = null;
+    if (flow.cursorCard === path) flow.cursorCard = null;
   };
 }
 
 /** The file keys act on: where the cursor is, else the file at the top of the stream. */
 export function streamFile(): string | null {
-  return cursorCard ?? flow.current;
+  return flow.cursorCard ?? flow.current;
 }
 
 /** The cursor card stays the keys' file while any of it is on screen (also collapsed, or with focus elsewhere). */
 export function dropCursorCardIfOffScreen(): void {
-  const card = cursorCard ? cards.get(cursorCard) : null;
+  const card = flow.cursorCard ? cards.get(flow.cursorCard) : null;
   const el = scroller;
-  if (!cursorCard || !el) return;
+  if (!flow.cursorCard || !el) return;
   if (!card || card.bottom() < el.scrollTop + CARD_HEADER_H || card.top() > el.scrollTop + el.clientHeight) setCursorCard(null);
 }
 
@@ -106,12 +106,18 @@ export function onCursorCardChange(listener: () => void): () => void {
 }
 
 export function setCursorCard(path: string | null): void {
-  const changed = cursorCard !== path;
-  cursorCard = path;
+  const changed = flow.cursorCard !== path;
+  flow.cursorCard = path;
   if (changed) for (const listener of [...cursorCardListeners]) listener();
   if (!inStream()) return;
   workspace.currentPath = streamFile();
-  workspace.currentHeadUri = cards.get(workspace.currentPath ?? '')?.surface()?.headUri ?? null;
+  const surface = cards.get(workspace.currentPath ?? '')?.surface() ?? null;
+  workspace.currentHeadUri = surface?.headUri ?? null;
+  // The top bar shows this card's position, also when its editor has not had the keyboard (vim settling the cursor).
+  if (changed && path) {
+    const pos = editorOf(surface)?.getPosition();
+    workspace.cursor = pos ? { line: pos.lineNumber, column: pos.column } : null;
+  }
 }
 
 export function activeSurface(): EditorSurface | null {
@@ -125,7 +131,7 @@ export function activeSurface(): EditorSurface | null {
 export function settleStreamCursor(): ICodeEditor | null {
   const el = scroller;
   if (!el) return null;
-  const current = cursorCard ? cards.get(cursorCard) : null;
+  const current = flow.cursorCard ? cards.get(flow.cursorCard) : null;
   if (current?.cursorOnScreen()) return editorOf(current.surface());
   const rect = el.getBoundingClientRect();
   // A file collapsed from the keyboard keeps the keys while it is on screen (`za` opens it again).

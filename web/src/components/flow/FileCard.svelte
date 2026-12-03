@@ -9,8 +9,8 @@
   import { attachComments, type AttachOptions, type CommentsAttachment } from '../../lib/comments';
   import { setViewed } from '../../lib/files';
   import { editors } from '../../lib/editors.svelte';
-  import { CARD_HEADER_H, registerCard, setCursorCard, type EditorSurface } from '../../lib/flow.svelte';
-  import { statusWord } from '../../lib/format';
+  import { CARD_HEADER_H, flow, inStream, registerCard, setCursorCard, type EditorSurface } from '../../lib/flow.svelte';
+  import { formatCounts, statusLetter, statusWord } from '../../lib/format';
   import { oldLineToModifiedAnchor } from '../../lib/linemap';
   import { linkBaseModel } from '../../lib/lsp';
   import { ensureBaseModel, ensureHeadModel, isDirty, languageFor, type ModelEntry } from '../../lib/models';
@@ -23,6 +23,7 @@
   import { collapseAllUnchanged } from '../../lib/unchanged';
   import { workspace } from '../../lib/workspace.svelte';
   import Icon from '../Icon.svelte';
+  import ViewedToggle from '../ViewedToggle.svelte';
 
   type ICodeEditor = monaco.editor.ICodeEditor;
 
@@ -54,6 +55,7 @@
   const viewH = $derived(Math.max(MIN_BODY_H, Math.min(contentH, scrollerH - CARD_HEADER_H)));
   const slash = $derived(entry.path.lastIndexOf('/'));
   const renamed = $derived(!!entry.oldPath && entry.oldPath !== entry.path);
+  const counts = $derived(formatCounts(entry.additions, entry.deletions));
   const dirtyHead = $derived(!!headUri && !!workspace.dirty[headUri]);
   const diskChanged = $derived(!!headUri && !!workspace.diskChanged[headUri]);
 
@@ -282,6 +284,7 @@
         ed.onDidChangeCursorPosition((e) => {
           // The cursor moved by keys or a command while it holds the keyboard: it stays on screen.
           if (ed.hasTextFocus() && e.reason !== monaco.editor.CursorChangeReason.ContentFlush) showLines(ed, e.position.lineNumber, e.position.lineNumber, 'nearest');
+          if (inStream() && flow.cursorCard === entry.path && ed === cursorEditor()) workspace.cursor = { line: e.position.lineNumber, column: e.position.column };
         }),
       );
     }
@@ -617,19 +620,18 @@
     <button class="icon-btn sm chev" onclick={toggleCollapsed} title={actionTitle('collapse-file')} aria-label={collapsed ? 'Expand file' : 'Collapse file'} aria-expanded={!collapsed}>
       <Icon name={collapsed ? 'chevron-right' : 'chevron-down'} size={14} />
     </button>
-    <span class="status s-{entry.status}" title={statusWord(entry.status)}></span>
+    <span class="status-letter st-{statusLetter(entry.status)}" title={statusWord(entry.status)}>{statusLetter(entry.status)}</span>
     <button class="path" onclick={openAlone} title={`Open on its own (${actionKeys('flow-mode')})`}>
       {#if renamed}<span class="old">{entry.oldPath} →</span>{/if}
       <span class="dir">{entry.path.slice(0, slash + 1)}</span><span class="name">{entry.path.slice(slash + 1)}</span>
     </button>
     <button class="icon-btn sm copy" onclick={() => copyText(entry.path, 'Copied path')} title={labelOf('copy-path')} aria-label={labelOf('copy-path')}><Icon name="copy" size={14} /></button>
-    {#if !entry.binary}
+    {#if !entry.binary && (counts.add || counts.del)}
       <span class="counts">
-        {#if entry.additions > 0}<span class="add-count">+{entry.additions}</span>{/if}
-        {#if entry.deletions > 0}<span class="del-count">−{entry.deletions}</span>{/if}
+        {#if counts.add}<span class="add-count">{counts.add}</span>{/if}
+        {#if counts.del}<span class="del-count">{counts.del}</span>{/if}
       </span>
     {/if}
-    {#if entry.status === 'added' || entry.status === 'untracked'}<span class="badge">new</span>{:else if entry.status === 'deleted'}<span class="badge">deleted</span>{/if}
     {#if entry.generated}<span class="badge">generated</span>{/if}
     {#if dirtyHead}<span class="badge warn" title="Unsaved changes ({formatKeys('Mod+S')} to save)">unsaved</span>{/if}
     {#if diskChanged && headUri}
@@ -644,10 +646,7 @@
     {#if entry.threadCount > 0}
       <span class="threads" title="Open comment threads"><Icon name="comment" size={14} />{entry.threadCount}</span>
     {/if}
-    <label class="viewed-toggle" title={viewedCheckboxTitle()}>
-      <input type="checkbox" checked={entry.viewed} onchange={(e) => void toggleViewed(e.currentTarget.checked)} />
-      Viewed
-    </label>
+    <ViewedToggle checked={entry.viewed} title={viewedCheckboxTitle()} onchange={(viewed) => void toggleViewed(viewed)} />
   </header>
 
   {#if !collapsed}
@@ -682,8 +681,8 @@
     z-index: var(--z-sticky);
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 0 12px 0 6px;
+    gap: 6px;
+    padding: 0 6px 0 5px;
     background: var(--bg);
     border-bottom: 1px solid var(--border);
     white-space: nowrap;
@@ -704,36 +703,8 @@
   .fold {
     color: var(--text-faint);
   }
-  .copy,
-  .fold {
-    opacity: 0;
-  }
   .copy {
     margin-left: -6px;
-  }
-  .head:hover .copy,
-  .head:hover .fold,
-  .copy:focus-visible,
-  .fold:focus-visible {
-    opacity: 1;
-  }
-  .status {
-    flex: none;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--warn);
-  }
-  .status.s-added,
-  .status.s-untracked {
-    background: var(--added);
-  }
-  .status.s-deleted {
-    background: var(--deleted);
-  }
-  .status.s-renamed,
-  .status.s-copied {
-    background: var(--renamed);
   }
   .path {
     min-width: 0;
@@ -776,32 +747,6 @@
     color: var(--accent);
     font-size: var(--fs-small);
     font-weight: 600;
-  }
-  .viewed-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 26px;
-    padding: 0 10px 0 8px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-pill);
-    color: var(--text-muted);
-    font-size: var(--fs-small);
-    cursor: pointer;
-    user-select: none;
-  }
-  .viewed-toggle:hover {
-    border-color: var(--border-strong);
-    color: var(--text);
-  }
-  .card.viewed .viewed-toggle {
-    border-color: transparent;
-    background: var(--accent-soft);
-    color: var(--accent-text);
-  }
-  .viewed-toggle input {
-    margin: 0;
-    accent-color: var(--accent);
   }
   .spacer {
     position: relative;

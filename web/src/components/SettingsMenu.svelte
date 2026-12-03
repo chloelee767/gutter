@@ -33,7 +33,7 @@
 
 <div class="wrap">
   <button class="icon-btn" class:on={open} bind:this={gear} aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)} title="View settings" aria-label="View settings">
-    <Icon name="settings" />
+    <Icon name="gear" />
   </button>
   {#if open}
     <div class="popover menu" role="menu" tabindex="-1" use:popover={() => (open = false)}>

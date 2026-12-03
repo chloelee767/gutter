@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { LspStatus } from '../../../src/shared/types';
+  import { lspLanguageLabel } from '../lib/format';
   import { fetchLspStatus, serverLanguageFor } from '../lib/lsp';
   import { languageFor } from '../lib/models';
   import { popover } from '../lib/overlay';
@@ -65,7 +66,7 @@
       {#each statuses as s (s.languageId + s.root)}
         <span class="item">
           <span class="dot {s.state}"></span>
-          <span class="name">{s.serverName}</span>
+          <span class="name" title={s.serverName}>{lspLanguageLabel(s.languageId)}</span>
           {#if s.state !== 'ready' && !compact}<span class="state">{STATE_LABEL[s.state]}</span>{/if}
         </span>
       {/each}
@@ -83,8 +84,8 @@
         <div class="server">
           <div class="line">
             <span class="dot {s.state}"></span>
-            <strong>{s.serverName}</strong>
-            <span class="faint">{s.languageId}</span>
+            <strong class="server-name" title={s.serverName}>{s.serverName}</strong>
+            <span class="faint">{lspLanguageLabel(s.languageId)}</span>
             <span class="badge state-badge {BADGE[s.state]}">{STATE_LABEL[s.state]}</span>
           </div>
           {#if s.message}<div class="message">{s.message}</div>{/if}
@@ -101,7 +102,7 @@
     position: relative;
   }
   .pill {
-    gap: 10px;
+    gap: 8px;
     color: var(--text);
   }
   .pill.compact {
@@ -145,7 +146,9 @@
   .menu {
     right: 0;
     top: calc(100% + 6px);
-    width: 340px;
+    width: min(340px, calc(100vw - 16px));
+    /* The top bar keeps its items on one line; the popover's text wraps. */
+    white-space: normal;
   }
   .server {
     padding: 8px;
@@ -159,6 +162,12 @@
     align-items: center;
     gap: 7px;
   }
+  .server-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .state-badge {
     margin-left: auto;
   }
@@ -171,9 +180,7 @@
   .root {
     margin-top: 4px;
     font-size: var(--fs-xs);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
   .small {
     font-size: var(--fs-xs);

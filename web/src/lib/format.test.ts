@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatRevs, revsLabel } from './format';
+import { formatCounts, formatRevs, lspLanguageLabel, revsLabel } from './format';
 
 describe('formatRevs', () => {
   it('local changes: base then working tree, like the review header', () => {
@@ -33,5 +33,24 @@ describe('formatRevs', () => {
   it('PR summary and files review: one label', () => {
     expect(formatRevs({ target: { kind: 'pr', owner: 'o', repo: 'r', number: 12 } })).toEqual({ base: null, head: 'o/r#12' });
     expect(formatRevs({ target: { kind: 'files' } })).toEqual({ base: null, head: 'files' });
+  });
+});
+
+describe('formatCounts', () => {
+  it('hides a zero count', () => {
+    expect(formatCounts(3, 0)).toEqual({ add: '+3', del: null });
+    expect(formatCounts(0, 2)).toEqual({ add: null, del: '−2' });
+  });
+
+  it('hides both when nothing changed', () => {
+    expect(formatCounts(0, 0)).toEqual({ add: null, del: null });
+  });
+});
+
+describe('lspLanguageLabel', () => {
+  it('shortens long language ids and keeps the rest', () => {
+    expect(lspLanguageLabel('typescript')).toBe('ts');
+    expect(lspLanguageLabel('go')).toBe('go');
+    expect(lspLanguageLabel('zig')).toBe('zig');
   });
 });

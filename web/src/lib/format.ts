@@ -56,3 +56,15 @@ export function statusLetter(status: FileStatus): string {
 export function statusWord(status: FileStatus): string {
   return status === 'untracked' ? 'untracked (new)' : status;
 }
+
+/** +/- line counts as shown in the file list and the headers; a zero count is not shown. */
+export function formatCounts(additions: number, deletions: number): { add: string | null; del: string | null } {
+  return { add: additions > 0 ? `+${additions}` : null, del: deletions > 0 ? `−${deletions}` : null };
+}
+
+const SHORT_LANGUAGES: Record<string, string> = { typescript: 'ts', javascript: 'js', python: 'py', rust: 'rs' };
+
+/** A language server's language as the header pill names it. */
+export function lspLanguageLabel(languageId: string): string {
+  return SHORT_LANGUAGES[languageId] ?? languageId;
+}

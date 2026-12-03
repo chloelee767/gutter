@@ -1,11 +1,10 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { back, copyText, forward, showStream } from '../lib/actions';
-  import { streamAvailable } from '../lib/flow.svelte';
+  import { back, copyText, forward } from '../lib/actions';
   import { editors } from '../lib/editors.svelte';
   import { hasDiff } from '../lib/features';
   import { findEntry, setViewed } from '../lib/files';
-  import { statusLetter, statusWord } from '../lib/format';
+  import { formatCounts, statusLetter, statusWord } from '../lib/format';
   import { formatPathLabel, labelPath } from '../lib/paths';
   import { isMarkdownPath } from '../lib/rendered';
   import { settings } from '../lib/settings.svelte';
@@ -16,6 +15,7 @@
   import Icon from './Icon.svelte';
   import Overview from './Overview.svelte';
   import RenderedDoc from './RenderedDoc.svelte';
+  import ViewedToggle from './ViewedToggle.svelte';
 
   let { onready }: { onready: () => void } = $props();
 
@@ -68,35 +68,38 @@
 <section class="main">
   {#if view.kind !== 'empty'}
     <div class="header">
-      {#if streamAvailable()}
-        <button class="all-files" onclick={showStream} title={actionTitle('flow-mode')}><Icon name="back" size={14} />All files</button>
-      {/if}
       <div class="nav">
         <button class="icon-btn" onclick={back} disabled={!workspace.canBack} title={actionTitle('back')} aria-label={labelOf('back')}><Icon name="back" /></button>
         <button class="icon-btn" onclick={forward} disabled={!workspace.canForward} title={actionTitle('forward')} aria-label={labelOf('forward')}><Icon name="forward" /></button>
       </div>
 
       {#if entry}
-        <span class="status st-{statusLetter(entry.status)}" title={statusWord(entry.status)}>{statusLetter(entry.status)}</span>
-        <button class="path" title="Copy path" onclick={() => copyText(entry.path, 'Copied path')}>
+        <span class="status-letter st-{statusLetter(entry.status)}" title={statusWord(entry.status)}>{statusLetter(entry.status)}</span>
+        <span class="path">
           {#if entry.oldPath && entry.oldPath !== entry.path}<span class="faint old">{entry.oldPath} →</span>{/if}
           <span class="dir">{dirName(entry.path)}</span><span class="base">{baseName(entry.path)}</span>
-        </button>
-        {#if !entry.binary}
-          <span class="counts"><span class="add-count">+{entry.additions}</span> <span class="del-count">−{entry.deletions}</span></span>
+        </span>
+        <button class="icon-btn sm copy" onclick={() => copyText(entry.path, 'Copied path')} title={labelOf('copy-path')} aria-label={labelOf('copy-path')}><Icon name="copy" size={14} /></button>
+        {@const counts = formatCounts(entry.additions, entry.deletions)}
+        {#if !entry.binary && (counts.add || counts.del)}
+          <span class="counts">
+            {#if counts.add}<span class="add-count">{counts.add}</span>{/if}
+            {#if counts.del}<span class="del-count">{counts.del}</span>{/if}
+          </span>
         {/if}
         {#if modeNote}<span class="badge">{modeNote}</span>{/if}
         {#if entry.generated}<span class="badge">generated</span>{/if}
         {#if dirty}<span class="badge warn" title="Unsaved changes ({formatKeys('Mod+S')} to save)">unsaved</span>{/if}
       {:else if opened && fsLabel}
         <Icon name="file" size={14} class="faint" />
-        <button class="path" title={`${opened.absPath} (click to copy)`} onclick={() => copyText(opened.absPath, 'Copied path')}>
+        <span class="path" title={opened.absPath}>
           {#if fsLabel.prefix}<span class="prefix">{fsLabel.prefix}/</span>{/if}<span class="dir">{dirName(fsLabel.rest)}</span><span class="base">{baseName(fsLabel.rest)}</span>
-        </button>
+        </span>
+        <button class="icon-btn sm copy" onclick={() => copyText(opened.absPath, 'Copied path')} title={labelOf('copy-path')} aria-label={labelOf('copy-path')}><Icon name="copy" size={14} /></button>
         {#if !opened.relPath}<span class="badge">outside the review</span>{:else if diffReview}<span class="badge">not in diff</span>{/if}
         {#if dirty}<span class="badge warn" title="Unsaved changes ({formatKeys('Mod+S')} to save)">unsaved</span>{/if}
       {:else if view.kind === 'loading' || view.kind === 'error'}
-        <span class="path static">{view.loc.kind === 'review-file' ? view.loc.path : formatPathLabel(labelPath(view.loc.absPath, { headRoot: app.review?.headRoot }))}</span>
+        <span class="path">{view.loc.kind === 'review-file' ? view.loc.path : formatPathLabel(labelPath(view.loc.absPath, { headRoot: app.review?.headRoot }))}</span>
       {/if}
       {#if readOnly && (view.kind === 'diff' || view.kind === 'single')}<span class="badge outline" title="Edits are disabled for this file">read-only</span>{/if}
       {#if markdownToggle}
@@ -113,10 +116,7 @@
         <button class="icon-btn" onclick={() => editors.collapseUnchanged('all')} title={actionTitle('collapse-unchanged')} aria-label={labelOf('collapse-unchanged')}><Icon name="fold" /></button>
       {/if}
       {#if entry}
-        <label class="viewed" title={viewedCheckboxTitle()}>
-          <input type="checkbox" checked={entry.viewed} onchange={(e) => setViewed(entry, (e.currentTarget as HTMLInputElement).checked)} />
-          Viewed
-        </label>
+        <ViewedToggle checked={entry.viewed} title={viewedCheckboxTitle()} onchange={(viewed) => void setViewed(entry, viewed)} />
       {/if}
       <div class="nav">
         <button class="icon-btn" onclick={() => runAction('prev-file')} title={actionTitle('prev-file')} aria-label={labelOf('prev-file')}><Icon name="up" /></button>
@@ -202,9 +202,9 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: 7px;
-    height: 34px;
-    padding: 0 6px;
+    gap: 6px;
+    height: var(--header-h);
+    padding: 0 4px;
     border-bottom: 1px solid var(--border);
     background: var(--bg);
     min-width: 0;
@@ -214,43 +214,17 @@
     display: flex;
     gap: 0;
   }
-  .all-files {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    height: 24px;
-    padding: 0 9px 0 5px;
-    border: 0;
-    border-radius: var(--radius-pill);
-    background: var(--accent-soft);
-    color: var(--accent-text);
-    font-size: var(--fs-small);
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .all-files:hover {
-    filter: brightness(0.95);
-  }
-  .status {
-    font-family: var(--font-mono);
-    font-weight: 700;
-    font-size: var(--fs-xs);
-  }
   .path {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    padding: 2px 4px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
+    padding: 0 2px;
     font-family: var(--font-mono);
     font-size: var(--fs-code);
-    cursor: pointer;
-    direction: ltr;
   }
-  .path:hover:not(.static) {
-    background: var(--bg-hover);
+  .copy {
+    margin-left: -6px;
+    color: var(--text-faint);
   }
   .path .dir,
   .path .prefix {
@@ -270,25 +244,6 @@
   }
   .small {
     font-size: var(--fs-xs);
-  }
-  .viewed {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 0 8px;
-    height: 24px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    font-size: var(--fs-small);
-    cursor: pointer;
-    user-select: none;
-  }
-  .viewed:hover {
-    background: var(--bg-hover);
-  }
-  .viewed input {
-    margin: 0;
-    accent-color: var(--accent);
   }
   .editors {
     position: relative;

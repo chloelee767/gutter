@@ -625,7 +625,15 @@ kbd.sm {
   color: var(--text-faint);
 }
 
-/* File status colors */
+/* File status letter (A/M/D/R/U), the same in the file list, headers and the palette */
+.status-letter {
+  flex: none;
+  width: 12px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-align: center;
+}
 .st-A,
 .st-U {
   color: var(--added);

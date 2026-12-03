@@ -319,7 +319,7 @@
             {@const base = baseOf(item.path)}
             {@const dir = dirOf(item.path)}
             <span class="lead">
-              {#if item.entry}<span class="st st-{statusLetter(item.entry.status)}">{statusLetter(item.entry.status)}</span>{:else}<span class="st faint">·</span>{/if}
+              {#if item.entry}<span class="status-letter st-{statusLetter(item.entry.status)}">{statusLetter(item.entry.status)}</span>{:else}<span class="status-letter faint">·</span>{/if}
             </span>
             <span class="primary">{#each highlightSegments(base, item.positions, item.path.length - base.length) as s, si (si)}{#if s.hit}<mark>{s.text}</mark>{:else}{s.text}{/if}{/each}</span>
             <span class="secondary">{#each highlightSegments(dir, item.positions) as s, si (si)}{#if s.hit}<mark>{s.text}</mark>{:else}{s.text}{/if}{/each}</span>
@@ -418,11 +418,6 @@
     display: inline-flex;
     justify-content: center;
     color: var(--text-muted);
-  }
-  .st {
-    font-family: var(--font-mono);
-    font-size: var(--fs-xs);
-    font-weight: 700;
   }
   .primary {
     flex: none;

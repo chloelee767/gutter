@@ -34,6 +34,8 @@
   const openThreads = $derived(openThreadCount(review));
   const dirtyCount = $derived(Object.keys(workspace.dirty).length);
   const editorView = $derived(workspace.view.kind === 'diff' || workspace.view.kind === 'single');
+  // The stream shows the position of the card holding the cursor; one file shows its editor's.
+  const cursorShown = $derived(mode === 'stream' ? flow.cursorCard !== null : editorView);
 
   let dragging = $state(false);
 
@@ -101,11 +103,11 @@
 
     <span class="grow"></span>
 
-    {#if mode === 'focus' && settings.vimKeys && editorView}
+    {#if settings.vimKeys && (mode === 'stream' || editorView)}
       <span class="vim {vim.mode}">{MODE_LABELS[vim.mode]}</span>
     {/if}
     {#if vim.pending}<span class="mono faint">{vim.pending}</span>{/if}
-    {#if mode === 'focus' && editorView && workspace.cursor}
+    {#if cursorShown && workspace.cursor}
       <span class="faint cursor mono">{workspace.cursor.line}:{workspace.cursor.column}</span>
     {/if}
     {#if dirtyCount > 0}<span class="badge warn" title={`Unsaved changes (${formatKeys('Mod+S')} to save)`}>{dirtyCount} unsaved</span>{/if}
@@ -172,9 +174,9 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: 10px;
-    height: 46px;
-    padding: 0 14px 0 10px;
+    gap: 8px;
+    height: var(--topbar-h);
+    padding: 0 8px;
     white-space: nowrap;
     min-width: 0;
   }
@@ -303,7 +305,7 @@
     pointer-events: none;
   }
   .layer.focus {
-    padding: 4px 14px 14px 6px;
+    padding: 0 8px 8px;
   }
   .focus-card {
     height: 100%;
@@ -319,7 +321,7 @@
     display: flex;
     flex-direction: column;
     width: 360px;
-    margin: 4px 14px 14px 0;
+    margin: 0 8px 8px 0;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     background: var(--bg);

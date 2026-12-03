@@ -3,12 +3,11 @@
   import { renderMarkdown } from '../../lib/comments/markdown';
   import { reviewTree } from '../../lib/files';
   import { editors } from '../../lib/editors.svelte';
-  import { cardFor, dropCursorCardIfOffScreen, flow, inStream, setStreamScroller, settleStreamCursor, streamFile } from '../../lib/flow.svelte';
+  import { CARD_HEADER_H, cardFor, dropCursorCardIfOffScreen, flow, inStream, setStreamScroller, settleStreamCursor, streamFile } from '../../lib/flow.svelte';
   import { vim } from '../../lib/vim/mode.svelte';
   import { settings } from '../../lib/settings.svelte';
   import { app } from '../../lib/state.svelte';
   import { workspace } from '../../lib/workspace.svelte';
-  import Revs from '../Revs.svelte';
   import FileCard from './FileCard.svelte';
 
   const INLINE_BREAKPOINT = 1000;
@@ -21,15 +20,6 @@
   const order = $derived(reviewTree(review).order);
   const inline = $derived(settings.diffMode === 'inline' || scrollerW < INLINE_BREAKPOINT);
   const body = $derived(review.pr?.body?.trim() ? renderMarkdown(review.pr.body) : null);
-  const totals = $derived.by(() => {
-    let add = 0;
-    let del = 0;
-    for (const f of review.files) {
-      add += Math.max(0, f.additions);
-      del += Math.max(0, f.deletions);
-    }
-    return { add, del };
-  });
 
   let spyFrame = 0;
 
@@ -37,7 +27,7 @@
   function spy(): void {
     spyFrame = 0;
     if (!el || !inStream()) return;
-    const line = el.scrollTop + 56;
+    const line = el.scrollTop + CARD_HEADER_H + 16;
     let current: string | null = order[0]?.path ?? null;
     for (const entry of order) {
       const card = cardFor(entry.path);
@@ -85,16 +75,12 @@
       {:else}
         <h1>{review.title}</h1>
       {/if}
-      <div class="meta">
-        {#if review.pr}
+      {#if review.pr}
+        <div class="meta">
           <span>{review.pr.author}</span>
           <span class="mono">{review.pr.baseRef} → {review.pr.headRef}</span>
-        {:else}
-          <Revs {review} />
-        {/if}
-        <span>{order.length} {order.length === 1 ? 'file' : 'files'}</span>
-        <span class="counts"><span class="add-count">+{totals.add}</span> <span class="del-count">−{totals.del}</span></span>
-      </div>
+        </div>
+      {/if}
       {#each review.warnings as warning, i (i)}
         <div class="banner warn warning">{warning}</div>
       {/each}
@@ -132,12 +118,12 @@
   .column {
     display: flex;
     flex-direction: column;
-    gap: 14px;
-    padding: 4px 18px 40vh 6px;
+    gap: 8px;
+    padding: 0 8px 40vh;
     min-width: 0;
   }
   .intro {
-    padding: 14px 6px 6px;
+    padding: 8px 4px 4px;
   }
   h1 {
     margin: 0;
@@ -168,7 +154,7 @@
     border-radius: var(--radius);
   }
   .desc {
-    margin-top: 12px;
+    margin-top: 8px;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     background: var(--bg);
