@@ -2,7 +2,7 @@
 // carries our entry id, so browser back/forward (incl. mouse buttons and Cmd+[) and our own Back/Forward
 // controls go through the same popstate path. Positions are captured when leaving an entry.
 import { editors, type Captured } from './editors.svelte';
-import { coalescesWithPreviousJump, NavigationHistory, throttleDelay, type JumpMark } from './history';
+import { coalescesWithPreviousJump, NavigationHistory, reselectsOpenFile, sameFile, throttleDelay, type JumpMark } from './history';
 import { BASE_SCHEME } from './models';
 import { monaco } from './monaco';
 import { isPlainRelPath } from './paths';
@@ -183,20 +183,12 @@ export async function jump(move: () => void | Promise<void>): Promise<void> {
   commitJump();
 }
 
-function sameFile(a: Location, b: Location): boolean {
-  if (a.kind === 'review-file' && b.kind === 'review-file') return a.path === b.path && (a.side ?? 'new') === (b.side ?? 'new');
-  return a.kind === 'file' && b.kind === 'file' && a.absPath === b.absPath;
-}
-
 /** Resolves when the editor shows `loc` (or a newer navigation superseded it). */
 export function navigate(loc: Location): Promise<void> {
+  const leavingStream = inStream();
   const hadKeyboard = leaveStream();
   const show = () => (hadKeyboard ? keepKeyboard(editors.show(loc)) : editors.show(loc));
-  const current = history.current;
-  if (current && !loc.line && !(loc.kind === 'review-file' && loc.threadId) && sameFile(current.value.loc, loc)) {
-    // Re-selecting the open file (tree click, palette) is not a jump: no new history entry.
-    return show();
-  }
+  if (reselectsOpenFile(history.current?.value.loc ?? null, loc, leavingStream)) return show();
   rememberCurrent();
   shownWithoutEntry = !pushEntry({ loc }, 'push');
   syncFlags();

@@ -1,5 +1,6 @@
 // Navigation history (pure): a list of entries with a cursor, like a browser's session history.
 // Entry ids are stored in window.history.state so popstate can be mapped back to an entry.
+import type { Location } from './state.svelte';
 
 export interface HistoryEntry<T> {
   id: number;
@@ -107,4 +108,18 @@ export function coalescesWithPreviousJump(previous: JumpMark | null, now: JumpMa
 /** Trailing-edge throttle: how long to wait before the next write so writes stay `interval` ms apart. */
 export function throttleDelay(lastWriteAt: number, now: number, interval: number): number {
   return Math.max(0, lastWriteAt + interval - now);
+}
+
+export function sameFile(a: Location, b: Location): boolean {
+  if (a.kind === 'review-file' && b.kind === 'review-file') return a.path === b.path && (a.side ?? 'new') === (b.side ?? 'new');
+  return a.kind === 'file' && b.kind === 'file' && a.absPath === b.absPath;
+}
+
+/**
+ * Re-selecting the open file (tree click, palette) is not a jump: no new history entry. Leaving the all-files view
+ * always is: its entry is kept for Back, so the one-file view needs its own.
+ */
+export function reselectsOpenFile(current: Location | null, loc: Location, leavingStream: boolean): boolean {
+  if (!current || leavingStream || loc.line || (loc.kind === 'review-file' && loc.threadId)) return false;
+  return sameFile(current, loc);
 }
