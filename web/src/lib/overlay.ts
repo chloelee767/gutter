@@ -1,16 +1,26 @@
-// Focus and close rules shared by the overlays (palette, help, locations picker, conflict dialog) and popovers
-// (settings, language servers): a close that does not navigate gives focus back to where it was.
+// Focus and close rules shared by the overlays (palette, help, locations picker, conflict dialog, comments drawer) and
+// popovers (settings, language servers): a close that does not navigate gives focus back to where it was.
+
+/** Where focus goes when an overlay has no origin to return to: the code, but only if a landing from the page takes it. */
+export interface CodeFallback {
+  focusCode(): void;
+  pageTakesKeyboard(): boolean;
+}
 
 /**
- * Remembers the focused element on open; `restore()` refocuses it, else runs `fallback`: the element is gone or can
- * no longer take focus (hidden, or inert like the view the command just left).
+ * Remembers the focused element on open; `restore()` refocuses it. Opened from the page (nothing focused), or when the
+ * element is gone or can no longer take focus (hidden, or inert like the view the command just left), focus goes to
+ * the code only where the page rule says so: in the all-files view with vim keys off the page keeps the keyboard, or
+ * the view's plain keys (`J`, `m`) would be typed into an editable file.
  */
-export function trackOverlayFocus(fallback: () => void): { restore(): void } {
+export function trackOverlayFocus(fallback?: CodeFallback): { element: HTMLElement | null; restore(): void } {
   const origin = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
   return {
+    element: origin,
     restore() {
       origin?.focus({ preventScroll: true });
-      if (!origin || document.activeElement !== origin) fallback();
+      if (origin && document.activeElement === origin) return;
+      if (fallback?.pageTakesKeyboard()) fallback.focusCode();
     },
   };
 }
@@ -43,7 +53,7 @@ export function closeOnBackdrop(node: HTMLElement, close: () => void) {
  */
 export function popover(node: HTMLElement, close: () => void) {
   const parent = node.parentElement ?? node;
-  const focus = trackOverlayFocus(() => {});
+  const focus = trackOverlayFocus();
   let open = true;
   const closeOnce = (opts: { restore: boolean }) => {
     if (!open) return;

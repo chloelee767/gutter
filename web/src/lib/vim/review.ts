@@ -1,15 +1,19 @@
 // Review-level vim commands: changes across files (`]c [c`), files (`]f [f ]u [u`), viewed state (`m M`),
-// comment threads in the file (`]t [t`), commenting (`gcc`, VISUAL `gc`) and pane focus (`Ctrl-w`).
-import { adjacentFileTarget, focusEditorlessView, focusFileTree, markViewedTarget } from '../actions';
+// comment threads in the file (`]t [t`), commenting (`gcc`, VISUAL `gc`) and pane focus (`Ctrl-w`). The change, file
+// and viewed steps are also what every other trigger runs (F7, Alt+J/K/V, header arrows, palette, all-files keys).
+import { adjacentFileTarget, focusEditorlessView, focusFileTree, markViewedTarget, toggleViewedTarget } from '../actions';
+import { action, actionKeysText } from '../actiontable';
 import { editors } from '../editors.svelte';
 import { hasDiff, NO_DIFF_NOTICE } from '../features';
 import { reviewTree } from '../files';
-import { activateCard, inStream } from '../flow.svelte';
+import { activateCard, cardFor, inStream, scrollToFile, setCursorCard, streamFile } from '../flow.svelte';
 import { jump, navigate } from '../navigation';
 import { IS_MAC } from '../keys';
+import { settings } from '../settings.svelte';
 import { app, notify, type Location } from '../state.svelte';
 import { collapseVisual, forgetWantedColumn, moveVisualToLine, visualEditor } from './commands';
 import { hunkFileOrder, StepTimeout, walkHunks, type Hunk } from './hunks';
+import { landingTakesKeyboard, originOf, serialQueue } from './landing';
 import { userInputCount, vim, type VimMode } from './mode.svelte';
 import { stepStops } from './stops';
 import { revealColumn } from './view';
@@ -25,10 +29,10 @@ let hunkWalkInFlight = false;
 /** `]c` / `[c` pressed while a walk is in flight, signed by direction; walked once it lands. */
 let queuedHunkSteps = 0;
 /**
- * The `]f` / `]u` / `m` landing in progress. Commands run without waiting for each other, so a fast `]f]c` would
- * otherwise walk from line 1 of the new file and be overtaken by the landing on its first hunk.
+ * File steps (`]f`, Alt+J, `m`, ...) and hunk walks (`]c`, F7) run one after another: each starts from where the
+ * previous one landed, so a fast `]f]c` is not overtaken by the landing on the first hunk.
  */
-let landing: Promise<void> = Promise.resolve();
+const landings = serialQueue();
 let lastThread: { model: string; threadId: string } | null = null;
 
 function inTime<T>(promise: Promise<T>): Promise<T> {
@@ -49,13 +53,19 @@ interface LandingGuard {
   navigate(loc: Location): Promise<boolean>;
 }
 
+/** Whether the landing of a step triggered now takes the keyboard; decided once, at the trigger. */
+function takesKeyboard(): boolean {
+  const origin = originOf(document.activeElement, { stream: inStream() });
+  return landingTakesKeyboard({ stream: inStream(), vimKeys: settings.vimKeys, origin });
+}
+
 /** Shows a review file for a landing: its card in the stream, else through navigation. */
-function showFile(loc: Location): Promise<void> {
-  if (inStream() && loc.kind === 'review-file') return activateCard(loc.path).then(() => {});
+function showFile(loc: Location, focus: boolean): Promise<void> {
+  if (inStream() && loc.kind === 'review-file') return activateCard(loc.path, { focus }).then(() => {});
   return navigate(loc);
 }
 
-function landingGuard(): LandingGuard {
+function landingGuard(focus: boolean): LandingGuard {
   const inputs = userInputCount();
   let mode: VimMode = vim.mode;
   let navigations = editors.navigationCount();
@@ -64,7 +74,7 @@ function landingGuard(): LandingGuard {
     yielded,
     userActed: () => userInputCount() !== inputs || vim.mode !== mode,
     async navigate(loc) {
-      const shown = showFile(loc);
+      const shown = showFile(loc, focus);
       navigations = editors.navigationCount();
       await inTime(shown);
       mode = vim.mode;
@@ -74,8 +84,10 @@ function landingGuard(): LandingGuard {
 }
 
 /** Lands on a hunk in the shown file; in VISUAL (same editor) the selection is extended to it, like a motion. */
-function landOnHunk(hunk: Hunk): void {
-  editors.revealHunk(hunk);
+function landOnHunk(hunk: Hunk, focus: boolean): void {
+  // Without the keyboard no focus event pins the card: the scroll-spy would otherwise make another card the keys' file.
+  if (inStream()) setCursorCard(streamFile());
+  editors.revealHunk(hunk, { focus });
   forgetWantedColumn();
   const editor = editors.activeEditor();
   const model = editor?.getModel();
@@ -100,17 +112,21 @@ export async function jumpHunk(direction: 1 | -1, count: number): Promise<void> 
   }
   hunkWalkInFlight = true;
   queuedHunkSteps = 0;
-  try {
-    let steps = direction * count;
-    while (steps !== 0) {
-      const landed = await walkOnce(steps > 0 ? 1 : -1, Math.abs(steps));
-      steps = landed ? queuedHunkSteps : 0;
+  const focus = takesKeyboard();
+  // In line with file steps: F7 then a quick `J` steps from where the walk landed.
+  return landings.run(async () => {
+    try {
+      let steps = direction * count;
+      while (steps !== 0) {
+        const landed = await walkOnce(steps > 0 ? 1 : -1, Math.abs(steps), focus);
+        steps = landed ? queuedHunkSteps : 0;
+        queuedHunkSteps = 0;
+      }
+    } finally {
+      hunkWalkInFlight = false;
       queuedHunkSteps = 0;
     }
-  } finally {
-    hunkWalkInFlight = false;
-    queuedHunkSteps = 0;
-  }
+  });
 }
 
 /**
@@ -118,15 +134,15 @@ export async function jumpHunk(direction: 1 | -1, count: number): Promise<void> 
  * gives up with a toast, back in the origin file unless the user moved on. true = landed with more hunks ahead
  * (queued presses continue).
  */
-async function walkOnce(direction: 1 | -1, count: number): Promise<boolean> {
+async function walkOnce(direction: 1 | -1, count: number, focus: boolean): Promise<boolean> {
   let guard: LandingGuard | null = null;
   try {
-    await inTime(landing);
-    const walkGuard = (guard = landingGuard());
-    const view = await inTime(editors.hunkView({ waitForDiff: true }));
+    const walkGuard = (guard = landingGuard(focus));
+    const view = (await inTime(editors.hunkView({ waitForDiff: true }))) ?? streamFileWithoutCode();
     if (walkGuard.yielded()) return false;
     if (!view) {
-      notify('Not a diff -- ]f opens the next review file');
+      const keys = actionKeysText(action('next-file'), { vimKeys: settings.vimKeys, stream: inStream() });
+      notify(`Not a diff -- next file: ${keys}`);
       return false;
     }
     const origin: Location = editors.capture()?.loc ?? reviewFile(view.path);
@@ -156,14 +172,14 @@ async function walkOnce(direction: 1 | -1, count: number): Promise<boolean> {
       case 'timed-out':
         notify(STALLED);
         // Not left in a pass-through file at its top: back to where the walk started (this also cancels the load).
-        if (outcome.leftOrigin) void showFile(origin);
+        if (outcome.leftOrigin) void showFile(origin, focus);
         return false;
       case 'none':
         notify(endMessage);
         return false;
       case 'land':
         if (walkGuard.userActed()) return false;
-        landOnHunk(outcome.hunk);
+        landOnHunk(outcome.hunk, focus);
         if (outcome.end) notify(endMessage);
         return !outcome.end;
     }
@@ -175,38 +191,80 @@ async function walkOnce(direction: 1 | -1, count: number): Promise<boolean> {
   }
 }
 
-/** `]f`-style landing: a file not shown before in this page load opens at its first hunk; revisits restore the view. */
-async function openAtFirstHunk(path: string): Promise<void> {
-  const guard = landingGuard();
+/** In the all-files view, the file on screen without code (collapsed, binary, not loaded yet): walked from its top. */
+function streamFileWithoutCode(): { path: string; hunks: Hunk[]; cursorLine: number } | null {
+  const path = inStream() ? streamFile() : null;
+  return path ? { path, hunks: [], cursorLine: 0 } : null;
+}
+
+/**
+ * The landing of every next / previous file trigger: a file not shown before in this page load opens at its first
+ * hunk; revisits restore the view. Without the keyboard, a collapsed card in the all-files view stays collapsed.
+ */
+async function openAtFirstHunk(path: string, focus: boolean): Promise<void> {
+  if (!focus && inStream() && cardFor(path)?.collapsed()) {
+    scrollToFile(path);
+    return;
+  }
+  const guard = landingGuard(focus);
   const remembered = editors.hasRememberedView(path);
+  let landed = false;
   try {
     if (!(await guard.navigate(reviewFile(path))) || remembered) return;
     const view = await inTime(editors.hunkView({ waitForDiff: true }));
     if (guard.yielded() || guard.userActed()) return;
-    if (view?.path === path && view.hunks.length > 0) landOnHunk(view.hunks[0]);
+    if (view?.path === path && view.hunks.length > 0) {
+      landOnHunk(view.hunks[0], focus);
+      landed = true;
+    }
   } catch (err) {
     if (!(err instanceof StepTimeout)) throw err; // the file stays as shown, without a landing
+  } finally {
+    if (!landed && inStream() && !guard.yielded() && !guard.userActed()) showCardWithoutLanding(path, focus);
   }
 }
 
-function asLanding(run: () => Promise<void>): Promise<void> {
-  const done = run();
-  landing = done.catch(() => {});
-  return done;
+/**
+ * All-files view, a step that put the cursor on no hunk: a card without an editor (binary, too large, an error) still
+ * becomes the keys' file, and a card that did not take the keyboard is still brought on screen, its cursor line marked.
+ */
+function showCardWithoutLanding(path: string, focus: boolean): void {
+  if (streamFile() !== path) {
+    // An editor left with the keyboard would make its own card the keys' file again.
+    if (editors.hasEditorFocus() && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    scrollToFile(path);
+    return;
+  }
+  if (focus) return;
+  scrollToFile(path);
+  setCursorCard(path);
+  const editor = editors.activeEditor();
+  if (editor) editors.markCursorLine(editor);
+}
+
+/** A file step: the keyboard is decided at the trigger; the target once the previous step landed. */
+function fileStep(target: () => Promise<string | null> | string | null): Promise<void> {
+  const focus = takesKeyboard();
+  return landings.run(async () => {
+    const path = await target();
+    if (path) await openAtFirstHunk(path, focus);
+  });
 }
 
 export function stepFile(direction: 1 | -1, count: number, opts: { unviewedOnly?: boolean } = {}): Promise<void> {
-  return asLanding(async () => {
-    const target = adjacentFileTarget(direction, count, opts);
-    if (target) await openAtFirstHunk(target);
-  });
+  // A held key repeats faster than files land: one step waits behind the running one, the rest are dropped.
+  if (landings.waiting() > 0) return Promise.resolve();
+  return fileStep(() => adjacentFileTarget(direction, count, opts));
 }
 
+/** `m`: never un-views. */
 export function markViewedAndAdvance(): Promise<void> {
-  return asLanding(async () => {
-    const next = await markViewedTarget();
-    if (next) await openAtFirstHunk(next);
-  });
+  return fileStep(markViewedTarget);
+}
+
+/** `v` / Alt+V: unmarks a viewed file in place; marking moves on. */
+export function toggleViewedAndAdvance(): Promise<void> {
+  return fileStep(toggleViewedTarget);
 }
 
 /** Thread stops of the other side exist: say where they are instead of "no more comments". */

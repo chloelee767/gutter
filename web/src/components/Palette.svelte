@@ -4,6 +4,8 @@
   import { saveWithFeedback } from '../lib/actions';
   import { PALETTE_PREFIX } from '../lib/actiontable';
   import { commands, labelOf, runAction, type PaletteCommand } from '../lib/commands';
+  import { inStream } from '../lib/flow.svelte';
+  import { landingTakesKeyboard } from '../lib/vim/landing';
   import { editors } from '../lib/editors.svelte';
   import { hasDiff } from '../lib/features';
   import { ensureAllFiles } from '../lib/files';
@@ -14,7 +16,8 @@
   import { monaco } from '../lib/monaco';
   import { goToLocation } from '../lib/locations.svelte';
   import { jump, navigate, navigateToUri } from '../lib/navigation';
-  import { closeOnBackdrop, trackOverlayFocus } from '../lib/overlay';
+  import { closeOnBackdrop } from '../lib/overlay';
+  import { trackOverlayFocusOrCode } from '../lib/overlayfocus';
   import { formatPathLabel, labelPath } from '../lib/paths';
   import { paletteFileCandidates } from '../lib/tree';
   import { settings } from '../lib/settings.svelte';
@@ -35,8 +38,10 @@
 
   const MAX_ITEMS = 100;
 
+  /** Opened from the page: the keyboard goes into the code only where a landing from the page would take it. */
+  const pageTakesKeyboard = () => landingTakesKeyboard({ stream: inStream(), vimKeys: settings.vimKeys, origin: 'page' });
   // Before the input takes focus: where Esc and a backdrop click send focus back to.
-  const origin = trackOverlayFocus(() => editors.focus());
+  const origin = trackOverlayFocusOrCode();
 
   let query = $state(workspace.paletteInitial);
   let selected = $state(0);
@@ -180,8 +185,12 @@
         else navigate({ kind: 'file', absPath: `${review.headRoot.replace(/\/$/, '')}/${item.path}` });
         break;
       case 'command':
+        // The keyboard goes back first, so the command acts from where the palette was opened (a file step decides
+        // there whether its landing takes the keyboard) and leaves focus where it puts it.
+        if (origin.element) origin.restore();
+        else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
         runAction(item.cmd.def.id);
-        break;
+        return;
       case 'line':
         void jump(() => editors.revealLine(item.line, item.column));
         break;
@@ -200,7 +209,7 @@
         goTo(item.sym.uri, item.sym.range);
         break;
     }
-    returnFocusIfLost(item.kind === 'command' || item.kind === 'save' || item.kind === 'quit');
+    returnFocusIfLost(item.kind === 'save' || item.kind === 'quit');
   }
 
   /** Like a definition: in the file being read the cursor moves in place (the all-files view stays), else it opens. */
@@ -211,15 +220,15 @@
   }
 
   /**
-   * The palette input is gone. A jump that left focus nowhere gives it to the editor; a command that did (`:w`, a
-   * toggle) gives it back to where the palette was opened from, like Esc.
+   * The palette input is gone. A jump that left focus nowhere gives it to the editor; `:w` and `:q` give it back to
+   * where the palette was opened from, like Esc.
    */
   function returnFocusIfLost(stayed: boolean) {
     setTimeout(() => {
       const el = document.activeElement;
       if (el && el !== document.body) return;
       if (stayed) origin.restore();
-      else editors.focus();
+      else if (origin.element || pageTakesKeyboard()) editors.focus();
     }, 0);
   }
 

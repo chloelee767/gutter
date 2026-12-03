@@ -33,8 +33,8 @@ export interface CardHandle {
   bottom(): number;
   collapsed(): boolean;
   surface(): EditorSurface | null;
-  /** Expands and loads the card and gives its editor the keyboard; false when it has no editor (binary, error). */
-  activate(): Promise<boolean>;
+  /** Expands and loads the card and (with `focus`) gives its editor the keyboard; false when it has no editor (binary, error). */
+  activate(opts?: { focus?: boolean }): Promise<boolean>;
   /** The cursor is on a line that is on screen. */
   cursorOnScreen(): boolean;
   /** Puts the cursor on the line drawn at this height of the window; null when the card has no editor there. */
@@ -97,8 +97,18 @@ export function dropCursorCardIfOffScreen(): void {
   if (!card || card.bottom() < el.scrollTop + CARD_HEADER_H || card.top() > el.scrollTop + el.clientHeight) setCursorCard(null);
 }
 
+const cursorCardListeners = new Set<() => void>();
+
+/** Called when another card (or none) takes the cursor. */
+export function onCursorCardChange(listener: () => void): () => void {
+  cursorCardListeners.add(listener);
+  return () => cursorCardListeners.delete(listener);
+}
+
 export function setCursorCard(path: string | null): void {
+  const changed = cursorCard !== path;
   cursorCard = path;
+  if (changed) for (const listener of [...cursorCardListeners]) listener();
   if (!inStream()) return;
   workspace.currentPath = streamFile();
   workspace.currentHeadUri = cards.get(workspace.currentPath ?? '')?.surface()?.headUri ?? null;
@@ -152,10 +162,10 @@ export function adjacentCard(path: string, direction: 1 | -1): string | null {
 }
 
 /** Makes a file's card the one with the cursor (`]f`, `]c` across files): expanded, loaded, focused. */
-export async function activateCard(path: string): Promise<boolean> {
+export async function activateCard(path: string, opts: { focus?: boolean } = {}): Promise<boolean> {
   const card = cards.get(path);
   if (!card) return false;
-  const ok = await card.activate();
+  const ok = await card.activate(opts);
   if (ok) setCursorCard(path);
   return ok;
 }

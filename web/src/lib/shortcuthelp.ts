@@ -37,6 +37,7 @@ const GROUPS: { id: HelpGroupId; title: string; extra?: StaticRow[] }[] = [
     extra: [
       { label: 'File list: move, open (Space: preview)', keys: ['j', 'k', 'Enter', 'Space'] },
       { label: 'File list: toggle viewed', keys: ['v'], diffOnly: true },
+      { label: 'Leave the code', keys: [], streamKeys: ['Esc'], diffOnly: true },
     ],
   },
   { id: 'code', title: 'Code (LSP)' },
@@ -76,7 +77,6 @@ const VIM_MOTIONS: { title: string; items: StaticRow[] } = {
     { keys: ['<C-f>', '<C-b>'], label: 'Page down / up (macOS)' },
     { keys: ['<C-e>', '<C-y>'], label: 'Scroll one line (macOS; elsewhere these Ctrl keys keep their usual meaning)' },
     { keys: ['n', 'N'], label: 'Next / previous match' },
-    { keys: [']c', '[c'], label: 'Changes: continue into the next / previous file', diffOnly: true },
     { keys: [':wq', ':x', ':q'], label: 'Save; :q explains how to close' },
     { keys: ['j', 'k', '<C-d>', '<C-u>', 'gg', 'G'], label: 'Rendered markdown: scroll' },
     { keys: ['*', '#'], label: 'Next / previous occurrence' },

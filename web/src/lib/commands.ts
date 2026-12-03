@@ -4,12 +4,10 @@ import {
   changeFontSize,
   copyCurrentPath,
   copySelection,
+  focusStreamCode,
   forward,
   markUnviewed,
-  nextFile,
-  nextUnviewedFile,
   openPalette,
-  prevUnviewedFile,
   refresh,
   runInActiveEditor,
   saveWithFeedback,
@@ -20,7 +18,6 @@ import {
   toggleSetting,
   toggleSidebar,
   toggleVimKeys,
-  toggleViewedAndAdvance,
 } from './actions';
 import {
   ACTIONS,
@@ -38,7 +35,7 @@ import {
 } from './actiontable';
 import { editors } from './editors.svelte';
 import type { monaco } from './monaco';
-import { hasDiff } from './features';
+import { hasDiff, NO_DIFF_NOTICE } from './features';
 import { cardFor, inStream, streamFile } from './flow.svelte';
 import { goToLocations, locations } from './locations.svelte';
 import { canResolveTarget, statusForLanguage, type LocationQuery } from './lsp';
@@ -46,7 +43,7 @@ import { jump } from './navigation';
 import { hasLanguageServer } from './paths';
 import { settings } from './settings.svelte';
 import { app, notify } from './state.svelte';
-import { commentHere, jumpThread, markViewedAndAdvance } from './vim/review';
+import { commentHere, jumpHunk, jumpThread, markViewedAndAdvance, stepFile, toggleViewedAndAdvance } from './vim/review';
 import { workspace } from './workspace.svelte';
 
 function goToLocationsHere(query: LocationQuery): void {
@@ -88,20 +85,21 @@ const RUNNERS: Record<ActionId, () => void> = {
   'next-comment': () => nextThread(1),
   'prev-comment': () => nextThread(-1),
   'comments-drawer': toggleComments,
-  'next-file': () => nextFile(1),
-  'prev-file': () => nextFile(-1),
-  'next-unviewed': nextUnviewedFile,
-  'prev-unviewed': prevUnviewedFile,
+  'next-file': () => void stepFile(1, 1),
+  'prev-file': () => void stepFile(-1, 1),
+  'next-unviewed': () => void stepFile(1, 1, { unviewedOnly: true }),
+  'prev-unviewed': () => void stepFile(-1, 1, { unviewedOnly: true }),
   'toggle-viewed': () => void toggleViewedAndAdvance(),
   'mark-viewed': () => void markViewedAndAdvance(),
   'mark-unviewed': () => void markUnviewed(),
-  'next-change': () => editors.goToChange('next'),
-  'prev-change': () => editors.goToChange('previous'),
+  'next-change': () => void jumpHunk(1, 1),
+  'prev-change': () => void jumpHunk(-1, 1),
   'collapse-unchanged': () => setHideUnchanged(true),
   'expand-unchanged': () => setHideUnchanged(false),
   'collapse-unchanged-here': () => {
     if (!editors.collapseUnchanged('cursor')) notify('No unchanged lines to collapse here');
   },
+  'focus-code': focusStreamCode,
   'collapse-file': () => cardFor(streamFile())?.toggleCollapsed(),
   'flow-mode': toggleFlowMode,
   back,
@@ -186,14 +184,17 @@ export function actionAvailability(id: ActionId): Availability {
   return availability(action(id), actionContext());
 }
 
-/** Runs an action from any surface; a disabled one says why instead. */
-export function runAction(id: ActionId): void {
+/** Whether the action can run now; if not, says why. */
+export function checkAvailable(id: ActionId): boolean {
   const state = actionAvailability(id);
-  if (state.state === 'disabled') {
-    notify(state.reason);
-    return;
-  }
-  if (state.state === 'enabled') RUNNERS[id]();
+  if (state.state === 'enabled') return true;
+  notify(state.state === 'disabled' ? state.reason : NO_DIFF_NOTICE);
+  return false;
+}
+
+/** Runs an action from any surface (a key, the palette, a menu); an unavailable one says why instead. */
+export function runAction(id: ActionId): void {
+  if (checkAvailable(id)) RUNNERS[id]();
 }
 
 /**

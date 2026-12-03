@@ -5,6 +5,7 @@ import { isInReview, rankLocations } from './locationrank';
 import { findLocations, headUriOf, mapOriginToHead, type LocationQuery } from './lsp';
 import { monaco } from './monaco';
 import { jump, navigateToUri } from './navigation';
+import { trackOverlayFocusOrCode } from './overlayfocus';
 import { labelPath } from './paths';
 import { app, notify } from './state.svelte';
 
@@ -75,8 +76,12 @@ function toItems(found: monaco.languages.Location[], origin: ReturnType<typeof m
   return { items, start };
 }
 
+/** Where Esc and a backdrop click send focus back to, as for the palette. */
+let focusOrigin: ReturnType<typeof trackOverlayFocusOrCode> | null = null;
+
 function openPicker(query: LocationQuery, editor: monaco.editor.ICodeEditor, symbol: string): void {
   locations.origin = editor;
+  focusOrigin = trackOverlayFocusOrCode();
   locations.query = query;
   locations.symbol = symbol;
   locations.items = [];
@@ -151,6 +156,7 @@ export function closeLocations(opts: { refocus?: boolean } = {}): void {
   serial++;
   locations.open = false;
   locations.loading = false;
-  if (opts.refocus ?? true) locations.origin?.focus();
+  if (opts.refocus ?? true) focusOrigin?.restore();
+  focusOrigin = null;
   locations.origin = null;
 }

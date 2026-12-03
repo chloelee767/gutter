@@ -6,7 +6,7 @@ import { api, ApiRequestError } from './api';
 import { attachComments, type AttachOptions, type CommentsAttachment } from './comments';
 import { hasDiff } from './features';
 import { findEntry } from './files';
-import { activeSurface, cardFor, inStream, type EditorSurface } from './flow.svelte';
+import { activeSurface, cardFor, inStream, onCursorCardChange, type EditorSurface } from './flow.svelte';
 import { linkBaseModel, lspDidClose, lspDidSave, scheduleDidChange } from './lsp';
 import { oldLineToModifiedAnchor } from './linemap';
 import { isMarkdownPath, type RenderedDocHandle } from './rendered';
@@ -155,6 +155,7 @@ class EditorController {
   private resizeObserver: ResizeObserver | null = null;
   private hostWidth = 0;
   private renderedDoc: RenderedDocHandle | null = null;
+  private cursorMark: { decorations: monaco.editor.IEditorDecorationsCollection; dispose: (() => void)[] } | null = null;
   private renderedScroll = new Map<string, number>(); // view-state key -> scrollTop of the rendered view
   /** Text the rendered view shows: the head model's, kept in sync (disk reloads replace the model content). */
   renderedSource = $state.raw<RenderedSource | null>(null);
@@ -1269,8 +1270,11 @@ class EditorController {
     return { path: s.path, hunks: hunkRanges(s.diff.getLineChanges() ?? [], side, model.getLineCount()), cursorLine: editor.getPosition()?.lineNumber ?? 1 };
   }
 
-  /** `]c` landing: cursor on the hunk's first non-blank; centered when it fits with context, else near the top. */
-  revealHunk(hunk: Hunk): void {
+  /**
+   * `]c` landing: cursor on the hunk's first non-blank; centered when it fits with context, else near the top. With
+   * `focus: false` the keyboard stays where it is and the cursor line is marked instead.
+   */
+  revealHunk(hunk: Hunk, opts: { focus?: boolean } = {}): void {
     const editor = this.activeEditor();
     const model = editor?.getModel();
     if (!editor || !model) return;
@@ -1279,14 +1283,47 @@ class EditorController {
     const surface = this.streamSurface();
     if (surface) {
       surface.showLines(editor, hunk.start, hunk.end, 'center');
-      if (!editor.hasTextFocus()) editor.focus();
-      return;
+    } else {
+      const visibleLines = Math.max(1, Math.floor(editor.getLayoutInfo().height / editor.getOption(monaco.editor.EditorOption.lineHeight)));
+      const scroll = hunkReveal(hunk, visibleLines, HUNK_REVEAL_CONTEXT);
+      if (scroll.kind === 'center') editor.revealLinesInCenter(hunk.start, hunk.end, monaco.editor.ScrollType.Immediate);
+      else editor.setScrollTop(editor.getTopForLineNumber(scroll.line), monaco.editor.ScrollType.Immediate);
     }
-    const visibleLines = Math.max(1, Math.floor(editor.getLayoutInfo().height / editor.getOption(monaco.editor.EditorOption.lineHeight)));
-    const scroll = hunkReveal(hunk, visibleLines, HUNK_REVEAL_CONTEXT);
-    if (scroll.kind === 'center') editor.revealLinesInCenter(hunk.start, hunk.end, monaco.editor.ScrollType.Immediate);
-    else editor.setScrollTop(editor.getTopForLineNumber(scroll.line), monaco.editor.ScrollType.Immediate);
-    if (this.focusInMainArea() && !editor.hasTextFocus()) editor.focus();
+    const focus = opts.focus !== false && (surface !== null || this.focusInMainArea());
+    if (focus && !editor.hasTextFocus()) editor.focus();
+    this.markCursorLine(editor);
+  }
+
+  /**
+   * An editor without the keyboard shows no cursor (and stream cards no current line): the cursor line is marked.
+   * One mark at a time; it goes when the cursor moves, an editor takes the keyboard, another card takes the cursor or
+   * the editor goes away.
+   */
+  markCursorLine(editor: ICodeEditor): void {
+    this.clearCursorMark();
+    const line = editor.getPosition()?.lineNumber;
+    if (!line || editor.hasTextFocus()) return;
+    const decorations = editor.createDecorationsCollection([
+      { range: new monaco.Range(line, 1, line, 1), options: { isWholeLine: true, className: 'gutter-cursor-line' } },
+    ]);
+    const clear = () => this.clearCursorMark();
+    const onFocusIn = (e: FocusEvent) => {
+      if (e.target instanceof Element && e.target.closest('.monaco-editor')) clear();
+    };
+    document.addEventListener('focusin', onFocusIn);
+    const disposables = [editor.onDidChangeCursorPosition(clear), editor.onDidChangeModel(clear), editor.onDidDispose(clear)];
+    this.cursorMark = {
+      decorations,
+      dispose: [...disposables.map((d) => () => d.dispose()), onCursorCardChange(clear), () => document.removeEventListener('focusin', onFocusIn)],
+    };
+  }
+
+  private clearCursorMark(): void {
+    const mark = this.cursorMark;
+    if (!mark) return;
+    this.cursorMark = null;
+    mark.decorations.clear();
+    for (const dispose of mark.dispose) dispose();
   }
 
   /** After hidden unchanged regions were shown or hidden: keep the cursor line on screen. */
@@ -1351,13 +1388,6 @@ class EditorController {
   /** The active editor is a side of a diff editor. */
   activeInDiff(): boolean {
     return this.shownDiff() !== null;
-  }
-
-  goToChange(direction: 'next' | 'previous'): boolean {
-    const diff = this.shownDiff();
-    if (!diff) return false;
-    diff.goToDiff(direction);
-    return true;
   }
 
   /**

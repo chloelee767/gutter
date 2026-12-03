@@ -66,6 +66,8 @@
       submit();
     } else if (e.key === 'Escape') {
       e.preventDefault();
+      // Handled here: the page's own Esc (vim off, all-files view: leave the code) must not also run.
+      e.stopPropagation();
       // Esc never throws typed text away: it closes an untouched editor, otherwise just leaves it.
       if (oncancel && value.trim() === pristine.trim()) oncancel();
       else {

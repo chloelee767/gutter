@@ -712,6 +712,12 @@ kbd.sm {
 .monaco-hover {
   font-family: var(--font-ui);
 }
+/* The cursor line of an editor without the keyboard (editors.markCursorLine). */
+.monaco-editor .gutter-cursor-line {
+  background: var(--vscode-editor-lineHighlightBackground);
+  box-shadow: inset 2px 0 var(--accent);
+}
+
 /* The closed find widget stays in the DOM above the editor; its shadow would show as a band under the header. */
 .monaco-editor .find-widget:not(.visible) {
   box-shadow: none;

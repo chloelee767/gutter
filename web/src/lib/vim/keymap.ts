@@ -1,3 +1,5 @@
+import type { ActionId } from '../actiontable';
+
 export type VimContext = 'normal' | 'visual' | 'tree';
 
 export interface KeyInput {
@@ -123,6 +125,35 @@ export const KEYMAP: readonly KeyBinding[] = [
   bind('o', 'openBelow', N),
   bind('O', 'openAbove', N),
 ];
+
+/** Vim commands that are actions of the action table: their availability, reason and keys' listing come from there. */
+export const VIM_ACTION: Partial<Record<VimCommand, ActionId>> = {
+  definition: 'definition',
+  typeDefinition: 'type-definition',
+  implementation: 'implementations',
+  references: 'references',
+  hover: 'hover',
+  comment: 'add-comment',
+  find: 'find',
+  exLine: 'go-to-line',
+  back: 'back',
+  forward: 'forward',
+  showUnchanged: 'expand-unchanged',
+  hideUnchanged: 'collapse-unchanged',
+  collapseUnchanged: 'collapse-unchanged-here',
+  toggleFile: 'collapse-file',
+  switchView: 'flow-mode',
+  nextHunk: 'next-change',
+  prevHunk: 'prev-change',
+  nextFile: 'next-file',
+  prevFile: 'prev-file',
+  nextUnviewed: 'next-unviewed',
+  prevUnviewed: 'prev-unviewed',
+  markViewed: 'mark-viewed',
+  markUnviewed: 'mark-unviewed',
+  nextThread: 'next-comment',
+  prevThread: 'prev-comment',
+};
 
 const HINT_KEYS = new Set('xXrRdDcCsSJpP');
 const MAX_COUNT = 9999;

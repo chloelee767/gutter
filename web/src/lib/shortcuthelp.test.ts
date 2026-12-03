@@ -40,6 +40,17 @@ describe('shortcutGroups', () => {
     expect(shortcutGroups(review(true), false).map((g) => g.title)).not.toContain('Vim motions');
   });
 
+  it('diff review, vim off: m marks viewed and v toggles in the all-files view', () => {
+    const help = shortcutGroups(review(true), false);
+    expect(row(help, 'Mark viewed and go to the next unviewed file')?.streamKeys).toEqual(['m']);
+    expect(row(help, 'Toggle viewed (and go to the next unviewed file)')?.streamKeys).toEqual(['v']);
+  });
+
+  it('diff review, vim on: ]c is listed once, on Next change', () => {
+    const withKey = rows(shortcutGroups(review(true), true)).filter((i) => i.keys.includes(']c'));
+    expect(withKey.map((i) => i.label)).toEqual(['Next change']);
+  });
+
   it('has no duplicate rows', () => {
     for (const vim of [true, false]) {
       const all = rows(shortcutGroups(review(true), vim)).map((i) => `${i.label}: ${i.keys.join(' ')}`);

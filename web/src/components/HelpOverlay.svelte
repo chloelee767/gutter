@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { editors } from '../lib/editors.svelte';
-  import { closeOnBackdrop, trackOverlayFocus } from '../lib/overlay';
+  import { closeOnBackdrop } from '../lib/overlay';
+  import { trackOverlayFocusOrCode } from '../lib/overlayfocus';
   import { formatKeys } from '../lib/keys';
   import { shortcutGroups } from '../lib/shortcuthelp';
   import { settings } from '../lib/settings.svelte';
@@ -10,7 +10,7 @@
   const groups = $derived(shortcutGroups(app.review, settings.vimKeys));
 
   // Take focus so keys do not reach the editor behind the overlay; give it back on close.
-  const origin = trackOverlayFocus(() => editors.focus());
+  const origin = trackOverlayFocusOrCode();
   let dialog = $state<HTMLElement>();
   $effect(() => {
     dialog?.focus();

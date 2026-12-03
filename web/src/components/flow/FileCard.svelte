@@ -417,9 +417,9 @@
     showLines(editor, line, line, 'nearest');
   }
 
-  async function activate(): Promise<boolean> {
+  async function activate(opts: { focus?: boolean } = {}): Promise<boolean> {
     if (!(await shown()) || !main) return false;
-    cursorEditor()?.focus();
+    if (opts.focus !== false) cursorEditor()?.focus();
     return true;
   }
 

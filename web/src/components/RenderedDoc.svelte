@@ -416,7 +416,7 @@
     composers.push({ id, range: sel.range, contentHash: sel.contentHash, autofocus: true, fallbackTop: sel.railTop });
   }
 
-  /** The add-comment chord (`Ctrl+Alt+C` on macOS, `Mod+Alt+C` elsewhere): comment on the selected text. */
+  /** Add comment (its key, the bubble, the palette): comment on the selected text. */
   function commentOnSelection(): void {
     if (dirty) {
       notify(DIRTY_MESSAGE, 'error');
@@ -562,12 +562,6 @@
 
   function onKeydown(e: KeyboardEvent): void {
     if (e.defaultPrevented || (e.target as HTMLElement).closest('textarea, input, [role=menu], [role=alertdialog]')) return;
-    // Like Monaco's "Add Comment": Ctrl+Alt+C also on macOS, where Cmd+Opt+C is the browser's.
-    if (e.code === 'KeyC' && e.altKey && (e.metaKey || e.ctrlKey) && !e.shiftKey) {
-      e.preventDefault();
-      commentOnSelection();
-      return;
-    }
     if (e.key !== 'Escape') return;
     if (selected) {
       selected = null;

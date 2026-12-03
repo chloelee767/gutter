@@ -1,13 +1,13 @@
 // Every user action, once: its label, its keys and when it applies. The palette, the help overlay and button titles
-// read it, so an action is named and advertised the same wherever it shows up. Runners live in commands.ts (they need
-// the editors); this module is pure so it can be tested in node.
-import { formatKeys, IS_MAC } from './keys';
+// read it, and the key handlers look keys up here, so an action is named, advertised and bound the same wherever it
+// shows up. Runners live in commands.ts (they need the editors); this module is pure so it can be tested in node.
+import { formatKeys, IS_MAC, matchesChord } from './keys';
 
 export type ActionId =
   | 'definition' | 'type-definition' | 'references' | 'implementations' | 'hover' | 'find' | 'add-comment'
   | 'next-comment' | 'prev-comment' | 'comments-drawer' | 'next-file' | 'prev-file' | 'next-unviewed' | 'prev-unviewed'
   | 'toggle-viewed' | 'mark-viewed' | 'mark-unviewed' | 'next-change' | 'prev-change' | 'collapse-unchanged'
-  | 'expand-unchanged' | 'collapse-unchanged-here' | 'collapse-file' | 'flow-mode' | 'back' | 'forward' | 'palette'
+  | 'expand-unchanged' | 'collapse-unchanged-here' | 'collapse-file' | 'focus-code' | 'flow-mode' | 'back' | 'forward' | 'palette'
   | 'symbol-in-file' | 'workspace-symbol' | 'go-to-line' | 'save' | 'markdown-view' | 'sidebar' | 'copy-path'
   | 'copy-selection' | 'permalink-open' | 'permalink-copy' | 'help' | 'refresh' | 'diff-mode' | 'whitespace' | 'wrap'
   | 'unchanged' | 'semantic' | 'vim' | 'minimap' | 'font-up' | 'font-down' | 'github';
@@ -23,11 +23,11 @@ export interface ActionDef {
   prLabel?: string;
   /** Extra words the palette matches before the label ("toggle", "inline"). */
   keywords?: string;
-  /** Global keys, in formatKeys() syntax. */
+  /** Global keys, in formatKeys() syntax; shortcuts.ts binds them. */
   keys?: string[];
   /** NORMAL-mode keys while vim keys are on. */
   vimKeys?: string[];
-  /** Plain keys of the all-files view while vim keys are off (flowkeys.ts). */
+  /** Plain keys of the all-files view while vim keys are off; flowkeys.ts binds them. */
   streamKeys?: string[];
   helpGroup?: HelpGroupId;
   /** Never applies to a files review: hidden there. */
@@ -77,15 +77,16 @@ export const ACTIONS: readonly ActionDef[] = [
     id: 'toggle-viewed',
     label: 'Toggle viewed (and go to the next unviewed file)',
     keys: ['Alt+V'],
-    streamKeys: ['v', 'm'],
+    streamKeys: ['v'],
     helpGroup: 'files',
     diffOnly: true,
   },
-  { id: 'mark-viewed', label: 'Mark viewed and go to the next unviewed file', vimKeys: ['m'], helpGroup: 'files', diffOnly: true },
+  { id: 'mark-viewed', label: 'Mark viewed and go to the next unviewed file', vimKeys: ['m'], streamKeys: ['m'], helpGroup: 'files', diffOnly: true },
   { id: 'mark-unviewed', label: 'Mark unviewed', vimKeys: ['M'], streamKeys: ['M'], helpGroup: 'files', diffOnly: true },
-  { id: 'next-change', label: 'Next change', keys: ['F7'], vimKeys: [']c'], helpGroup: 'files', diffOnly: true },
-  { id: 'prev-change', label: 'Previous change', keys: ['Shift+F7'], vimKeys: ['[c'], helpGroup: 'files', diffOnly: true },
+  { id: 'next-change', label: 'Next change', keys: ['F7'], vimKeys: [']c'], streamKeys: [']c'], helpGroup: 'files', diffOnly: true },
+  { id: 'prev-change', label: 'Previous change', keys: ['Shift+F7'], vimKeys: ['[c'], streamKeys: ['[c'], helpGroup: 'files', diffOnly: true },
   { id: 'flow-mode', label: 'Switch all files / one file', keys: ['Alt+A'], vimKeys: ['gf'], streamKeys: ['o', 'Enter'], helpGroup: 'files', diffOnly: true },
+  { id: 'focus-code', label: 'Focus the code', streamKeys: ['i'], helpGroup: 'files', diffOnly: true, needs: 'stream' },
   { id: 'collapse-file', label: 'Collapse / expand file', vimKeys: ['za'], streamKeys: ['x'], helpGroup: 'files', diffOnly: true, needs: 'stream' },
   { id: 'sidebar', label: 'Toggle file list', keys: ['Mod+B'], helpGroup: 'files' },
   { id: 'save', label: 'Save file', keys: ['Mod+S'], vimKeys: [':w'], helpGroup: 'files', needs: 'file' },
@@ -97,11 +98,11 @@ export const ACTIONS: readonly ActionDef[] = [
   { id: 'definition', label: 'Go to definition', keys: ['F12', 'Mod+Click'], vimKeys: ['gd'], helpGroup: 'code', needs: 'lsp' },
   { id: 'type-definition', label: 'Go to type definition', vimKeys: ['gy'], helpGroup: 'code', needs: 'lsp' },
   { id: 'references', label: 'Find references', keys: ['Shift+F12'], vimKeys: ['gr'], helpGroup: 'code', needs: 'lsp' },
-  { id: 'implementations', label: 'Find implementations', keys: ['Mod+F12'], vimKeys: ['gi'], helpGroup: 'code', needs: 'lsp' },
+  { id: 'implementations', label: 'Find implementations', keys: ['Mod+F12', 'Mod+Shift+F12'], vimKeys: ['gi'], helpGroup: 'code', needs: 'lsp' },
   { id: 'hover', label: 'Show hover', vimKeys: ['K'], helpGroup: 'code', needs: 'lsp' },
 
   // Comments
-  // Cmd+Opt+C opens the browser's DevTools on macOS, so Ctrl+Opt+C is advertised there (both work).
+  // On macOS Cmd+Opt+C is left to the browser's DevTools and Monaco's match-case toggle: Ctrl+Opt+C is the key there.
   {
     id: 'add-comment',
     label: 'Add comment',
@@ -241,4 +242,17 @@ export function formatActionTitle(def: ActionDef, opts: { vimKeys: boolean; stre
   const keys = actionKeysText(def, opts);
   const label = actionLabel(def, { diff: opts.diff, pr: !!opts.pr });
   return keys ? `${label} (${keys})` : label;
+}
+
+/** The action a global key runs (`keys`). */
+export function actionForKey(e: Parameters<typeof matchesChord>[0], mac = IS_MAC): ActionId | null {
+  return ACTIONS.find((a) => a.keys?.some((k) => matchesChord(e, k, mac)))?.id ?? null;
+}
+
+/** Keys that start a two-key sequence in the all-files view (`]f`, `gg`). */
+export const STREAM_PREFIXES = [']', '[', 'g'];
+
+/** The action an all-files-view key runs (`streamKeys`). */
+export function actionForStreamKey(key: string): ActionId | null {
+  return ACTIONS.find((a) => a.streamKeys?.includes(key))?.id ?? null;
 }

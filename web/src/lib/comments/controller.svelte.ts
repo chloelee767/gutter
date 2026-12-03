@@ -147,36 +147,14 @@ export class CommentsController implements CommentsAttachment {
       editor.onDidChangeModelContent((e) => {
         if (e.isFlush) this.refresh();
       }),
-      this.addCommentAction(),
       ...this.permalinkActions(),
       undoNativeScroll(editor.getDomNode()),
     );
   }
 
-  /** The add-comment chord (Ctrl+Alt+C on macOS, Mod+Alt+C elsewhere), using the selected lines. */
-  private addCommentAction(): monaco.IDisposable {
-    const run = () => this.startCommentAtSelection();
-    // Inner editors of a standalone diff editor are standalone editors too; addAction is just not on ICodeEditor's type.
-    const standalone = this.editor as Partial<monaco.editor.IStandaloneCodeEditor>;
-    if (typeof standalone.addAction === 'function') {
-      return standalone.addAction({
-        id: 'gutter.comments.add',
-        label: 'Add comment',
-        // Cmd+Opt+C is taken by the browser on macOS (DevTools "inspect"); Ctrl+Opt+C is the Mac alternative.
-        keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Alt | monaco.KeyCode.KeyC, monaco.KeyMod.WinCtrl | monaco.KeyMod.Alt | monaco.KeyCode.KeyC],
-        run,
-      });
-    }
-    return this.editor.onKeyDown((e) => {
-      if (e.keyCode === monaco.KeyCode.KeyC && e.altKey && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        run();
-      }
-    });
-  }
-
   /** "Open / Copy GitHub permalink" for the selected lines; the action table runs these by id. */
   private permalinkActions(): monaco.IDisposable[] {
+    // Inner editors of a standalone diff editor are standalone editors too; addAction is just not on ICodeEditor's type.
     const standalone = this.editor as Partial<monaco.editor.IStandaloneCodeEditor>;
     if (typeof standalone.addAction !== 'function') return [];
     const make = (mode: PermalinkMode, label: string) =>

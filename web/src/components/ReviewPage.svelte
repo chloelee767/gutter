@@ -102,7 +102,7 @@
 
   onMount(() => {
     void load();
-    cleanups.push(installShortcuts({ onSave: () => void editors.save() }));
+    cleanups.push(installShortcuts());
     const commands = installEditorCommands();
     cleanups.push(() => commands.dispose());
     window.addEventListener('beforeunload', beforeUnload);

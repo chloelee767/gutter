@@ -15,8 +15,11 @@ describe('trackOverlayFocus', () => {
     document.body.innerHTML = '<button id="origin">origin</button><input id="overlay">';
     const origin = document.getElementById('origin')!;
     origin.focus();
-    const focus = trackOverlayFocus(() => {
-      throw new Error('fallback must not run');
+    const focus = trackOverlayFocus({
+      focusCode: () => {
+        throw new Error('fallback must not run');
+      },
+      pageTakesKeyboard: () => true,
     });
     document.getElementById('overlay')!.focus();
 
@@ -29,7 +32,7 @@ describe('trackOverlayFocus', () => {
     document.body.innerHTML = '<button id="origin">origin</button><button id="fallback">fallback</button>';
     const origin = document.getElementById('origin')!;
     origin.focus();
-    const focus = trackOverlayFocus(() => document.getElementById('fallback')!.focus());
+    const focus = trackOverlayFocus({ focusCode: () => document.getElementById('fallback')!.focus(), pageTakesKeyboard: () => true });
     origin.remove();
 
     focus.restore();
@@ -40,7 +43,7 @@ describe('trackOverlayFocus', () => {
   test('restore() calls the fallback when the captured element can no longer take focus', () => {
     document.body.innerHTML = '<div id="view"><button id="origin">origin</button></div><input id="overlay"><button id="fallback">fallback</button>';
     document.getElementById('origin')!.focus();
-    const focus = trackOverlayFocus(() => document.getElementById('fallback')!.focus());
+    const focus = trackOverlayFocus({ focusCode: () => document.getElementById('fallback')!.focus(), pageTakesKeyboard: () => true });
     document.getElementById('overlay')!.focus();
     document.getElementById('view')!.inert = true;
 
@@ -49,9 +52,29 @@ describe('trackOverlayFocus', () => {
     expect(document.activeElement?.id).toBe('fallback');
   });
 
+  test('opened from the page where the page keeps the keyboard (all files, vim keys off): focus stays on the page', () => {
+    document.body.innerHTML = '<button id="fallback">fallback</button>';
+    const focus = trackOverlayFocus({ focusCode: () => document.getElementById('fallback')!.focus(), pageTakesKeyboard: () => false });
+
+    focus.restore();
+
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  test('an origin that is gone follows the same page rule', () => {
+    document.body.innerHTML = '<button id="origin">origin</button><button id="fallback">fallback</button>';
+    document.getElementById('origin')!.focus();
+    const focus = trackOverlayFocus({ focusCode: () => document.getElementById('fallback')!.focus(), pageTakesKeyboard: () => false });
+    document.getElementById('origin')!.remove();
+
+    focus.restore();
+
+    expect(document.activeElement).toBe(document.body);
+  });
+
   test('restore() calls the fallback when nothing had focus', () => {
     document.body.innerHTML = '<button id="fallback">fallback</button>';
-    const focus = trackOverlayFocus(() => document.getElementById('fallback')!.focus());
+    const focus = trackOverlayFocus({ focusCode: () => document.getElementById('fallback')!.focus(), pageTakesKeyboard: () => true });
 
     focus.restore();
 

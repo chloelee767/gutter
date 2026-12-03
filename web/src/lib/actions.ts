@@ -7,7 +7,7 @@ import { adjacentFile, findEntry, setViewed } from './files';
 import { flow, inStream, revealInStream, scrollToFile, setCursorCard, streamAvailable, streamFile } from './flow.svelte';
 import { back, forward, navigate } from './navigation';
 import { monaco } from './monaco';
-import { trackOverlayFocus } from './overlay';
+import { trackOverlayFocusOrCode } from './overlayfocus';
 import { applyEditability } from './models';
 import { vim, setVimMode } from './vim/mode.svelte';
 import { settings, updateSettings } from './settings.svelte';
@@ -81,21 +81,6 @@ function adjacentCommentedTarget(direction: 1 | -1, count: number, opts: { unvie
   return target;
 }
 
-export function nextFile(direction: 1 | -1): void {
-  const target = adjacentFileTarget(direction);
-  if (target) openFile(target);
-}
-
-export function nextUnviewedFile(): void {
-  const target = adjacentFileTarget(1, 1, { unviewedOnly: true });
-  if (target) openFile(target);
-}
-
-export function prevUnviewedFile(): void {
-  const target = adjacentFileTarget(-1, 1, { unviewedOnly: true });
-  if (target) openFile(target);
-}
-
 /** Marks the shown review file viewed (a plain file has nothing to mark); returns the next unviewed file to open. */
 export async function markViewedTarget(): Promise<string | null> {
   if (!viewedEnabled(app.review)) {
@@ -107,21 +92,12 @@ export async function markViewedTarget(): Promise<string | null> {
   return adjacentFileTarget(1, 1, { unviewedOnly: true });
 }
 
-/** Alt+V: mark the current file viewed and move on (quietly at the end); on an already viewed file, unmark it. */
-export async function toggleViewedAndAdvance(): Promise<void> {
-  if (!viewedEnabled(app.review)) {
-    notify(NO_DIFF_NOTICE);
-    return;
-  }
-  const entry = currentEntry();
-  if (!entry) return;
-  if (entry.viewed) {
-    await setViewed(entry, false);
-    return;
-  }
-  await setViewed(entry, true);
-  const next = adjacentFileTarget(1, 1, { unviewedOnly: true, quiet: true });
-  if (next) openFile(next);
+/** Unmarks a viewed file in place (no next file); otherwise the same as markViewedTarget. */
+export async function toggleViewedTarget(): Promise<string | null> {
+  const entry = viewedEnabled(app.review) ? currentEntry() : null;
+  if (!entry?.viewed) return markViewedTarget();
+  await setViewed(entry, false);
+  return null;
 }
 
 /** vim `M`: never toggles. */
@@ -204,7 +180,7 @@ export function toggleComments(): void {
     closeComments();
     return;
   }
-  drawerFocus = trackOverlayFocus(() => editors.focus());
+  drawerFocus = trackOverlayFocusOrCode();
   flow.commentsOpen = true;
 }
 
@@ -214,6 +190,20 @@ export function closeComments(): void {
   flow.commentsOpen = false;
   if (hadFocus) drawerFocus?.restore();
   drawerFocus = null;
+}
+
+/** All-files view: the keyboard into the code at the cursor (a landing without the keyboard left it marked). */
+export function focusStreamCode(): void {
+  if (editors.activeEditor()) editors.focus();
+  else notify('No code on screen');
+}
+
+/** All-files view, vim keys off: an Esc nothing else used gives the keyboard back to the view's keys. */
+export function leaveStreamCode(): void {
+  const editor = editors.focusedEditor();
+  if (!inStream() || !editor || !(document.activeElement instanceof HTMLElement)) return;
+  document.activeElement.blur();
+  editors.markCursorLine(editor);
 }
 
 export function focusFileTree(): void {

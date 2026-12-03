@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { back, copyText, forward, nextFile, showStream } from '../lib/actions';
+  import { back, copyText, forward, showStream } from '../lib/actions';
   import { streamAvailable } from '../lib/flow.svelte';
   import { editors } from '../lib/editors.svelte';
   import { hasDiff } from '../lib/features';
@@ -10,7 +10,7 @@
   import { isMarkdownPath } from '../lib/rendered';
   import { settings } from '../lib/settings.svelte';
   import { formatKeys } from '../lib/keys';
-  import { actionTitle, labelOf, viewedCheckboxTitle } from '../lib/commands';
+  import { actionTitle, labelOf, runAction, viewedCheckboxTitle } from '../lib/commands';
   import { app } from '../lib/state.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import Icon from './Icon.svelte';
@@ -119,8 +119,8 @@
         </label>
       {/if}
       <div class="nav">
-        <button class="icon-btn" onclick={() => nextFile(-1)} title={actionTitle('prev-file')} aria-label={labelOf('prev-file')}><Icon name="up" /></button>
-        <button class="icon-btn" onclick={() => nextFile(1)} title={actionTitle('next-file')} aria-label={labelOf('next-file')}><Icon name="down" /></button>
+        <button class="icon-btn" onclick={() => runAction('prev-file')} title={actionTitle('prev-file')} aria-label={labelOf('prev-file')}><Icon name="up" /></button>
+        <button class="icon-btn" onclick={() => runAction('next-file')} title={actionTitle('next-file')} aria-label={labelOf('next-file')}><Icon name="down" /></button>
       </div>
     </div>
   {/if}

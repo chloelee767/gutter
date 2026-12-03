@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { ACTIONS, action, availability, formatActionTitle, type ActionContext } from './actiontable';
-import { formatKeys } from './keys';
+import { ACTIONS, action, actionForKey, actionForStreamKey, availability, formatActionTitle, STREAM_PREFIXES, type ActionContext } from './actiontable';
+import { chordCode, formatKeys, IS_MAC } from './keys';
+import { KEYMAP, VIM_ACTION } from './vim/keymap';
 
 const diffReview: ActionContext = {
   diff: true,
@@ -23,6 +24,51 @@ describe('ACTIONS', () => {
     for (const field of ['keys', 'vimKeys', 'streamKeys'] as const) {
       const all = ACTIONS.flatMap((a) => (a[field] ?? []).map(formatKeys));
       expect(new Set(all).size, field).toBe(all.length);
+    }
+  });
+});
+
+// The handlers look keys up in the table (shortcuts.ts: actionForKey, flowkeys.ts: actionForStreamKey); vim keys go
+// through KEYMAP and VIM_ACTION.
+describe('every key in the table is bound', () => {
+  it('global keys: each is a key chord that finds its action (Mod+Click is the editor\'s)', () => {
+    for (const def of ACTIONS) {
+      for (const keys of def.keys ?? []) {
+        if (keys === 'Mod+Click') continue;
+        expect(chordCode(keys), `${def.id} ${keys}`).not.toBeNull();
+      }
+    }
+    const altJ = { key: '∆', code: 'KeyJ', ctrlKey: false, metaKey: false, altKey: true, shiftKey: false };
+    expect(actionForKey(altJ, true)).toBe('next-file');
+  });
+
+  it('all-files-view keys: one key, or a prefix and a key', () => {
+    for (const def of ACTIONS) {
+      for (const key of def.streamKeys ?? []) {
+        const single = key.length === 1 || key === 'Enter';
+        expect(single || (key.length === 2 && STREAM_PREFIXES.includes(key[0]!)), `${def.id} ${key}`).toBe(true);
+        expect(actionForStreamKey(key)).toBe(def.id);
+      }
+    }
+  });
+
+  it('vim keys: each has a KEYMAP binding whose command runs that action (ex commands and VISUAL forms aside)', () => {
+    const notKeymap = [':N', ':w', 'v gc'];
+    for (const def of ACTIONS) {
+      for (const keys of def.vimKeys ?? []) {
+        if (notKeymap.includes(keys)) continue;
+        const binding = KEYMAP.find((b) => b.keys === keys && b.contexts.includes('normal'));
+        expect(binding && VIM_ACTION[binding.command], `${def.id} ${keys}`).toBe(def.id);
+      }
+    }
+  });
+
+  it('vim keys: every KEYMAP binding that runs an action is listed in its vim keys', () => {
+    const listedAs: Record<string, string> = { ':': ':N', gc: 'v gc' };
+    for (const binding of KEYMAP) {
+      const id = VIM_ACTION[binding.command];
+      if (!id || (binding.macOnly && !IS_MAC)) continue;
+      expect(action(id).vimKeys, binding.keys).toContain(listedAs[binding.keys] ?? binding.keys);
     }
   });
 });

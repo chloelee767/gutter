@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { editors } from '../lib/editors.svelte';
-  import { trackOverlayFocus } from '../lib/overlay';
+  import { trackOverlayFocusOrCode } from '../lib/overlayfocus';
   import { workspace } from '../lib/workspace.svelte';
 
   const conflict = $derived(workspace.conflict!);
-  const origin = trackOverlayFocus(() => editors.focus());
+  const origin = trackOverlayFocusOrCode();
   let dialog = $state<HTMLElement>();
   let cancelButton = $state<HTMLButtonElement>();
 
