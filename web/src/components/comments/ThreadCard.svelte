@@ -234,6 +234,7 @@
             <Composer
               bind:value={edits[c.id]}
               pristine={c.body}
+              placeholder="Edit comment"
               autofocus
               submitLabel="Save"
               {busy}
