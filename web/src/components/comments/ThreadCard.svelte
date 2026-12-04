@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import type { Comment, ResolvedThread } from '../../../../src/shared/types';
   import * as actions from '../../lib/comments/actions';
   import { zoneContext } from '../../lib/comments/context';
@@ -27,6 +28,8 @@
   let showOriginal = $state(false);
   let menuFor = $state<string | null>(null);
   let confirmDelete = $state<string | null>(null);
+  /** comment id -> its "Comment actions" button, where a dismissed delete confirm gives focus back. */
+  const actionButtons: Record<string, HTMLButtonElement> = {};
 
   const replyKey = $derived(draftKeys.reply(reviewId, thread.id));
   let replyText = $state('');
@@ -85,19 +88,31 @@
     else drafts.set(draftKeys.edit(reviewId, c.id), v);
   }
 
-  function endEdit(c: Comment) {
+  function discardEdit(c: Comment) {
     delete edits[c.id];
     drafts.remove(draftKeys.edit(reviewId, c.id));
+  }
+
+  /** Like the other composers: a closed edit box gives the keyboard back to the code. */
+  function endEdit(c: Comment) {
+    discardEdit(c);
+    ctx.focusEditor();
   }
 
   async function saveEdit(c: Comment, body: string) {
     if (await run(() => actions.editComment(c, body))) endEdit(c);
   }
 
+  async function dismissDelete(c: Comment) {
+    confirmDelete = null;
+    await tick();
+    actionButtons[c.id]?.focus({ preventScroll: true });
+  }
+
   async function remove(c: Comment) {
     confirmDelete = null;
     if (await run(() => actions.deleteComment(thread, c))) {
-      endEdit(c);
+      discardEdit(c);
       if (c.id === root?.id) drafts.remove(replyKey);
       ctx.focusEditor();
     }
@@ -192,6 +207,7 @@
                 type="button"
                 class="icon-btn sm more"
                 aria-label="Comment actions"
+                bind:this={actionButtons[c.id]}
                 aria-haspopup="menu"
                 aria-expanded={menuFor === c.id}
                 onclick={() => (menuFor = menuFor === c.id ? null : c.id)}>⋯</button
@@ -238,7 +254,8 @@
             onkeydown={(e) => {
               if (e.key === 'Escape') {
                 e.preventDefault();
-                confirmDelete = null;
+                e.stopPropagation();
+                dismissDelete(c);
               }
             }}
           >
@@ -250,7 +267,7 @@
               {/if}
             </span>
             <span class="spacer"></span>
-            <button type="button" class="btn sm ghost" onclick={() => (confirmDelete = null)}>Cancel</button>
+            <button type="button" class="btn sm ghost" onclick={() => dismissDelete(c)}>Cancel</button>
             <!-- svelte-ignore a11y_autofocus -->
             <button type="button" class="btn sm danger-solid" autofocus disabled={busy} onclick={() => remove(c)}>Delete</button>
           </div>
