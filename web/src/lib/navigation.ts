@@ -2,18 +2,17 @@
 // carries our entry id, so browser back/forward (incl. mouse buttons and Cmd+[) and our own Back/Forward
 // controls go through the same popstate path. Positions are captured when leaving an entry.
 import { editors, type Captured } from './editors.svelte';
-import { coalescesWithPreviousJump, NavigationHistory, throttleDelay, type JumpMark } from './history';
+import { coalescesWithPreviousJump, NavigationHistory, reselectsOpenFile, sameFile, throttleDelay, type JumpMark } from './history';
 import { BASE_SCHEME } from './models';
 import { monaco } from './monaco';
 import { isPlainRelPath } from './paths';
-import { updateSettings } from './settings.svelte';
 import { app, setNavigator, type Location } from './state.svelte';
 import { formatHash, parseHash } from './urlstate';
 import { workspace } from './workspace.svelte';
 import { api } from './api';
 import { hasDiff, readmeOf } from './features';
 import { findEntry, firstFile } from './files';
-import { flow, inStream, revealInStream, streamAvailable } from './flow.svelte';
+import { flow, inStream, revealInStream, showSidebar, streamAvailable } from './flow.svelte';
 
 interface Entry {
   loc: Location;
@@ -37,11 +36,26 @@ let shownWithoutEntry = false;
 /** Entries that were current while the stream was on screen: going back to one shows the stream again, as it was left. */
 const streamEntries = new Set<number>();
 
-/** A jump out of the stream (definition, reference, a file outside the diff) continues in the single-file view. */
-function leaveStream(): void {
-  if (!inStream()) return;
+/**
+ * A jump out of the stream (definition, reference, a file outside the diff) continues in the single-file view.
+ * true = a stream editor had the keyboard.
+ */
+function leaveStream(): boolean {
+  if (!inStream()) return false;
   if (history.current) streamEntries.add(history.current.id);
   flow.mode = 'focus';
+  return !!document.activeElement?.closest('[data-flow-stream]');
+}
+
+/** The stream's editor is hidden with the stream: the keyboard follows to the single-file view once it is on screen. */
+function keepKeyboard(shown: Promise<void>): Promise<void> {
+  void shown.then(() =>
+    requestAnimationFrame(() => {
+      const el = document.activeElement;
+      if (!el || el === document.body || el.closest('[data-flow-stream]')) editors.focus();
+    }),
+  );
+  return shown;
 }
 
 function persist(): void {
@@ -148,7 +162,7 @@ function pushEntry(value: Entry, browser: 'push' | 'replace'): { id: number } | 
 export function commitJump(): void {
   const current = history.current;
   const captured = current ? editors.capture(current.value.loc) : null;
-  if (!current || !captured || captured.loc.line === current.value.loc.line) return;
+  if (!current || !captured || (captured.loc.line === current.value.loc.line && sameFile(captured.loc, current.value.loc))) return;
   const now = { at: performance.now(), entryId: current.id };
   const value = { loc: captured.loc, viewState: captured.viewState };
   if (coalescesWithPreviousJump(lastJump, now, !!lastJump && sameFile(lastJump.loc, captured.loc))) {
@@ -168,23 +182,16 @@ export async function jump(move: () => void | Promise<void>): Promise<void> {
   commitJump();
 }
 
-function sameFile(a: Location, b: Location): boolean {
-  if (a.kind === 'review-file' && b.kind === 'review-file') return a.path === b.path && (a.side ?? 'new') === (b.side ?? 'new');
-  return a.kind === 'file' && b.kind === 'file' && a.absPath === b.absPath;
-}
-
 /** Resolves when the editor shows `loc` (or a newer navigation superseded it). */
 export function navigate(loc: Location): Promise<void> {
-  leaveStream();
-  const current = history.current;
-  if (current && !loc.line && !(loc.kind === 'review-file' && loc.threadId) && sameFile(current.value.loc, loc)) {
-    // Re-selecting the open file (tree click, palette) is not a jump: no new history entry.
-    return editors.show(loc);
-  }
+  const leavingStream = inStream();
+  const hadKeyboard = leaveStream();
+  const show = () => (hadKeyboard ? keepKeyboard(editors.show(loc)) : editors.show(loc));
+  if (reselectsOpenFile(history.current?.value.loc ?? null, loc, leavingStream)) return show();
   rememberCurrent();
   shownWithoutEntry = !pushEntry({ loc }, 'push');
   syncFlags();
-  return editors.show(loc);
+  return show();
 }
 
 /** A location we have no entry for (first load, hand-edited hash): add it and label the browser entry with it. */
@@ -236,7 +243,7 @@ function onPopState(e: PopStateEvent): void {
 /** `#d=<dir>`: a files review's folder tree (shown for it) expands to the folder. */
 export function revealDir(path: string): void {
   if (hasDiff(app.review) || !isPlainRelPath(path)) return;
-  updateSettings({ sidebarCollapsed: false });
+  showSidebar(true);
   workspace.treeRevealDir = path;
 }
 
@@ -301,9 +308,7 @@ let installed = false;
 /** Wire navigation for the review page; opens the location in the hash (or the first file). */
 export function initNavigation(): () => void {
   // Picking a file, line or thread (tree, comments list, palette) stays in the stream while it is on screen.
-  setNavigator((loc) => {
-    if (!revealInStream(loc)) void navigate(loc);
-  });
+  setNavigator((loc) => revealInStream(loc) ?? navigate(loc));
   window.addEventListener('popstate', onPopState);
   window.addEventListener('mouseup', onMouseUp, true);
   const opener = installed

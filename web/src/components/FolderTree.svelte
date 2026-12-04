@@ -12,7 +12,7 @@
   import { allFiles, workspace } from '../lib/workspace.svelte';
   import Icon from './Icon.svelte';
 
-  const ROW_H = 24;
+  const ROW_H = 24; // --row-h
   const OVERSCAN = 12;
 
   const review = $derived(app.review!);
@@ -325,7 +325,7 @@
     />
   </div>
   <div
-    class="list"
+    class="tree-list"
     role="tree"
     tabindex="0"
     data-vim-pane="tree"
@@ -335,15 +335,15 @@
     onkeydown={onListKey}
   >
     {#if rows.length === 0}
-      <div class="empty muted">{emptyMessage}</div>
+      <div class="empty-state">{emptyMessage}</div>
     {/if}
-    <div class="spacer-box" style:height="{rows.length * ROW_H}px">
+    <div class="tree-spacer" style:height="{rows.length * ROW_H}px">
       {#each visible as { row, index } (rowKey(row))}
         {@const isCurrent = isEntry(row) && row.kind === 'file' && row.path === workspace.currentPath}
         {@const isOpen = row.kind === 'dir' && expanded.has(row.path)}
         {@const count = isEntry(row) ? (counts.get(row.path) ?? 0) : 0}
         <div
-          class="row"
+          class="tree-row"
           class:current={isCurrent}
           class:selected={rowKey(row) === selectedKey}
           style:transform="translateY({index * ROW_H}px)"
@@ -379,87 +379,11 @@
 </div>
 
 <style>
-  .tree-pane {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    min-height: 0;
-  }
   .filter {
     padding: 8px 8px 6px;
     border-bottom: 1px solid var(--border);
   }
-  .list {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    overflow-x: hidden;
-    position: relative;
-    outline: none;
-  }
-  .spacer-box {
-    position: relative;
-  }
-  .row {
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 0;
-    height: 24px;
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    padding-right: 6px;
-    cursor: pointer;
-    font-size: var(--fs-small);
-    user-select: none;
-  }
-  .row:hover {
-    background: var(--bg-hover);
-  }
-  .row.current {
-    background: var(--bg-active);
-  }
-  .list:focus-visible .row.selected,
-  .list:focus .row.selected {
-    box-shadow: inset 0 0 0 1px var(--accent);
-  }
-  .chev {
-    width: 12px;
-    flex: none;
-    color: var(--text-faint);
-  }
-  .name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .error {
     color: var(--danger);
-  }
-    .dirname {
-    color: var(--text-muted);
-  }
-  .dir {
-    margin-left: 6px;
-    font-size: 11px;
-  }
-  mark {
-    background: none;
-    color: var(--accent);
-    font-weight: 600;
-  }
-  .threads {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    color: var(--accent);
-    font-size: 11px;
-  }
-  .empty {
-    padding: 14px;
-    font-size: var(--fs-small);
   }
 </style>

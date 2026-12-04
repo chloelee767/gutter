@@ -146,8 +146,32 @@ describe('static files', () => {
     const asset = await api('/assets/app.js');
     expect(asset.headers.get('cache-control')).toContain('immutable');
     expect(await asset.text()).toBe('console.log(1)');
-    expect((await api('/nope')).status).toBe(404);
     expect((await api('/assets/../../repo/main.go')).status).toBe(404);
+  });
+
+  it('GET /nonsense/path -> 404 with the SPA index html (it shows the not-found page)', async () => {
+    const res = await api('/nonsense/path');
+    expect(res.status).toBe(404);
+    expect(res.headers.get('content-type')).toContain('text/html');
+    expect(await res.text()).toContain('<title>gutter</title>');
+  });
+
+  it('GET /missing.js -> 404 text', async () => {
+    const res = await api('/missing.js');
+    expect(res.status).toBe(404);
+    expect(await res.text()).toBe('not found\n');
+  });
+
+  it('GET /assets/missing -> 404 text', async () => {
+    const res = await api('/assets/missing');
+    expect(res.status).toBe(404);
+    expect(await res.text()).toBe('not found\n');
+  });
+
+  it('GET /r/<id> -> 200 index', async () => {
+    const res = await api(`/r/${reviewId}`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('<title>gutter</title>');
   });
 
   it('answers unknown API paths with a JSON 404', async () => {
@@ -182,6 +206,8 @@ describe('reviews API', () => {
   it('returns the review view, file diffs and all files', async () => {
     const view = await json<ReviewView>(`/api/reviews/${reviewId}`);
     expect(view.files.map((f) => f.path)).toEqual(['main.go']);
+    expect(view.lspFiles?.extensions).toContain('.go');
+    expect(view.lspFiles?.filenames).toContain('go.mod');
     const diff = await json<FileDiff>(`/api/reviews/${reviewId}/file?path=main.go`);
     expect(diff).toMatchObject({ status: 'modified', languageId: 'go', new: { content: 'package main\n\nfunc main() { println("hi") }\n' } });
     expect(await json(`/api/reviews/${reviewId}/files/all`)).toEqual({ paths: ['main.go', 'notes.txt'] });

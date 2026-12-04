@@ -1,13 +1,16 @@
 <script lang="ts">
-  import { formatKeys, shortcutGroups, type ShortcutGroup } from '../lib/shortcuts';
+  import { closeOnBackdrop } from '../lib/overlay';
+  import { trackOverlayFocusOrCode } from '../lib/overlayfocus';
+  import { formatKeys } from '../lib/keys';
+  import { shortcutGroups } from '../lib/shortcuthelp';
   import { settings } from '../lib/settings.svelte';
   import { app } from '../lib/state.svelte';
   import { workspace } from '../lib/workspace.svelte';
 
-  const groups = $derived(shortcutGroups(app.review));
+  const groups = $derived(shortcutGroups(app.review, settings.vimKeys));
 
   // Take focus so keys do not reach the editor behind the overlay; give it back on close.
-  const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const origin = trackOverlayFocusOrCode();
   let dialog = $state<HTMLElement>();
   $effect(() => {
     dialog?.focus();
@@ -15,7 +18,7 @@
 
   function close() {
     workspace.helpOpen = false;
-    previousFocus?.focus({ preventScroll: true });
+    origin.restore();
   }
 
   function onKey(e: KeyboardEvent) {
@@ -29,106 +32,107 @@
 
 <svelte:window onkeydowncapture={onKey} />
 
-<div class="backdrop" role="presentation" onclick={close}>
-  <div class="dialog" bind:this={dialog} role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
-    <div class="head">
-      <h2>Keyboard shortcuts</h2>
-      <span class="faint">Esc to close</span>
+<div class="overlay-backdrop" role="presentation" use:closeOnBackdrop={close}>
+  <div class="overlay-panel dialog" bind:this={dialog} role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabindex="-1">
+    <div class="overlay-head">
+      <h2 class="overlay-title">Keyboard shortcuts</h2>
     </div>
-    {#snippet items(group: ShortcutGroup)}
-      {#each group.items as item (item.label + item.keys.join())}
-        <div class="item">
-          <span class="label">{item.label}</span>
-          <span class="keys">
-            {#each item.keys as k, i (k)}{#if i > 0}<span class="sep faint">,</span>{/if}<kbd>{formatKeys(k)}</kbd>{/each}
-          </span>
-        </div>
-      {/each}
-    {/snippet}
-    <div class="groups">
-      {#each groups.filter((g) => !g.vim) as group (group.title)}
-        <section>
-          <h3>{group.title}</h3>
-          {@render items(group)}
+    <div class="body">
+      {#each groups as group (group.title)}
+        {@const stream = group.items.some((item) => item.streamKeys?.length)}
+        <!-- One flow of columns; a long group (vim motions) may continue in the next column, a row never splits. -->
+        <section class:long={group.wide}>
+          <div class="row head">
+            <h3>{group.title}</h3>
+            {#if stream}<span class="stream-col faint">all files view</span>{/if}
+          </div>
+          {#each group.items as item (item.label + item.keys.join())}
+            <div class="row">
+              <span class="label">{item.label}</span>
+              <span class="keys">
+                {#each item.keys as k (k)}<kbd>{formatKeys(k)}</kbd>{/each}
+              </span>
+              {#if stream}
+                <span class="keys stream-col">
+                  {#each item.streamKeys ?? [] as k (k)}<kbd>{formatKeys(k)}</kbd>{/each}
+                </span>
+              {/if}
+            </div>
+          {/each}
         </section>
       {/each}
     </div>
-    {#each groups.filter((g) => g.vim) as group (group.title)}
-      <!-- The vim group is long: its own row, in columns, so it fits without scrolling. -->
-      <section class="vim">
-        <h3>{settings.vimKeys ? group.title : `${group.title} (off -- turn on in View settings)`}</h3>
-        <div class="vim-items">{@render items(group)}</div>
-      </section>
-    {/each}
+    <div class="overlay-footer">
+      <span><kbd class="sm">?</kbd><kbd class="sm">esc</kbd> close</span>
+      <span class="spacer"></span>
+      <span>Vim keys {settings.vimKeys ? 'on' : 'off'} (View settings)</span>
+    </div>
   </div>
 </div>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 150;
-    display: grid;
-    place-items: center;
-    background: rgba(0, 0, 0, 0.28);
-  }
   .dialog {
-    width: min(1080px, calc(100vw - 40px));
-    max-height: calc(100vh - 80px);
+    width: 1080px;
+  }
+  .body {
+    min-height: 0;
     overflow: auto;
-    padding: 18px 22px 22px;
-    border: 1px solid var(--border-strong);
-    border-radius: 10px;
-    background: var(--bg-elev);
-    box-shadow: var(--shadow-pop);
-    outline: none;
-  }
-  .head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    margin-bottom: 10px;
-  }
-  h2 {
-    margin: 0;
-    font-size: 15px;
-    font-weight: 600;
-  }
-  .groups,
-  .vim-items {
+    padding: var(--sp-5) var(--sp-6) var(--sp-2);
     columns: 3 300px;
     column-gap: 28px;
   }
-  .vim-items .item {
-    break-inside: avoid;
-  }
   section {
     break-inside: avoid;
-    margin-bottom: 14px;
+    margin-bottom: var(--sp-6);
+    font-size: var(--fs-small);
+  }
+  section.long {
+    break-inside: auto;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    min-height: 24px;
+    padding: 1px 0;
+    break-inside: avoid;
+  }
+  .row.head {
+    min-height: 0;
+    margin-bottom: var(--sp-2);
+    break-after: avoid;
   }
   h3 {
-    margin: 0 0 6px;
-    font-size: 11px;
+    flex: 1;
+    margin: 0;
+    font-size: var(--fs-xs);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.05em;
     color: var(--text-faint);
   }
-  .item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 3px 0;
-    font-size: var(--fs-small);
+  .label {
+    flex: 1;
+    min-width: 0;
   }
+  /* A key list wraps between keys, never inside one. */
   .keys {
-    display: inline-flex;
-    gap: 4px;
-    align-items: center;
-    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 3px;
+    max-width: 55%;
   }
-  .sep {
-    margin-left: -3px;
+  .keys kbd {
+    white-space: nowrap;
+  }
+  .stream-col {
+    flex: none;
+    width: 76px;
+    font-size: var(--fs-xs);
+    text-align: right;
+  }
+  .spacer {
+    flex: 1;
   }
 </style>

@@ -9,18 +9,21 @@
   import { attachComments, type AttachOptions, type CommentsAttachment } from '../../lib/comments';
   import { setViewed } from '../../lib/files';
   import { editors } from '../../lib/editors.svelte';
-  import { CARD_HEADER_H, registerCard, setCursorCard, type EditorSurface } from '../../lib/flow.svelte';
-  import { statusWord } from '../../lib/format';
+  import { CARD_HEADER_H, flow, inStream, registerCard, setCursorCard, type EditorSurface } from '../../lib/flow.svelte';
+  import { formatCounts, statusLetter, statusWord } from '../../lib/format';
   import { oldLineToModifiedAnchor } from '../../lib/linemap';
   import { linkBaseModel } from '../../lib/lsp';
   import { ensureBaseModel, ensureHeadModel, isDirty, languageFor, type ModelEntry } from '../../lib/models';
   import { baseEditorOptions, diffEditorOptions, DIFF_SIZE_LIMIT, monaco } from '../../lib/monaco';
   import { navigate } from '../../lib/navigation';
   import { settings } from '../../lib/settings.svelte';
-  import { app, notify } from '../../lib/state.svelte';
-  import { collapseAllUnchanged, collapseUnchangedAt } from '../../lib/unchanged';
+  import { formatKeys } from '../../lib/keys';
+  import { actionKeys, actionTitle, labelOf, viewedCheckboxTitle } from '../../lib/commands';
+  import { app } from '../../lib/state.svelte';
+  import { collapseAllUnchanged } from '../../lib/unchanged';
   import { workspace } from '../../lib/workspace.svelte';
   import Icon from '../Icon.svelte';
+  import ViewedToggle from '../ViewedToggle.svelte';
 
   type ICodeEditor = monaco.editor.ICodeEditor;
 
@@ -52,6 +55,7 @@
   const viewH = $derived(Math.max(MIN_BODY_H, Math.min(contentH, scrollerH - CARD_HEADER_H)));
   const slash = $derived(entry.path.lastIndexOf('/'));
   const renamed = $derived(!!entry.oldPath && entry.oldPath !== entry.path);
+  const counts = $derived(formatCounts(entry.additions, entry.deletions));
   const dirtyHead = $derived(!!headUri && !!workspace.dirty[headUri]);
   const diskChanged = $derived(!!headUri && !!workspace.diskChanged[headUri]);
 
@@ -96,14 +100,7 @@
 
   function teardown(): void {
     seq++;
-    for (const a of attachments) {
-      try {
-        a.dispose();
-      } catch (err) {
-        console.error(err);
-      }
-    }
-    attachments = [];
+    disposeAttachments();
     for (const d of disposables) d.dispose();
     disposables = [];
     diff?.dispose();
@@ -153,6 +150,44 @@
     }
   }
 
+  function disposeAttachments(): void {
+    for (const a of attachments) {
+      try {
+        a.dispose();
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    attachments = [];
+  }
+
+  function headOptions(file: FileDiff): AttachOptions {
+    return { path: file.path, side: 'new', contentHash: () => head?.diskHash ?? null, isDirty: () => (head ? isDirty(head) : false) };
+  }
+
+  function oldOptions(file: FileDiff): AttachOptions {
+    return { path: file.oldPath ?? file.path, side: 'old', contentHash: () => base?.diskHash ?? file.old.hash, isDirty: () => false };
+  }
+
+  /** Inline diffs show old-side threads on the modified editor; side by side, each side has its own. */
+  function attachDiffComments(editor: monaco.editor.IStandaloneDiffEditor, file: FileDiff): void {
+    if (builtInline) {
+      attach(editor.getModifiedEditor(), { ...headOptions(file), mapOldLineToModified: (line) => oldLineToModifiedAnchor(line, editor.getLineChanges() ?? []) });
+    } else {
+      attach(editor.getOriginalEditor(), oldOptions(file));
+      attach(editor.getModifiedEditor(), headOptions(file));
+    }
+  }
+
+  /** Side by side <-> inline in place: rebuilding would flash the skeleton and lose the scroll position. */
+  function switchLayout(nextInline: boolean): void {
+    if (!diff || !shownFile || nextInline === builtInline) return;
+    builtInline = nextInline;
+    diff.updateOptions({ renderSideBySide: !nextInline });
+    disposeAttachments();
+    attachDiffComments(diff, shownFile);
+  }
+
   function loadModels(file: FileDiff): { head: ModelEntry | null; base: ModelEntry | null } {
     const language = languageFor(file.path, file.languageId);
     return {
@@ -168,25 +203,13 @@
 
   function build(file: FileDiff): void {
     const host = hostEl!;
-    host.classList.add('monaco-component'); // context menu colors, see EditorController.mount
+    host.classList.add('monaco-component'); // context view colors, see EditorController.mount
     const models = loadModels(file);
     head = models.head;
     base = models.base;
     shownFile = file;
     headUri = head?.model.uri.toString() ?? null;
     builtInline = inline;
-    const headOpts = (): AttachOptions => ({
-      path: file.path,
-      side: 'new',
-      contentHash: () => head?.diskHash ?? null,
-      isDirty: () => (head ? isDirty(head) : false),
-    });
-    const oldOpts = (): AttachOptions => ({
-      path: file.oldPath ?? file.path,
-      side: 'old',
-      contentHash: () => base?.diskHash ?? file.old.hash,
-      isDirty: () => false,
-    });
 
     if (kindOf(file) === 'diff' && head && base) {
       const editor = monaco.editor.createDiffEditor(host, { ...diffEditorOptions(!inline), ...cardOptions(), renderOverviewRuler: false });
@@ -196,7 +219,6 @@
       editor.setModel({ original: base.model, modified: head.model });
       editors.adopt(main);
       editors.adopt(original);
-      disposables.push(collapseHereAction(main, 'new'), collapseHereAction(original, 'old'));
       const headModel = head.model;
       const baseModel = base.model;
       const link = () => linkBaseModel(baseModel, { modified: () => headModel, lineChanges: () => editor.getLineChanges() });
@@ -209,16 +231,11 @@
           linked = link();
         }),
       );
-      if (inline) {
-        attach(main, { ...headOpts(), mapOldLineToModified: (line) => oldLineToModifiedAnchor(line, editor.getLineChanges() ?? []) });
-      } else {
-        attach(original, oldOpts());
-        attach(main, headOpts());
-      }
+      attachDiffComments(editor, file);
       let computed = editor.getLineChanges() !== null;
       disposables.push(
         editor.onDidUpdateDiff(() => {
-          if (inline) for (const a of attachments) a.refresh({ force: false });
+          if (builtInline) for (const a of attachments) a.refresh({ force: false });
           if (!computed && editor.getLineChanges() !== null) {
             computed = true;
             becomeReady();
@@ -244,25 +261,11 @@
     code = editor;
     main = editor;
     editors.adopt(editor);
-    attach(editor, side === 'new' ? headOpts() : oldOpts());
+    attach(editor, side === 'new' ? headOptions(file) : oldOptions(file));
     singleSide = side;
     layoutKind = 'single';
     wire();
     becomeReady();
-  }
-
-  /** Context menu: hide the unchanged lines around the cursor again after they were expanded. */
-  function collapseHereAction(editor: ICodeEditor, side: Side): monaco.IDisposable {
-    return (editor as monaco.editor.IStandaloneCodeEditor).addAction({
-      id: 'gutter.unchanged.collapse',
-      label: 'Collapse Unchanged Lines Here',
-      contextMenuGroupId: 'navigation',
-      contextMenuOrder: 9,
-      run: () => {
-        const line = editor.getPosition()?.lineNumber;
-        if (!diff || !line || !collapseUnchangedAt(diff, side, line)) notify('The cursor is not in unchanged lines');
-      },
-    });
   }
 
   function collapseUnchanged(): void {
@@ -282,7 +285,7 @@
       editor.onDidContentSizeChange(measure),
       editor.onDidScrollChange((e) => {
         if (!e.scrollTopChanged || applyingScroll || Math.abs(e.scrollTop - expectedScroll) < 1) return;
-        // Monaco scrolled by itself. With focus in the card it is revealing something (cursor keys, find, peek):
+        // Monaco scrolled by itself. With focus in the card it is revealing something (cursor keys, find, a jump):
         // the stream follows. Otherwise it is only re-clamping after a layout change: put it back.
         if (hostEl?.contains(document.activeElement)) scroller.scrollTop = spacerTop() - CARD_HEADER_H + e.scrollTop;
         else syncScroll();
@@ -295,6 +298,7 @@
         ed.onDidChangeCursorPosition((e) => {
           // The cursor moved by keys or a command while it holds the keyboard: it stays on screen.
           if (ed.hasTextFocus() && e.reason !== monaco.editor.CursorChangeReason.ContentFlush) showLines(ed, e.position.lineNumber, e.position.lineNumber, 'nearest');
+          if (inStream() && flow.cursorCard === entry.path && ed === cursorEditor()) workspace.cursor = { line: e.position.lineNumber, column: e.position.column };
         }),
       );
     }
@@ -336,12 +340,16 @@
     }
   }
 
-  function showLines(editor: ICodeEditor, startLine: number, endLine: number, align: 'nearest' | 'center' | 'top' | 'bottom'): void {
+  function showLines(editor: ICodeEditor, startLine: number, endLine: number, align: 'nearest' | 'center' | 'centerIfOutside' | 'top' | 'bottom'): void {
     const top = spacerTop() + editor.getTopForLineNumber(startLine);
     const bottom = spacerTop() + editor.getTopForLineNumber(endLine) + lineHeight;
     const visibleTop = scroller.scrollTop + CARD_HEADER_H + 8;
     const visibleBottom = scroller.scrollTop + scroller.clientHeight - 8;
     const room = visibleBottom - visibleTop;
+    if (align === 'centerIfOutside') {
+      if (top >= visibleTop && bottom <= visibleBottom) return;
+      align = 'center';
+    }
     if (align === 'top') scroller.scrollTop += top - visibleTop;
     else if (align === 'bottom') scroller.scrollTop += bottom - visibleBottom;
     else if (align === 'center') {
@@ -426,9 +434,9 @@
     showLines(editor, line, line, 'nearest');
   }
 
-  async function activate(): Promise<boolean> {
+  async function activate(opts: { focus?: boolean } = {}): Promise<boolean> {
     if (!(await shown()) || !main) return false;
-    cursorEditor()?.focus();
+    if (opts.focus !== false) cursorEditor()?.focus();
     return true;
   }
 
@@ -564,11 +572,8 @@
   });
 
   $effect(() => {
-    if (inline === untrack(() => builtInline) || untrack(() => layoutKind) !== 'diff') return;
-    untrack(() => {
-      teardown();
-      void mountEditor();
-    });
+    const next = inline;
+    untrack(() => switchLayout(next));
   });
 
   $effect(() => {
@@ -623,40 +628,36 @@
 <article class="card" class:collapsed class:viewed={entry.viewed} bind:this={cardEl} data-path={entry.path}>
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <header class="head" style:height="{CARD_HEADER_H}px" onclick={(e) => !(e.target as Element).closest('button, label, a') && toggleCollapsed()}>
-    <button class="chev" onclick={toggleCollapsed} aria-label={collapsed ? 'Expand file' : 'Collapse file'} aria-expanded={!collapsed}>
+    <button class="icon-btn sm chev" onclick={toggleCollapsed} title={actionTitle('collapse-file')} aria-label={collapsed ? 'Expand file' : 'Collapse file'} aria-expanded={!collapsed}>
       <Icon name={collapsed ? 'chevron-right' : 'chevron-down'} size={14} />
     </button>
-    <span class="status s-{entry.status}" title={statusWord(entry.status)}></span>
-    <button class="path" onclick={openAlone} title="Open this file on its own (o)">
+    <span class="status-letter st-{statusLetter(entry.status)}" title={statusWord(entry.status)}>{statusLetter(entry.status)}</span>
+    <button class="path file-path" onclick={openAlone} title={`Open on its own (${actionKeys('flow-mode')})`}>
       {#if renamed}<span class="old">{entry.oldPath} →</span>{/if}
-      <span class="dir">{entry.path.slice(0, slash + 1)}</span><span class="name">{entry.path.slice(slash + 1)}</span>
+      <span class="dir">{entry.path.slice(0, slash + 1)}</span><span class="base">{entry.path.slice(slash + 1)}</span>
     </button>
-    <button class="ghost copy" onclick={() => copyText(entry.path, 'Copied path')} title="Copy path" aria-label="Copy path"><Icon name="copy" size={13} /></button>
-    {#if !entry.binary}
+    <button class="icon-btn sm copy" onclick={() => copyText(entry.path, 'Copied path')} title={labelOf('copy-path')} aria-label={labelOf('copy-path')}><Icon name="copy" size={14} /></button>
+    {#if !entry.binary && (counts.add || counts.del)}
       <span class="counts">
-        {#if entry.additions > 0}<span class="add-count">+{entry.additions}</span>{/if}
-        {#if entry.deletions > 0}<span class="del-count">−{entry.deletions}</span>{/if}
+        {#if counts.add}<span class="add-count">{counts.add}</span>{/if}
+        {#if counts.del}<span class="del-count">{counts.del}</span>{/if}
       </span>
     {/if}
-    {#if entry.status === 'added' || entry.status === 'untracked'}<span class="tag">new</span>{:else if entry.status === 'deleted'}<span class="tag">deleted</span>{/if}
-    {#if entry.generated}<span class="tag">generated</span>{/if}
-    {#if dirtyHead}<span class="tag warn" title="Unsaved edits">unsaved</span>{/if}
+    {#if entry.generated}<span class="badge">generated</span>{/if}
+    {#if dirtyHead}<span class="badge warn" title="Unsaved changes ({formatKeys('Mod+S')} to save)">unsaved</span>{/if}
     {#if diskChanged && headUri}
       {@const uri = headUri}
-      <span class="tag warn">changed on disk</span>
-      <button class="btn mini" onclick={() => editors.reloadFromDisk(uri)}>Reload</button>
+      <span class="badge warn">changed on disk</span>
+      <button class="btn sm" onclick={() => editors.reloadFromDisk(uri)}>Reload</button>
     {/if}
     <span class="grow"></span>
     {#if layoutKind === 'diff' && settings.hideUnchanged && !collapsed}
-      <button class="ghost fold" onclick={collapseUnchanged} title="Collapse the unchanged lines again (zc)" aria-label="Collapse unchanged lines"><Icon name="fold" size={14} /></button>
+      <button class="icon-btn sm fold" onclick={collapseUnchanged} title="Collapse unchanged lines in this file" aria-label="Collapse unchanged lines in this file"><Icon name="fold" size={14} /></button>
     {/if}
     {#if entry.threadCount > 0}
-      <span class="threads" title="Open comment threads"><Icon name="comment" size={13} />{entry.threadCount}</span>
+      <span class="threads" title="Open comment threads"><Icon name="comment" size={14} />{entry.threadCount}</span>
     {/if}
-    <label class="viewed-toggle" title="Mark as viewed (v)">
-      <input type="checkbox" checked={entry.viewed} onchange={(e) => void toggleViewed(e.currentTarget.checked)} />
-      Viewed
-    </label>
+    <ViewedToggle checked={entry.viewed} title={viewedCheckboxTitle()} onchange={(viewed) => void toggleViewed(viewed)} />
   </header>
 
   {#if !collapsed}
@@ -664,7 +665,7 @@
       {#if phase === 'placeholder' || phase === 'error'}
         <div class="notice">
           <span>{phase === 'error' ? `Could not load this file: ${note}` : note}</span>
-          {#if phase === 'error'}<button class="btn" onclick={() => (unmountEditor(), void mountEditor())}>Retry</button>{/if}
+          {#if phase === 'error'}<button class="btn sm" onclick={() => (unmountEditor(), void mountEditor())}>Retry</button>{/if}
         </div>
       {:else}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -679,8 +680,8 @@
 
 <style>
   .card {
-    border: 1px solid var(--card-border);
-    border-radius: var(--card-radius);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
     background: var(--bg);
     overflow: clip; /* clips the corners without becoming a scroll container (the header stays sticky) */
     box-shadow: var(--card-shadow);
@@ -688,13 +689,13 @@
   .head {
     position: sticky;
     top: 0;
-    z-index: 4;
+    z-index: var(--z-sticky);
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 0 12px 0 6px;
+    gap: 6px;
+    padding: 0 6px 0 5px;
     background: var(--bg);
-    border-bottom: 1px solid var(--border-soft);
+    border-bottom: 1px solid var(--border);
     white-space: nowrap;
     cursor: default;
     min-width: 0;
@@ -709,105 +710,33 @@
     color: var(--text-muted);
   }
   .chev,
-  .ghost {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--text-faint);
-    cursor: pointer;
-    flex: none;
-  }
-  .chev:hover,
-  .ghost:hover {
-    background: var(--bg-hover);
-    color: var(--text);
-  }
   .copy,
   .fold {
-    opacity: 0;
+    color: var(--text-faint);
   }
   .copy {
     margin-left: -6px;
   }
-  .head:hover .copy,
-  .head:hover .fold,
-  .copy:focus-visible,
-  .fold:focus-visible {
-    opacity: 1;
-  }
-  .mini {
-    height: 20px;
-    padding: 0 7px;
-    font-size: 11px;
-  }
-  .status {
-    flex: none;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--warn);
-  }
-  .status.s-added,
-  .status.s-untracked {
-    background: var(--added);
-  }
-  .status.s-deleted {
-    background: var(--deleted);
-  }
-  .status.s-renamed,
-  .status.s-copied {
-    background: var(--renamed);
-  }
+  /* Space runs out: the path gives way first, then the counts; badges (unsaved, changed on disk) always show. */
   .path {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    flex-shrink: 1000;
     padding: 2px 4px;
     margin-left: -2px;
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
-    font-family: var(--font-mono);
-    font-size: 12.5px;
+    color: inherit;
     cursor: pointer;
     text-align: left;
   }
-  .path:hover .name {
+  .path:hover .base {
     text-decoration: underline;
-  }
-  .dir,
-  .old {
-    color: var(--text-muted);
-  }
-  .old {
-    margin-right: 6px;
-  }
-  .name {
-    font-weight: 650;
   }
   .counts {
     display: inline-flex;
     gap: 6px;
-    font-family: var(--font-mono);
-    font-size: 11.5px;
-  }
-  .tag {
-    padding: 0 7px;
-    border-radius: 9px;
-    background: var(--bg-hover);
-    color: var(--text-muted);
-    font-size: 11px;
-    line-height: 18px;
-  }
-  .tag.warn {
-    background: var(--warn-soft);
-    color: var(--warn-text);
+    min-width: 0;
+    overflow: hidden;
   }
   .grow {
     flex: 1;
@@ -819,32 +748,6 @@
     color: var(--accent);
     font-size: var(--fs-small);
     font-weight: 600;
-  }
-  .viewed-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 26px;
-    padding: 0 10px 0 8px;
-    border: 1px solid var(--border);
-    border-radius: 13px;
-    color: var(--text-muted);
-    font-size: var(--fs-small);
-    cursor: pointer;
-    user-select: none;
-  }
-  .viewed-toggle:hover {
-    border-color: var(--border-strong);
-    color: var(--text);
-  }
-  .card.viewed .viewed-toggle {
-    border-color: transparent;
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-  .viewed-toggle input {
-    margin: 0;
-    accent-color: var(--accent);
   }
   .spacer {
     position: relative;
@@ -860,9 +763,6 @@
   .host.pending {
     visibility: hidden;
   }
-  .host.inline :global(.editor.original .gutter-delete) {
-    background: transparent;
-  }
   .veil {
     position: absolute;
     inset: 0;
@@ -874,7 +774,7 @@
   .bar {
     height: 9px;
     width: 46%;
-    border-radius: 5px;
+    border-radius: var(--radius-sm);
     background: var(--bg-hover);
   }
   .bar.short {
@@ -887,5 +787,6 @@
     height: 100%;
     padding: 0 20px;
     color: var(--text-muted);
+    font-size: var(--fs-small);
   }
 </style>

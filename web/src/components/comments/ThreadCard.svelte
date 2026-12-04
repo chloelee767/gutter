@@ -1,15 +1,19 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import type { Comment, ResolvedThread } from '../../../../src/shared/types';
   import * as actions from '../../lib/comments/actions';
   import { zoneContext } from '../../lib/comments/context';
   import { draftKeys, drafts } from '../../lib/comments/drafts';
-  import { absoluteTime, firstLine, plural, relativeTime, threadLineLabel } from '../../lib/comments/format';
+  import { absoluteTime, firstLine, plural, relativeTime, threadLocationLabel } from '../../lib/comments/format';
   import { clock, threadUi } from '../../lib/comments/ui.svelte';
+  import { popover } from '../../lib/overlay';
   import { app } from '../../lib/state.svelte';
+  import Icon from '../Icon.svelte';
   import CommentBody from './CommentBody.svelte';
   import Composer from './Composer.svelte';
+  import OldSideBadge from './OldSideBadge.svelte';
 
-  let { thread, mappedFromOld = false }: { thread: ResolvedThread; mappedFromOld?: boolean } = $props();
+  let { thread, rendered = false }: { thread: ResolvedThread; rendered?: boolean } = $props();
 
   const ctx = zoneContext();
   const reviewId = $derived(app.review?.id ?? '');
@@ -24,6 +28,8 @@
   let showOriginal = $state(false);
   let menuFor = $state<string | null>(null);
   let confirmDelete = $state<string | null>(null);
+  /** comment id -> its "Comment actions" button, where a dismissed delete confirm gives focus back. */
+  const actionButtons: Record<string, HTMLButtonElement> = {};
 
   const replyKey = $derived(draftKeys.reply(reviewId, thread.id));
   let replyText = $state('');
@@ -57,6 +63,13 @@
     }
   }
 
+  /** Like the new-thread composer's Cancel: the text goes, and the box is back to "Reply…". */
+  function cancelReply() {
+    drafts.remove(replyKey);
+    replyText = '';
+    ctx.focusEditor();
+  }
+
   async function submitReply(body: string) {
     if (await run(() => actions.reply(thread, body))) {
       drafts.remove(replyKey);
@@ -75,19 +88,31 @@
     else drafts.set(draftKeys.edit(reviewId, c.id), v);
   }
 
-  function endEdit(c: Comment) {
+  function discardEdit(c: Comment) {
     delete edits[c.id];
     drafts.remove(draftKeys.edit(reviewId, c.id));
+  }
+
+  /** Like the other composers: a closed edit box gives the keyboard back to the code. */
+  function endEdit(c: Comment) {
+    discardEdit(c);
+    ctx.focusEditor();
   }
 
   async function saveEdit(c: Comment, body: string) {
     if (await run(() => actions.editComment(c, body))) endEdit(c);
   }
 
+  async function dismissDelete(c: Comment) {
+    confirmDelete = null;
+    await tick();
+    actionButtons[c.id]?.focus({ preventScroll: true });
+  }
+
   async function remove(c: Comment) {
     confirmDelete = null;
     if (await run(() => actions.deleteComment(thread, c))) {
-      endEdit(c);
+      discardEdit(c);
       if (c.id === root?.id) drafts.remove(replyKey);
       ctx.focusEditor();
     }
@@ -105,45 +130,23 @@
     threadUi.toggle(thread);
   }
 
-  function menu(node: HTMLElement) {
-    const onDown = (e: MouseEvent) => {
-      if (!node.contains(e.target as Node)) menuFor = null;
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        menuFor = null;
-      }
-    };
-    window.addEventListener('mousedown', onDown, true);
-    node.addEventListener('keydown', onKey);
-    node.querySelector<HTMLElement>('[role=menuitem]')?.focus({ preventScroll: true });
-    return {
-      destroy() {
-        window.removeEventListener('mousedown', onDown, true);
-        node.removeEventListener('keydown', onKey);
-      },
-    };
-  }
-
   const summary = $derived(root ? firstLine(root.body) : '');
+  const location = $derived(threadLocationLabel(thread, { rendered }));
 </script>
 
 {#snippet chevron(open: boolean)}
-  <svg class="chev" class:open viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"
-    ><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg
-  >
+  <span class="chev" class:open><Icon name="chevron-right" size={12} /></span>
 {/snippet}
 
 {#snippet badges()}
-  {#if mappedFromOld}<span class="gc-badge" title="Comment on the old version of this file">old</span>{/if}
+  {#if thread.side === 'old'}<OldSideBadge />{/if}
   {#if anchorState === 'orphaned'}
-    <span class="gc-badge warn" title="The commented code is gone from this version of the file">outdated</span>
+    <span class="badge warn" title="The commented code is gone from this version of the file">outdated</span>
   {:else if anchorState === 'changed'}
-    <span class="gc-badge warn" title="The commented code changed after this comment was written">code changed since comment</span>
+    <span class="badge warn" title="The commented code changed after this comment was written">code changed since comment</span>
   {/if}
-  {#if resolved}<span class="gc-badge success">resolved</span>{/if}
+  <!-- "Resolved by X" says it where the resolver is known. -->
+  {#if resolved && !thread.resolvedBy}<span class="badge success">resolved</span>{/if}
 {/snippet}
 
 <article
@@ -168,10 +171,10 @@
     </button>
   {:else}
     <header class="bar">
-      <button type="button" class="gc-icon chev-btn" onclick={toggleCollapsed} aria-expanded="true" title="Collapse thread">
+      <button type="button" class="icon-btn sm chev-btn" onclick={toggleCollapsed} aria-expanded="true" title="Collapse thread">
         {@render chevron(true)}
       </button>
-      <span class="where">{threadLineLabel(thread)}</span>
+      {#if location}<span class="where">{location}</span>{/if}
       {@render badges()}
       {#if anchorState === 'changed'}
         <button type="button" class="gc-link" onclick={() => (showOriginal = !showOriginal)} aria-expanded={showOriginal}>
@@ -179,7 +182,7 @@
         </button>
       {/if}
       <span class="spacer"></span>
-      <button type="button" class="gc-btn" class:success={!resolved} disabled={busy} onclick={toggleStatus}>
+      <button type="button" class="btn sm" class:success={!resolved} disabled={busy} onclick={toggleStatus}>
         {resolved ? 'Reopen' : 'Resolve'}
       </button>
     </header>
@@ -202,19 +205,20 @@
             <div class="menu-wrap">
               <button
                 type="button"
-                class="gc-icon more"
+                class="icon-btn sm more"
                 aria-label="Comment actions"
+                bind:this={actionButtons[c.id]}
                 aria-haspopup="menu"
                 aria-expanded={menuFor === c.id}
                 onclick={() => (menuFor = menuFor === c.id ? null : c.id)}>⋯</button
               >
               {#if menuFor === c.id}
-                <div class="gc-menu" role="menu" use:menu>
-                  <button type="button" role="menuitem" onclick={() => startEdit(c)}>Edit</button>
+                <div class="popover gc-menu" role="menu" tabindex="-1" use:popover={() => (menuFor = null)}>
+                  <button type="button" class="menu-row" role="menuitem" onclick={() => startEdit(c)}>Edit</button>
                   <button
                     type="button"
                     role="menuitem"
-                    class="danger"
+                    class="menu-row danger"
                     onclick={() => {
                       menuFor = null;
                       confirmDelete = c.id;
@@ -225,6 +229,23 @@
             </div>
           {/if}
         </div>
+        {#if edits[c.id] !== undefined}
+          <div class="edit">
+            <Composer
+              bind:value={edits[c.id]}
+              pristine={c.body}
+              placeholder="Edit comment"
+              autofocus
+              submitLabel="Save"
+              {busy}
+              oninput={(v) => updateEdit(c, v)}
+              onsubmit={(body) => saveEdit(c, body)}
+              oncancel={() => endEdit(c)}
+            />
+          </div>
+        {:else}
+          <div class="body"><CommentBody body={c.body} /></div>
+        {/if}
         {#if confirmDelete === c.id}
           <div
             class="confirm"
@@ -234,7 +255,8 @@
             onkeydown={(e) => {
               if (e.key === 'Escape') {
                 e.preventDefault();
-                confirmDelete = null;
+                e.stopPropagation();
+                dismissDelete(c);
               }
             }}
           >
@@ -246,26 +268,10 @@
               {/if}
             </span>
             <span class="spacer"></span>
-            <button type="button" class="gc-btn ghost" onclick={() => (confirmDelete = null)}>Cancel</button>
+            <button type="button" class="btn sm ghost" onclick={() => dismissDelete(c)}>Cancel</button>
             <!-- svelte-ignore a11y_autofocus -->
-            <button type="button" class="gc-btn danger" autofocus disabled={busy} onclick={() => remove(c)}>Delete</button>
+            <button type="button" class="btn sm danger-solid" autofocus disabled={busy} onclick={() => remove(c)}>Delete</button>
           </div>
-        {/if}
-        {#if edits[c.id] !== undefined}
-          <div class="edit">
-            <Composer
-              bind:value={edits[c.id]}
-              pristine={c.body}
-              autofocus
-              submitLabel="Save"
-              {busy}
-              oninput={(v) => updateEdit(c, v)}
-              onsubmit={(body) => saveEdit(c, body)}
-              oncancel={() => endEdit(c)}
-            />
-          </div>
-        {:else}
-          <div class="body"><CommentBody body={c.body} /></div>
         {/if}
       </div>
     {/each}
@@ -283,6 +289,7 @@
         {busy}
         oninput={(v) => drafts.set(replyKey, v)}
         onsubmit={submitReply}
+        oncancel={cancelReply}
       />
     </div>
   {/if}
@@ -291,7 +298,7 @@
 <style>
   .gc-card {
     box-sizing: border-box;
-    border: 1px solid var(--border-soft);
+    border: 1px solid var(--border);
     border-radius: var(--radius);
     background: var(--bg-elev);
     padding: 6px 10px 8px;
@@ -352,7 +359,7 @@
     color: var(--text-faint);
   }
   .chev {
-    display: block;
+    display: inline-flex;
     color: var(--text-faint);
     transition: transform 120ms ease;
     flex: none;
@@ -426,6 +433,11 @@
   }
   .edit {
     margin-top: 4px;
+  }
+  .btn.success:hover:not(:disabled) {
+    border-color: transparent;
+    background: var(--success-soft);
+    color: var(--success-text);
   }
   .more {
     opacity: 0;

@@ -6,7 +6,7 @@ import { api, ApiRequestError } from './api';
 import { attachComments, type AttachOptions, type CommentsAttachment } from './comments';
 import { hasDiff } from './features';
 import { findEntry } from './files';
-import { activeSurface, inStream, type EditorSurface } from './flow.svelte';
+import { activeSurface, cardFor, inStream, onCursorCardChange, type EditorSurface } from './flow.svelte';
 import { linkBaseModel, lspDidClose, lspDidSave, scheduleDidChange } from './lsp';
 import { oldLineToModifiedAnchor } from './linemap';
 import { isMarkdownPath, type RenderedDocHandle } from './rendered';
@@ -28,7 +28,7 @@ import {
 import { baseEditorOptions, diffEditorOptions, DIFF_SIZE_LIMIT, liveEditorOptions, monaco } from './monaco';
 import { isPlainRelPath } from './paths';
 import { settings, updateSettings } from './settings.svelte';
-import { collapseAllUnchanged, collapseUnchangedAt } from './unchanged';
+import { collapseAllUnchanged, collapseUnchangedAt, revealUnchangedAt } from './unchanged';
 import { app, notify, refreshReview, type Location } from './state.svelte';
 import type { TextOffsets } from './textoffsets';
 import { hunkRanges, hunkReveal, type Hunk } from './vim/hunks';
@@ -155,6 +155,7 @@ class EditorController {
   private resizeObserver: ResizeObserver | null = null;
   private hostWidth = 0;
   private renderedDoc: RenderedDocHandle | null = null;
+  private cursorMark: { decorations: monaco.editor.IEditorDecorationsCollection; dispose: (() => void)[] } | null = null;
   private renderedScroll = new Map<string, number>(); // view-state key -> scrollTop of the rendered view
   /** Text the rendered view shows: the head model's, kept in sync (disk reloads replace the model content). */
   renderedSource = $state.raw<RenderedSource | null>(null);
@@ -162,9 +163,10 @@ class EditorController {
   mount(diffHost: HTMLElement, codeHost: HTMLElement): void {
     this.diffHost = diffHost;
     this.codeHost = codeHost;
-    // With fixedOverflowWidgets, Monaco mounts the context menu in a shadow root inside the host element, outside
-    // .monaco-editor. The theme stylesheet does not reach into that shadow root, so the menu relies on inheriting
-    // the --vscode-* color variables, which Monaco only defines on .monaco-editor/.monaco-component.
+    // With fixedOverflowWidgets, Monaco mounts its context views (eg. the code action list; its context menu is off)
+    // in a shadow root inside the host element, outside .monaco-editor. The theme stylesheet does not reach into that
+    // shadow root, so they rely on inheriting the --vscode-* color variables, which Monaco only defines on
+    // .monaco-editor/.monaco-component.
     diffHost.classList.add('monaco-component');
     codeHost.classList.add('monaco-component');
     this.resizeObserver = new ResizeObserver((entries) => {
@@ -237,18 +239,6 @@ class EditorController {
     app.diffMode = inline ? 'inline' : 'side-by-side';
     this.trackEditor(this.diff.getOriginalEditor());
     this.trackEditor(this.diff.getModifiedEditor());
-    for (const editor of [this.diff.getOriginalEditor(), this.diff.getModifiedEditor()]) {
-      (editor as monaco.editor.IStandaloneCodeEditor).addAction({
-        id: 'gutter.unchanged.collapse',
-        label: 'Collapse Unchanged Lines Here',
-        contextMenuGroupId: 'navigation',
-        contextMenuOrder: 9,
-        run: () => {
-          editor.focus();
-          if (!this.collapseUnchanged('cursor')) notify('No unchanged lines to collapse here');
-        },
-      });
-    }
     this.diff.onDidUpdateDiff(() => {
       // Only the old->new mapping changed: keep threads where unsaved edits moved them.
       if (workspace.inline) for (const a of this.attachments) a.refresh({ force: false });
@@ -741,7 +731,7 @@ class EditorController {
     let entry: ModelEntry;
     const reused = !!existing && !opts.reload && !existing.model.isDisposed();
     if (existing && reused) {
-      // Model prefetched for a peek widget (or visited before): reuse it, but fetch metadata for the breadcrumb.
+      // Model prefetched for a preview (or visited before): reuse it, but fetch metadata for the breadcrumb.
       entry = existing;
       opened = {
         absPath,
@@ -847,8 +837,11 @@ class EditorController {
     const threadId = (loc.kind === 'review-file' ? loc.threadId : undefined) ?? opts.threadId;
     const initial = this.initialReveal;
     this.initialReveal = false;
-    if (settings.vimKeys && s.layout === 'diff' && !opts.viewState && !opts.reload && !threadId && (line || !remembered)) {
-      void this.settleCursor(s, editor, initial && !line);
+    if (s.layout === 'diff' && !opts.reload && !threadId) {
+      // A target (a line, a history entry, the position remembered for this file) is revealed; else vim keeps the
+      // cursor on a shown line.
+      if (line || opts.viewState || remembered) void this.settleCursor(s, editor, 'reveal');
+      else if (settings.vimKeys) void this.settleCursor(s, editor, initial ? 'first-hunk' : 'shown-line');
     }
     this.active = editor;
     this.updateStatus(editor);
@@ -1005,17 +998,26 @@ class EditorController {
   }
 
   /**
-   * vim, once the diff is computed (unless the cursor moved meanwhile): the review's first file opens on its first
-   * hunk, like `]f`; otherwise a cursor inside a hidden unchanged region (line 1 of a new file, `:N`, a link) goes
-   * to the nearest shown line, where Monaco draws it anyway.
+   * Once the diff is computed (unless the cursor moved meanwhile), where Monaco has not handled the cursor itself:
+   * - `reveal`: a target the cursor was put on before the diff was computed, or by restoreViewState, may sit in a
+   *   hidden unchanged region; Monaco expands one only on a cursor move, so expand it here (without Monaco's
+   *   internals, vim falls back to `shown-line`).
+   * - `first-hunk` (vim): the review's first file opens on its first hunk, like `]f`.
+   * - `shown-line` (vim): a cursor left in a hidden region (line 1 of a file) goes to the nearest shown line, where
+   *   Monaco draws it anyway.
    */
-  private async settleCursor(s: Shown, editor: ICodeEditor, landOnFirstHunk: boolean): Promise<void> {
+  private async settleCursor(s: Shown, editor: ICodeEditor, mode: 'reveal' | 'first-hunk' | 'shown-line'): Promise<void> {
     const before = editor.getPosition();
     const diff = this.diff;
     if (!diff || !before || !(await diffComputed(diff)) || this.shown !== s || !editor.getPosition()?.equals(before)) return;
+    const side = !workspace.inline && editor === diff.getOriginalEditor() ? 'old' : 'new';
+    if (mode === 'reveal' && revealUnchangedAt(diff, side, before.lineNumber)) {
+      editor.revealPositionInCenterIfOutsideViewport(before, monaco.editor.ScrollType.Immediate);
+      return;
+    }
+    if (mode === 'reveal' && !settings.vimKeys) return;
     const model = editor.getModel();
-    if (landOnFirstHunk && model) {
-      const side = !workspace.inline && editor === diff.getOriginalEditor() ? 'old' : 'new';
+    if (mode === 'first-hunk' && model) {
       const first = hunkRanges(diff.getLineChanges() ?? [], side, model.getLineCount())[0];
       if (first && this.activeEditor() === editor) {
         this.revealHunk(first);
@@ -1268,8 +1270,11 @@ class EditorController {
     return { path: s.path, hunks: hunkRanges(s.diff.getLineChanges() ?? [], side, model.getLineCount()), cursorLine: editor.getPosition()?.lineNumber ?? 1 };
   }
 
-  /** `]c` landing: cursor on the hunk's first non-blank; centered when it fits with context, else near the top. */
-  revealHunk(hunk: Hunk): void {
+  /**
+   * `]c` landing: cursor on the hunk's first non-blank; centered when it fits with context, else near the top. With
+   * `focus: false` the keyboard stays where it is and the cursor line is marked instead.
+   */
+  revealHunk(hunk: Hunk, opts: { focus?: boolean } = {}): void {
     const editor = this.activeEditor();
     const model = editor?.getModel();
     if (!editor || !model) return;
@@ -1278,14 +1283,47 @@ class EditorController {
     const surface = this.streamSurface();
     if (surface) {
       surface.showLines(editor, hunk.start, hunk.end, 'center');
-      if (!editor.hasTextFocus()) editor.focus();
-      return;
+    } else {
+      const visibleLines = Math.max(1, Math.floor(editor.getLayoutInfo().height / editor.getOption(monaco.editor.EditorOption.lineHeight)));
+      const scroll = hunkReveal(hunk, visibleLines, HUNK_REVEAL_CONTEXT);
+      if (scroll.kind === 'center') editor.revealLinesInCenter(hunk.start, hunk.end, monaco.editor.ScrollType.Immediate);
+      else editor.setScrollTop(editor.getTopForLineNumber(scroll.line), monaco.editor.ScrollType.Immediate);
     }
-    const visibleLines = Math.max(1, Math.floor(editor.getLayoutInfo().height / editor.getOption(monaco.editor.EditorOption.lineHeight)));
-    const scroll = hunkReveal(hunk, visibleLines, HUNK_REVEAL_CONTEXT);
-    if (scroll.kind === 'center') editor.revealLinesInCenter(hunk.start, hunk.end, monaco.editor.ScrollType.Immediate);
-    else editor.setScrollTop(editor.getTopForLineNumber(scroll.line), monaco.editor.ScrollType.Immediate);
-    if (this.focusInMainArea() && !editor.hasTextFocus()) editor.focus();
+    const focus = opts.focus !== false && (surface !== null || this.focusInMainArea());
+    if (focus && !editor.hasTextFocus()) editor.focus();
+    this.markCursorLine(editor);
+  }
+
+  /**
+   * An editor without the keyboard shows no cursor (and stream cards no current line): the cursor line is marked.
+   * One mark at a time; it goes when the cursor moves, an editor takes the keyboard, another card takes the cursor or
+   * the editor goes away.
+   */
+  markCursorLine(editor: ICodeEditor): void {
+    this.clearCursorMark();
+    const line = editor.getPosition()?.lineNumber;
+    if (!line || editor.hasTextFocus()) return;
+    const decorations = editor.createDecorationsCollection([
+      { range: new monaco.Range(line, 1, line, 1), options: { isWholeLine: true, className: 'gutter-cursor-line' } },
+    ]);
+    const clear = () => this.clearCursorMark();
+    const onFocusIn = (e: FocusEvent) => {
+      if (e.target instanceof Element && e.target.closest('.monaco-editor')) clear();
+    };
+    document.addEventListener('focusin', onFocusIn);
+    const disposables = [editor.onDidChangeCursorPosition(clear), editor.onDidChangeModel(clear), editor.onDidDispose(clear)];
+    this.cursorMark = {
+      decorations,
+      dispose: [...disposables.map((d) => () => d.dispose()), onCursorCardChange(clear), () => document.removeEventListener('focusin', onFocusIn)],
+    };
+  }
+
+  private clearCursorMark(): void {
+    const mark = this.cursorMark;
+    if (!mark) return;
+    this.cursorMark = null;
+    mark.decorations.clear();
+    for (const dispose of mark.dispose) dispose();
   }
 
   /** After hidden unchanged regions were shown or hidden: keep the cursor line on screen. */
@@ -1318,6 +1356,20 @@ class EditorController {
     return (this.streamSurface()?.attachments ?? this.attachments).find((a) => a.editor === editor) ?? null;
   }
 
+  /** After a thread was revealed (comments drawer): the keyboard goes to its editor, on its line, or to the rendered view. */
+  focusThread(path: string, threadId: string): void {
+    const attachments = inStream() ? (cardFor(path)?.surface()?.attachments ?? []) : this.renderedView() ? [] : this.attachments;
+    for (const a of attachments) {
+      const stop = a.threadStops().find((s) => s.threadId === threadId);
+      const model = a.editor.getModel();
+      if (!stop || !model) continue;
+      a.editor.setPosition({ lineNumber: stop.line, column: model.getLineFirstNonWhitespaceColumn(stop.line) || 1 }, 'vim');
+      a.editor.focus();
+      return;
+    }
+    this.focus();
+  }
+
   /** Side-by-side diff: comments wired into the side that is not active. */
   otherSideAttachment(): CommentsAttachment | null {
     const s = this.streamSurface();
@@ -1333,11 +1385,9 @@ class EditorController {
     return this.shown?.layout === 'diff' ? this.diff : null;
   }
 
-  goToChange(direction: 'next' | 'previous'): boolean {
-    const diff = this.shownDiff();
-    if (!diff) return false;
-    diff.goToDiff(direction);
-    return true;
+  /** The active editor is a side of a diff editor. */
+  activeInDiff(): boolean {
+    return this.shownDiff() !== null;
   }
 
   /**
@@ -1381,8 +1431,23 @@ class EditorController {
     return this.activeEditor()?.getModel() ?? null;
   }
 
-  /** Palette `:N` on a model without a file location; vim: first non-blank, never a hidden line (like `NG`). */
-  revealLine(line: number): void {
+  /** A jump inside the file on screen (definition, reference): the cursor moves in place, the all-files view stays. */
+  revealPosition(editor: ICodeEditor, position: monaco.IPosition): void {
+    const surface = this.streamSurface();
+    const surfaceEditors: (ICodeEditor | null | undefined)[] = [surface?.code, surface?.diff?.getOriginalEditor(), surface?.diff?.getModifiedEditor()];
+    if (surface && surfaceEditors.includes(editor)) {
+      // Before the cursor moves: the card would otherwise scroll it only just on screen, at an edge.
+      surface.showLines(editor, position.lineNumber, position.lineNumber, 'centerIfOutside');
+      editor.setPosition(position);
+    } else {
+      editor.setPosition(position);
+      editor.revealPositionInCenterIfOutsideViewport(position, monaco.editor.ScrollType.Immediate);
+    }
+    editor.focus();
+  }
+
+  /** Palette `:N[:C]` in the file on screen; vim: first non-blank, never a hidden line (like `NG`). */
+  revealLine(line: number, column: number | null = null): void {
     if (this.shown?.rendered) {
       this.renderedDoc?.revealLine(line);
       this.renderedDoc?.focus();
@@ -1391,8 +1456,8 @@ class EditorController {
     const editor = this.activeEditor();
     const model = editor?.getModel();
     if (!editor || !model) return;
-    const column = settings.vimKeys ? model.getLineFirstNonWhitespaceColumn(Math.min(line, model.getLineCount())) || 1 : 1;
-    const pos = { lineNumber: line, column };
+    const firstColumn = settings.vimKeys ? model.getLineFirstNonWhitespaceColumn(Math.min(line, model.getLineCount())) || 1 : 1;
+    const pos = { lineNumber: line, column: column ?? firstColumn };
     editor.setPosition(pos);
     const surface = this.streamSurface();
     if (surface) surface.showLines(editor, line, line, 'center');

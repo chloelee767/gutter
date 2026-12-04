@@ -4,7 +4,7 @@ import { realpathSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { GutterError, type LspHub } from '../core/contracts.js';
-import type { LspRequest, LspResponse, LspStatus } from '../shared/types.js';
+import type { LspFiles, LspRequest, LspResponse, LspStatus } from '../shared/types.js';
 import { Allowlist } from './allowlist.js';
 import { loadConfigs, matchLanguage, type ServerConfig } from './configs.js';
 import { LspServer, type HubLogger } from './server.js';
@@ -298,6 +298,13 @@ class Hub implements LspHub {
 
   languageFor(absPath: string): string | null {
     return matchLanguage(this.configs, absPath)?.config.id ?? null;
+  }
+
+  lspFiles(): LspFiles {
+    return {
+      filenames: [...new Set(this.configs.flatMap((c) => c.filenames))],
+      extensions: [...new Set(this.configs.flatMap((c) => c.extensions))],
+    };
   }
 
   async shutdown(): Promise<void> {

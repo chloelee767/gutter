@@ -39,7 +39,7 @@ export function isVimEditor(editor: ICodeEditor): boolean {
   return registry.has(editor);
 }
 
-/** Main editors outside INSERT; with vim on, also every other editor (peek previews), where vim keys do not run. */
+/** Main editors outside INSERT; with vim on, also every other editor (previews), where vim keys do not run. */
 export function blocksTyping(editor: ICodeEditor): boolean {
   return settings.vimKeys && (!isVimEditor(editor) || vim.mode !== 'insert');
 }

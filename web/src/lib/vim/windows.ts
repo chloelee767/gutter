@@ -4,6 +4,23 @@ import { clampNormal, motionTarget, type Pos, type TextLines } from './motions';
 /** The file tree list and its filter box: `Ctrl-w` treats both as the tree pane. */
 export const TREE_PANE_SELECTOR = '[data-vim-pane="tree"], [data-vim-pane="tree-filter"]';
 
+/** Panels whose keys are their own (the comments drawer, the context menu): no stream or vim keys, except `Ctrl-w`. */
+const OWN_KEYS_SELECTOR = '[data-own-keys]';
+
+export function ownsKeys(el: Element | null): boolean {
+  return !!el?.closest(OWN_KEYS_SELECTOR);
+}
+
+/**
+ * Who gets a key pressed in a panel that owns its keys: the panel, or vim for a `Ctrl-w` sequence (`Ctrl-w l` leaves
+ * the panel for the code). null = not such a panel. `pending`: vim's pending keys (`^W` after `Ctrl-w`).
+ */
+export function ownKeysRoute(e: KeyboardEvent, pending: string): 'panel' | 'ctrl-w' | null {
+  if (!ownsKeys(e.target instanceof Element ? e.target : null)) return null;
+  const ctrlW = e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'w';
+  return ctrlW || pending.startsWith('^W') ? 'ctrl-w' : 'panel';
+}
+
 export type Pane = 'tree' | 'old' | 'new';
 export type Side = 'old' | 'new';
 

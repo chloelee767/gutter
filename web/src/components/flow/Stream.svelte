@@ -3,9 +3,8 @@
   import { renderMarkdown } from '../../lib/comments/markdown';
   import { reviewTree } from '../../lib/files';
   import { editors } from '../../lib/editors.svelte';
-  import { cardFor, dropCursorCardIfOffScreen, flow, inStream, setStreamScroller, settleStreamCursor, streamFile } from '../../lib/flow.svelte';
+  import { CARD_HEADER_H, cardFor, dropCursorCardIfOffScreen, flow, inStream, setStreamScroller, settleStreamCursor, streamFile } from '../../lib/flow.svelte';
   import { vim } from '../../lib/vim/mode.svelte';
-  import { targetLabel } from '../../lib/format';
   import { settings } from '../../lib/settings.svelte';
   import { app } from '../../lib/state.svelte';
   import { workspace } from '../../lib/workspace.svelte';
@@ -19,17 +18,13 @@
 
   const review = $derived(app.review!);
   const order = $derived(reviewTree(review).order);
-  const inline = $derived(settings.diffMode === 'inline' || scrollerW < INLINE_BREAKPOINT);
-  const body = $derived(review.pr?.body?.trim() ? renderMarkdown(review.pr.body) : null);
-  const totals = $derived.by(() => {
-    let add = 0;
-    let del = 0;
-    for (const f of review.files) {
-      add += Math.max(0, f.additions);
-      del += Math.max(0, f.deletions);
-    }
-    return { add, del };
+  // Dragging a panel's edge across the breakpoint would switch every diff back and forth: decide on the drop.
+  let layoutW = $state(1200);
+  $effect(() => {
+    if (!flow.resizing) layoutW = scrollerW;
   });
+  const inline = $derived(settings.diffMode === 'inline' || layoutW < INLINE_BREAKPOINT);
+  const body = $derived(review.pr?.body?.trim() ? renderMarkdown(review.pr.body) : null);
 
   let spyFrame = 0;
 
@@ -37,7 +32,7 @@
   function spy(): void {
     spyFrame = 0;
     if (!el || !inStream()) return;
-    const line = el.scrollTop + 56;
+    const line = el.scrollTop + CARD_HEADER_H + 16;
     let current: string | null = order[0]?.path ?? null;
     for (const entry of order) {
       const card = cardFor(entry.path);
@@ -85,18 +80,14 @@
       {:else}
         <h1>{review.title}</h1>
       {/if}
-      <div class="meta">
-        {#if review.pr}
+      {#if review.pr}
+        <div class="meta">
           <span>{review.pr.author}</span>
-          <span class="mono">{review.pr.baseRef} ← {review.pr.headRef}</span>
-        {:else}
-          <span class="mono">{targetLabel(review.target)}</span>
-        {/if}
-        <span>{order.length} {order.length === 1 ? 'file' : 'files'}</span>
-        <span class="mono"><span class="add-count">+{totals.add}</span> <span class="del-count">−{totals.del}</span></span>
-      </div>
+          <span class="mono">{review.pr.baseRef} → {review.pr.headRef}</span>
+        </div>
+      {/if}
       {#each review.warnings as warning, i (i)}
-        <div class="warning">{warning}</div>
+        <div class="banner warn warning">{warning}</div>
       {/each}
       {#if body}
         <details class="desc">
@@ -113,9 +104,10 @@
     {/if}
 
     {#if order.length === 0}
-      <div class="empty">No changes in this review.</div>
+      <div class="empty-state">No changes in this review.</div>
     {:else}
-      <div class="end">End of changes</div>
+      <!-- Tall enough that the last card, however short, can scroll to the top and become the current file. -->
+      <div class="end" style:min-height="{scrollerH - CARD_HEADER_H - 16}px">End of changes</div>
     {/if}
   </div>
 </div>
@@ -132,16 +124,16 @@
   .column {
     display: flex;
     flex-direction: column;
-    gap: 14px;
-    padding: 4px 18px 40vh 6px;
+    gap: 8px;
+    padding: 0 8px;
     min-width: 0;
   }
   .intro {
-    padding: 14px 6px 6px;
+    padding: 8px 4px 4px;
   }
   h1 {
     margin: 0;
-    font-size: 21px;
+    font-size: var(--fs-xl);
     font-weight: 650;
     letter-spacing: -0.015em;
     line-height: 1.25;
@@ -156,6 +148,7 @@
   .meta {
     display: flex;
     flex-wrap: wrap;
+    align-items: baseline;
     gap: 6px 16px;
     margin-top: 6px;
     color: var(--text-muted);
@@ -163,16 +156,13 @@
   }
   .warning {
     margin-top: 8px;
-    padding: 6px 10px;
+    border: 0;
     border-radius: var(--radius);
-    background: var(--warn-soft);
-    color: var(--warn-text);
-    font-size: var(--fs-small);
   }
   .desc {
-    margin-top: 12px;
-    border: 1px solid var(--card-border);
-    border-radius: var(--card-radius);
+    margin-top: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
     background: var(--bg);
   }
   .desc summary {
@@ -187,8 +177,7 @@
     padding: 2px 16px 14px;
     max-width: 860px;
   }
-  .end,
-  .empty {
+  .end {
     padding: 28px 0;
     text-align: center;
     color: var(--text-faint);

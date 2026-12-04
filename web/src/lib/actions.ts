@@ -4,9 +4,10 @@ import { api } from './api';
 import { editors } from './editors.svelte';
 import { adjacentCommentedFile, commentedFiles, hasDiff, NO_DIFF_NOTICE, viewedEnabled } from './features';
 import { adjacentFile, findEntry, setViewed } from './files';
-import { flow, inStream, revealInStream, scrollToFile, setCursorCard, streamAvailable, streamFile } from './flow.svelte';
+import { activateCard, closeRailOverlayForNavigation, flow, inStream, revealInStream, scrollToFile, setCursorCard, showSidebar, sidebarShown, streamAvailable, streamFile } from './flow.svelte';
 import { back, forward, navigate } from './navigation';
 import { monaco } from './monaco';
+import { trackOverlayFocusOrCode } from './overlayfocus';
 import { applyEditability } from './models';
 import { vim, setVimMode } from './vim/mode.svelte';
 import { settings, updateSettings } from './settings.svelte';
@@ -14,17 +15,29 @@ import { app, applyReview, notify } from './state.svelte';
 import { workspace } from './workspace.svelte';
 
 export function openFile(path: string, opts: { focusEditor?: boolean } = {}): void {
-  if (revealInStream({ kind: 'review-file', path })) return;
+  // From the narrow window's file list overlay, which goes away: the file takes the keyboard.
+  const fromOverlay = closeRailOverlayForNavigation();
+  const revealed = revealInStream({ kind: 'review-file', path });
+  if (revealed) {
+    if (fromOverlay) landFromOverlay(path, revealed);
+    return;
+  }
   const shown = navigate({ kind: 'review-file', path });
-  if (!opts.focusEditor) return;
+  if (!opts.focusEditor && !fromOverlay) return;
   const navigations = editors.navigationCount();
   const origin = document.activeElement;
   void shown.then(() => {
     // Moved on meanwhile (another file, the filter box, the palette): leave focus where the user put it.
-    if (editors.navigationCount() !== navigations || document.activeElement !== origin) return;
+    if (editors.navigationCount() !== navigations || (!fromOverlay && document.activeElement !== origin)) return;
     if (editors.availableSides().length > 0) editors.focus();
     else focusEditorlessView();
   });
+}
+
+/** In the all-files view, vim keys take the file's code; the view's own keys (vim off) work from the page. */
+function landFromOverlay(path: string, revealed: Promise<void>): void {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  if (settings.vimKeys) void revealed.then(() => activateCard(path));
 }
 
 /**
@@ -80,16 +93,6 @@ function adjacentCommentedTarget(direction: 1 | -1, count: number, opts: { unvie
   return target;
 }
 
-export function nextFile(direction: 1 | -1): void {
-  const target = adjacentFileTarget(direction);
-  if (target) openFile(target);
-}
-
-export function nextUnviewedFile(): void {
-  const target = adjacentFileTarget(1, 1, { unviewedOnly: true });
-  if (target) openFile(target);
-}
-
 /** Marks the shown review file viewed (a plain file has nothing to mark); returns the next unviewed file to open. */
 export async function markViewedTarget(): Promise<string | null> {
   if (!viewedEnabled(app.review)) {
@@ -101,21 +104,12 @@ export async function markViewedTarget(): Promise<string | null> {
   return adjacentFileTarget(1, 1, { unviewedOnly: true });
 }
 
-/** Alt+V: mark the current file viewed and move on (quietly at the end); on an already viewed file, unmark it. */
-export async function toggleViewedAndAdvance(): Promise<void> {
-  if (!viewedEnabled(app.review)) {
-    notify(NO_DIFF_NOTICE);
-    return;
-  }
-  const entry = currentEntry();
-  if (!entry) return;
-  if (entry.viewed) {
-    await setViewed(entry, false);
-    return;
-  }
-  await setViewed(entry, true);
-  const next = adjacentFileTarget(1, 1, { unviewedOnly: true, quiet: true });
-  if (next) openFile(next);
+/** Unmarks a viewed file in place (no next file); otherwise the same as markViewedTarget. */
+export async function toggleViewedTarget(): Promise<string | null> {
+  const entry = viewedEnabled(app.review) ? currentEntry() : null;
+  if (!entry?.viewed) return markViewedTarget();
+  await setViewed(entry, false);
+  return null;
 }
 
 /** vim `M`: never toggles. */
@@ -187,19 +181,45 @@ export function changeFontSize(delta: number): void {
 }
 
 export function toggleSidebar(): void {
-  updateSettings({ sidebarCollapsed: !settings.sidebarCollapsed });
+  showSidebar(!sidebarShown());
 }
 
-export function showSidebarTab(tab: 'files' | 'comments'): void {
-  if (tab === 'comments') {
-    flow.commentsOpen = true;
+let drawerFocus: { restore(): void } | null = null;
+
+/** The drawer takes the keyboard when it opens (FlowShell); closing it from inside gives the keyboard back. */
+export function toggleComments(): void {
+  if (flow.commentsOpen) {
+    closeComments();
     return;
   }
-  updateSettings({ sidebarCollapsed: false });
+  drawerFocus = trackOverlayFocusOrCode();
+  flow.commentsOpen = true;
+}
+
+export function closeComments(): void {
+  if (!flow.commentsOpen) return;
+  const hadFocus = !!document.activeElement?.closest('[data-comments-drawer]');
+  flow.commentsOpen = false;
+  if (hadFocus) drawerFocus?.restore();
+  drawerFocus = null;
+}
+
+/** All-files view: the keyboard into the code at the cursor (a landing without the keyboard left it marked). */
+export function focusStreamCode(): void {
+  if (editors.activeEditor()) editors.focus();
+  else notify('No code on screen');
+}
+
+/** All-files view, vim keys off: an Esc nothing else used gives the keyboard back to the view's keys. */
+export function leaveStreamCode(): void {
+  const editor = editors.focusedEditor();
+  if (!inStream() || !editor || !(document.activeElement instanceof HTMLElement)) return;
+  document.activeElement.blur();
+  editors.markCursorLine(editor);
 }
 
 export function focusFileTree(): void {
-  showSidebarTab('files');
+  showSidebar(true);
   workspace.treeFocusPending = true;
 }
 
@@ -246,6 +266,27 @@ export function copyCurrentPath(): void {
   const view = workspace.view;
   if (view.kind === 'single' && view.opened) void copyText(view.opened.absPath, 'Copied path');
   else if (workspace.currentPath) void copyText(workspace.currentPath, 'Copied path');
+}
+
+/** The selection, or the cursor line with its newline when nothing is selected (like Mod+C). */
+export function copySelection(): void {
+  const editor = editors.activeEditor();
+  const model = editor?.getModel();
+  const selection = editor?.getSelection();
+  if (!model || !selection) return;
+  const text = selection.isEmpty() ? model.getLineContent(selection.positionLineNumber) + '\n' : model.getValueInRange(selection);
+  void copyText(text);
+}
+
+/** Runs a Monaco command (or an action added with addAction) in the active editor. */
+export function runInActiveEditor(id: string): void {
+  const editor = editors.activeEditor();
+  if (!editor) return;
+  editor.focus();
+  // Actions added with addAction() are found by getAction(); most built-in navigation is only a command.
+  const added = editor.getAction(id);
+  if (added) void added.run();
+  else editor.trigger('gutter', id, null);
 }
 
 export { back, forward };

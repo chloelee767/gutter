@@ -1,11 +1,15 @@
-// The Comments tab filter, shared with the rendered markdown view (which applies its open/resolved part).
+// The comments drawer's filter, remembered per review. It only filters the drawer: editors and the rendered view
+// always show every thread (resolved ones collapsed).
+import { app } from '../state.svelte';
 import { FILTERS, type ThreadFilter } from './panel';
 
-const FILTER_KEY = 'gutter:comments-filter';
+export function filterStorageKey(reviewId: string): string {
+  return `gutter:comments-filter:${reviewId}`;
+}
 
-function loadFilter(): ThreadFilter {
+export function loadFilter(reviewId: string): ThreadFilter {
   try {
-    const v = localStorage.getItem(FILTER_KEY);
+    const v = localStorage.getItem(filterStorageKey(reviewId));
     if (v && FILTERS.some((f) => f.id === v)) return v as ThreadFilter;
   } catch {
     // ignore
@@ -13,12 +17,22 @@ function loadFilter(): ThreadFilter {
   return 'open';
 }
 
-export const commentsFilter = $state({ value: loadFilter() });
+/** Choices made in this page, by review id; until then the stored one. */
+const chosen = $state<Record<string, ThreadFilter>>({});
+
+export const commentsFilter = {
+  get value(): ThreadFilter {
+    const id = app.review?.id;
+    return id ? (chosen[id] ?? loadFilter(id)) : 'open';
+  },
+};
 
 export function setCommentsFilter(filter: ThreadFilter): void {
-  commentsFilter.value = filter;
+  const id = app.review?.id;
+  if (!id) return;
+  chosen[id] = filter;
   try {
-    localStorage.setItem(FILTER_KEY, filter);
+    localStorage.setItem(filterStorageKey(id), filter);
   } catch {
     // ignore
   }

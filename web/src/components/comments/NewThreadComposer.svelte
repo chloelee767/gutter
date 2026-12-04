@@ -5,6 +5,7 @@
   import { lineLabel } from '../../lib/comments/format';
   import { app, notify } from '../../lib/state.svelte';
   import Composer from './Composer.svelte';
+  import OldSideBadge from './OldSideBadge.svelte';
 
   let {
     model,
@@ -17,8 +18,6 @@
       staleDraft: boolean;
       /** Focus on open (not for drafts restored when a file opens). */
       autofocus: boolean;
-      /** Side shown in the label (inline diffs show both sides in one editor). */
-      showSide: boolean;
       isDirty: () => boolean;
       onclose: () => void;
       oncreated: (thread: ResolvedThread) => void;
@@ -62,9 +61,10 @@
 <div class="gc-card gc-new">
   <div class="head">
     <span class="title">New comment</span>
-    <span class="where">{model.showSide ? `${model.side} ` : ''}{'range' in model ? 'selection' : lineLabel(model.startLine, model.endLine)}</span>
+    <span class="where">{'range' in model ? 'selection' : lineLabel(model.startLine, model.endLine)}</span>
+    {#if model.side === 'old'}<OldSideBadge />{/if}
     {#if model.staleDraft}
-      <span class="gc-badge warn" title="This draft was written against another version of the file; check the {'range' in model ? 'selection' : 'lines'}">restored draft -- file changed</span>
+      <span class="badge warn" title="This draft was written against another version of the file; check the {'range' in model ? 'selection' : 'lines'}">restored draft -- file changed</span>
     {/if}
   </div>
   <Composer

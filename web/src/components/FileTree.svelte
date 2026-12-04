@@ -1,16 +1,18 @@
 <script lang="ts">
   import type { FileEntry } from '../../../src/shared/types';
   import { openFile } from '../lib/actions';
-  import { setViewed, reviewTree, viewedProgress } from '../lib/files';
-  import { statusLetter, statusWord } from '../lib/format';
+  import { setViewed, reviewTree } from '../lib/files';
+  import { formatCounts, statusLetter, statusWord } from '../lib/format';
   import { fuzzyFilter, highlightSegments } from '../lib/fuzzy';
+  import { viewedCheckboxTitle } from '../lib/commands';
   import { loadLocal, saveLocal, settings } from '../lib/settings.svelte';
   import { app } from '../lib/state.svelte';
   import { ancestorKeys, buildFileTree, GENERATED_GROUP_KEY, visibleRows, type Row } from '../lib/tree';
   import { workspace } from '../lib/workspace.svelte';
   import Icon from './Icon.svelte';
+  import ViewedToggle from './ViewedToggle.svelte';
 
-  const ROW_H = 24;
+  const ROW_H = 24; // --row-h
   const OVERSCAN = 12;
 
   const review = $derived(app.review!);
@@ -57,7 +59,7 @@
       if (f.additions > 0) add += f.additions;
       if (f.deletions > 0) del += f.deletions;
     }
-    return { add, del, ...viewedProgress(review) };
+    return formatCounts(add, del);
   });
 
   const start = $derived(Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN));
@@ -236,11 +238,6 @@
     if (!positions) return [{ text: name, hit: false }];
     return highlightSegments(name, positions, entry.path.length - name.length);
   }
-
-  function counts(entry: FileEntry): string {
-    if (entry.binary) return 'bin';
-    return '';
-  }
 </script>
 
 <div class="tree-pane">
@@ -258,13 +255,11 @@
   </div>
   <div class="summary">
     <span>{review.files.length} {review.files.length === 1 ? 'file' : 'files'}</span>
-    <span class="add-count">+{totals.add}</span>
-    <span class="del-count">−{totals.del}</span>
-    <span class="spacer"></span>
-    <span class="muted" title="Viewed files (generated files not counted)">{totals.viewed}/{totals.total} viewed</span>
+    {#if totals.add}<span class="add-count">{totals.add}</span>{/if}
+    {#if totals.del}<span class="del-count">{totals.del}</span>{/if}
   </div>
   <div
-    class="list"
+    class="tree-list"
     role="tree"
     tabindex="0"
     data-vim-pane="tree"
@@ -274,13 +269,13 @@
     onkeydown={onListKey}
   >
     {#if rows.length === 0}
-      <div class="empty muted">{filter ? 'No matching files' : 'No changes'}</div>
+      <div class="empty-state">{filter ? 'No matching files' : 'No changes'}</div>
     {/if}
-    <div class="spacer-box" style:height="{rows.length * ROW_H}px">
+    <div class="tree-spacer" style:height="{rows.length * ROW_H}px">
       {#each visible as { row, index } (row.key)}
         {@const isCurrent = row.kind === 'file' && row.node.path === workspace.currentPath}
         <div
-          class="row {row.kind}"
+          class="tree-row {row.kind}"
           class:current={isCurrent}
           class:selected={row.key === selectedKey}
           class:generated={row.kind === 'file' && row.node.entry.generated}
@@ -295,30 +290,20 @@
         >
           {#if row.kind === 'file'}
             {@const e = row.node.entry}
-            <span class="status st-{statusLetter(e.status)}" title={statusWord(e.status)}>{statusLetter(e.status)}</span>
+            <span class="status-letter st-{statusLetter(e.status)}" title={statusWord(e.status)}>{statusLetter(e.status)}</span>
             <span class="name" title={e.oldPath ? `${e.oldPath} → ${e.path}` : e.path}>
               {#each nameSegments(e, row.node.name) as seg, si (si)}{#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}
               {#if matches}<span class="dir faint">{row.node.path.slice(0, row.node.path.length - row.node.name.length - 1)}</span>{/if}
             </span>
             {#if e.threadCount > 0}<span class="threads" title="Open comment threads"><Icon name="comment" size={12} />{e.threadCount}</span>{/if}
+            {@const counts = formatCounts(e.additions, e.deletions)}
             <span class="counts">
-              {#if e.binary}<span class="faint">{counts(e)}</span>{:else}
-                {#if e.additions > 0}<span class="add-count">+{e.additions}</span>{/if}
-                {#if e.deletions > 0}<span class="del-count">−{e.deletions}</span>{/if}
+              {#if e.binary}<span class="faint">bin</span>{:else}
+                {#if counts.add}<span class="add-count">{counts.add}</span>{/if}
+                {#if counts.del}<span class="del-count">{counts.del}</span>{/if}
               {/if}
             </span>
-            <button
-              class="viewed"
-              class:on={e.viewed}
-              title={e.viewed ? 'Viewed (click to unmark)' : 'Mark as viewed'}
-              aria-label={e.viewed ? 'Unmark viewed' : 'Mark viewed'}
-              onclick={(ev) => {
-                ev.stopPropagation();
-                void setViewed(e, !e.viewed);
-              }}
-            >
-              {#if e.viewed}<Icon name="check" size={12} />{/if}
-            </button>
+            <ViewedToggle compact checked={e.viewed} title={viewedCheckboxTitle()} onchange={(viewed) => void setViewed(e, viewed)} />
           {:else if row.kind === 'dir'}
             <span class="chev"><Icon name={row.collapsed ? 'chevron-right' : 'chevron-down'} size={12} /></span>
             <span class="name dirname" title={row.node.path}>{row.node.name}</span>
@@ -335,12 +320,6 @@
 </div>
 
 <style>
-  .tree-pane {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    min-height: 0;
-  }
   .filter {
     padding: 8px 8px 4px;
   }
@@ -348,129 +327,28 @@
     display: flex;
     gap: 6px;
     padding: 2px 10px 6px;
-    font-size: 11px;
+    font-size: var(--fs-xs);
     color: var(--text-muted);
     border-bottom: 1px solid var(--border);
   }
-  .spacer {
-    flex: 1;
+  .tree-row.file {
+    padding-right: 2px; /* the viewed toggle's hit area is wider than its mark */
   }
-  .list {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    overflow-x: hidden;
-    position: relative;
-    outline: none;
-  }
-  .spacer-box {
-    position: relative;
-  }
-  .row {
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 0;
-    height: 24px;
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    padding-right: 6px;
-    cursor: pointer;
-    font-size: var(--fs-small);
-    user-select: none;
-  }
-  .row:hover {
-    background: var(--bg-hover);
-  }
-  .row.current {
-    background: var(--bg-active);
-  }
-  .list:focus-visible .row.selected,
-  .list:focus .row.selected {
-    box-shadow: inset 0 0 0 1px var(--accent);
-  }
-  .row.generated {
+  .tree-row.generated {
     opacity: 0.62;
-  }
-  .status {
-    width: 12px;
-    flex: none;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 600;
-    text-align: center;
-  }
-  .chev {
-    width: 12px;
-    flex: none;
-    color: var(--text-faint);
-  }
-  .name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .dirname {
-    color: var(--text-muted);
   }
   .group-label {
     font-weight: 600;
     color: var(--text-muted);
     text-transform: uppercase;
-    font-size: 10.5px;
+    font-size: var(--fs-xs);
     letter-spacing: 0.04em;
   }
-  .dir {
-    margin-left: 6px;
-    font-size: 11px;
-  }
-  mark {
-    background: none;
-    color: var(--accent);
-    font-weight: 600;
-  }
   .count {
-    font-size: 11px;
-  }
-  .threads {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    color: var(--accent);
-    font-size: 11px;
+    font-size: var(--fs-xs);
   }
   .counts {
     display: inline-flex;
     gap: 4px;
-    font-family: var(--font-mono);
-    font-size: 10.5px;
-  }
-  .viewed {
-    flex: none;
-    width: 15px;
-    height: 15px;
-    padding: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid var(--border-strong);
-    border-radius: 3px;
-    background: var(--bg);
-    cursor: pointer;
-    color: var(--accent-fg);
-  }
-  .viewed:hover {
-    border-color: var(--accent);
-  }
-  .viewed.on {
-    background: var(--accent);
-    border-color: var(--accent);
-  }
-  .empty {
-    padding: 14px;
-    font-size: var(--fs-small);
   }
 </style>

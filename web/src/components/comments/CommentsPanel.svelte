@@ -1,11 +1,14 @@
 <script lang="ts">
   import type { ResolvedThread } from '../../../../src/shared/types';
   import '../../lib/comments/comments.css';
-  import { firstLine, plural, relativeTime, threadLineLabel } from '../../lib/comments/format';
+  import { firstLine, plural, relativeTime, threadLocationLabel } from '../../lib/comments/format';
   import { FILTERS, filterCounts, groupThreads, type ThreadFilter } from '../../lib/comments/panel';
   import { commentsFilter, setCommentsFilter } from '../../lib/comments/filter.svelte';
   import { addCommentKeys, clock } from '../../lib/comments/ui.svelte';
+  import { editors } from '../../lib/editors.svelte';
+  import OldSideBadge from './OldSideBadge.svelte';
   import { hasDiff } from '../../lib/features';
+  import { settings } from '../../lib/settings.svelte';
   import { app, openLocation } from '../../lib/state.svelte';
 
   const filter = $derived(commentsFilter.value);
@@ -20,15 +23,18 @@
   const flat = $derived(groups.flatMap((g) => g.threads.map((t) => ({ t, path: g.path }))));
   const tabStopId = $derived(flat.some((r) => r.t.id === focusedId) ? focusedId : (flat[0]?.t.id ?? null));
 
-  function open(t: ResolvedThread, path: string) {
+  async function open(t: ResolvedThread, path: string) {
     focusedId = t.id;
-    openLocation({
+    const origin = document.activeElement;
+    await openLocation({
       kind: 'review-file',
       path,
       side: t.side,
       line: t.resolution.startLine ?? t.resolution.nearLine ?? undefined,
       threadId: t.id,
     });
+    // Moved on meanwhile (another row, the editor): leave focus where the user put it.
+    if (document.activeElement === origin) editors.focusThread(path, t.id);
   }
 
   function focusRow(id: string | undefined) {
@@ -70,29 +76,31 @@
 </script>
 
 <div class="gutter-comments panel">
-  <div class="filters" role="tablist" aria-label="Filter threads" tabindex="-1" onkeydown={onFilterKeydown}>
-    {#each FILTERS as f (f.id)}
-      <button
-        type="button"
-        role="tab"
-        data-filter={f.id}
-        aria-selected={filter === f.id}
-        tabindex={filter === f.id ? 0 : -1}
-        class:active={filter === f.id}
-        onclick={() => setCommentsFilter(f.id)}
-      >
-        {f.label}<span class="n">{counts[f.id]}</span>
-      </button>
-    {/each}
+  <div class="filters">
+    <div class="seg" role="tablist" aria-label="Filter threads" tabindex="-1" onkeydown={onFilterKeydown}>
+      {#each FILTERS as f (f.id)}
+        <button
+          type="button"
+          role="tab"
+          data-filter={f.id}
+          aria-selected={filter === f.id}
+          tabindex={filter === f.id ? 0 : -1}
+          class:active={filter === f.id}
+          onclick={() => setCommentsFilter(f.id)}
+        >
+          {f.label}<span class="n">{counts[f.id]}</span>
+        </button>
+      {/each}
+    </div>
   </div>
 
   {#if threads.length === 0}
-    <div class="empty">
-      <p class="empty-title">No comments yet</p>
-      <p>Hover a line number and click <span class="plus">+</span> (drag to cover several lines), or select lines and press <kbd>{addCommentKeys}</kbd>.</p>
+    <div class="empty-state">
+      <p class="title">No comments yet</p>
+      <p>Hover a line number and click <span class="plus">+</span> (drag to cover several lines), or select lines and press <kbd>{addCommentKeys}</kbd>{#if settings.vimKeys} (vim: <kbd>gcc</kbd>, or <kbd>gc</kbd> in VISUAL){/if}.</p>
     </div>
   {:else if groups.length === 0}
-    <div class="empty">
+    <div class="empty-state">
       <p>No {filter === 'all' ? '' : filter} threads.</p>
       {#if filter !== 'all'}<button type="button" class="gc-link" onclick={() => setCommentsFilter('all')}>Show all {counts.all}</button>{/if}
     </div>
@@ -122,14 +130,14 @@
           >
             <span class="text">{root ? firstLine(root.body) || '(empty)' : '(no comments)'}</span>
             <span class="meta">
-              <span class="where">{threadLineLabel(t)}</span>
-              {#if t.side === 'old'}<span class="gc-badge" title="On the old (base) side">old</span>{/if}
+              {#if threadLocationLabel(t, { rendered: false })}<span class="where">{threadLocationLabel(t, { rendered: false })}</span>{/if}
+              {#if t.side === 'old'}<OldSideBadge />{/if}
               {#if t.resolution.state === 'orphaned'}
-                <span class="gc-badge warn">outdated</span>
+                <span class="badge warn">outdated</span>
               {:else if t.resolution.state === 'changed'}
-                <span class="gc-badge warn" title="Code changed since comment">changed</span>
+                <span class="badge warn" title="Code changed since comment">changed</span>
               {/if}
-              {#if t.status === 'resolved'}<span class="gc-badge success">resolved</span>{/if}
+              {#if t.status === 'resolved'}<span class="badge success">resolved</span>{/if}
               <span class="spacer"></span>
               {#if root}<span class="author">{root.author}</span>{/if}
               {#if replies > 0}<span class="replies" title={plural(replies, 'reply', 'replies')}>↩ {replies}</span>{/if}
@@ -150,37 +158,21 @@
     height: 100%;
   }
   .filters {
-    display: flex;
-    gap: 2px;
+    flex: none;
     padding: 6px 8px;
     border-bottom: 1px solid var(--border);
-    flex: none;
+  }
+  .filters .seg {
+    max-width: 100%;
     outline: none;
   }
-  .filters button {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    height: 22px;
-    padding: 0 7px;
-    border: none;
-    border-radius: var(--radius-sm);
-    background: none;
-    color: var(--text-muted);
-    font: inherit;
-    font-size: var(--fs-small);
-    cursor: pointer;
+  /* Four tabs fit the narrowest drawer (PANEL_MIN_WIDTH); a wider font shrinks them rather than spilling out. */
+  .filters .seg button {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    padding: 0 6px;
   }
-  .filters button:hover {
-    background: var(--bg-hover);
-    color: var(--text);
-  }
-  .filters button.active {
-    background: var(--bg-active);
-    color: var(--text);
-    font-weight: 600;
-  }
-  .filters button:focus-visible,
   .row:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: -2px;
@@ -200,7 +192,7 @@
     margin-top: 8px;
     padding: 6px 10px 2px;
     border-top: 1px solid var(--border);
-    font-size: 11px;
+    font-size: var(--fs-xs);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.04em;
@@ -266,7 +258,7 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    font-size: 11px;
+    font-size: var(--fs-xs);
     color: var(--text-faint);
     min-width: 0;
   }
@@ -286,18 +278,12 @@
   time {
     white-space: nowrap;
   }
-  .empty {
-    padding: 16px 14px;
-    color: var(--text-muted);
-    font-size: var(--fs-small);
+  .empty-state {
+    padding: var(--sp-6) var(--sp-5);
     line-height: 1.5;
   }
-  .empty p {
-    margin: 0 0 6px;
-  }
-  .empty-title {
-    color: var(--text);
-    font-weight: 600;
+  .empty-state p {
+    margin: 0;
   }
   .plus {
     display: inline-flex;
@@ -305,18 +291,10 @@
     justify-content: center;
     width: 14px;
     height: 14px;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     background: var(--accent);
     color: var(--accent-fg);
     font-weight: 600;
     line-height: 1;
-  }
-  kbd {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    padding: 0 4px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    background: var(--bg-sunken);
   }
 </style>

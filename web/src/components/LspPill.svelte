@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { LspStatus } from '../../../src/shared/types';
+  import { lspLanguageLabel } from '../lib/format';
   import { fetchLspStatus, serverLanguageFor } from '../lib/lsp';
   import { languageFor } from '../lib/models';
-  import { clickOutside } from '../lib/outside';
+  import { popover } from '../lib/overlay';
   import { app } from '../lib/state.svelte';
   import { workspace } from '../lib/workspace.svelte';
 
@@ -16,6 +17,15 @@
     error: 'error',
     unavailable: 'unavailable',
     stopped: 'stopped',
+  };
+
+  const BADGE: Record<LspStatus['state'], string> = {
+    starting: 'warn',
+    indexing: 'warn',
+    ready: 'success',
+    error: 'danger',
+    unavailable: 'danger',
+    stopped: '',
   };
 
   const ACTIVE: ReadonlySet<LspStatus['state']> = new Set(['ready', 'indexing', 'starting']);
@@ -43,10 +53,11 @@
 
 <div class="wrap">
   <button
-    class="pill"
+    class="btn ghost sm pill"
     class:compact
     class:offline={!workspace.connected}
     onclick={toggle}
+    aria-expanded={open}
     title={workspace.connected ? 'Language servers' : 'Disconnected from the gutter server: language server state unknown'}
   >
     {#if statuses.length === 0}
@@ -55,27 +66,27 @@
       {#each statuses as s (s.languageId + s.root)}
         <span class="item">
           <span class="dot {s.state}"></span>
-          <span class="name">{s.serverName}</span>
+          <span class="name" title={s.serverName}>{lspLanguageLabel(s.languageId)}</span>
           {#if s.state !== 'ready' && !compact}<span class="state">{STATE_LABEL[s.state]}</span>{/if}
         </span>
       {/each}
     {/if}
   </button>
   {#if open}
-    <div class="popover menu" use:clickOutside={() => (open = false)}>
+    <div class="popover menu" role="dialog" aria-label="Language servers" tabindex="-1" use:popover={() => (open = false)}>
       {#if !workspace.connected}
-        <div class="empty">Disconnected from the gutter server; the states below may be out of date.</div>
+        <div class="empty-state">Disconnected from the gutter server; the states below may be out of date.</div>
       {/if}
       {#if statuses.length === 0}
-        <div class="empty">No language server started yet. One starts on the first hover or jump in a supported file.</div>
+        <div class="empty-state">No language server started yet. One starts on the first hover or jump in a supported file.</div>
       {/if}
       {#each statuses as s (s.languageId + s.root)}
         <div class="server">
           <div class="line">
             <span class="dot {s.state}"></span>
-            <strong>{s.serverName}</strong>
-            <span class="faint">{s.languageId}</span>
-            <span class="state-badge {s.state}">{STATE_LABEL[s.state]}</span>
+            <strong class="server-name" title={s.serverName}>{s.serverName}</strong>
+            <span class="faint">{lspLanguageLabel(s.languageId)}</span>
+            <span class="badge state-badge {BADGE[s.state]}">{STATE_LABEL[s.state]}</span>
           </div>
           {#if s.message}<div class="message">{s.message}</div>{/if}
           <div class="root mono faint" title={s.root}>{s.root}</div>
@@ -91,26 +102,12 @@
     position: relative;
   }
   .pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    height: 24px;
-    padding: 0 9px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    background: transparent;
-    cursor: pointer;
-    font-size: var(--fs-small);
-  }
-  .pill:hover {
-    background: var(--bg-hover);
+    gap: 8px;
+    color: var(--text);
   }
   .pill.compact {
-    height: 18px;
-    border: 0;
     padding: 0 6px;
-    border-radius: 3px;
-    font-size: 11px;
+    font-size: var(--fs-xs);
   }
   .pill.offline .dot {
     background: var(--text-faint);
@@ -149,8 +146,9 @@
   .menu {
     right: 0;
     top: calc(100% + 6px);
-    width: 340px;
-    padding: 4px;
+    width: min(340px, calc(100vw - 16px));
+    /* The top bar keeps its items on one line; the popover's text wraps. */
+    white-space: normal;
   }
   .server {
     padding: 8px;
@@ -164,27 +162,14 @@
     align-items: center;
     gap: 7px;
   }
+  .server-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .state-badge {
     margin-left: auto;
-    font-size: 11px;
-    padding: 0 6px;
-    border-radius: 8px;
-    background: var(--bg-hover);
-    color: var(--text-muted);
-  }
-  .state-badge.ready {
-    background: var(--success-soft);
-    color: var(--success);
-  }
-  .state-badge.error,
-  .state-badge.unavailable {
-    background: var(--danger-soft);
-    color: var(--danger);
-  }
-  .state-badge.indexing,
-  .state-badge.starting {
-    background: var(--warn-soft);
-    color: var(--warn);
   }
   .message {
     margin-top: 5px;
@@ -194,19 +179,18 @@
   }
   .root {
     margin-top: 4px;
-    font-size: 11px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    font-size: var(--fs-xs);
+    overflow-wrap: anywhere;
   }
   .small {
-    font-size: 11px;
+    font-size: var(--fs-xs);
     margin-top: 3px;
   }
-  .empty {
-    padding: 8px;
-    font-size: var(--fs-small);
-    color: var(--text-muted);
+  /* Very narrow windows: the dots alone (the popover names the servers). */
+  @media (max-width: 699px) {
+    .pill.compact .name {
+      display: none;
+    }
   }
   @keyframes pulse {
     50% {

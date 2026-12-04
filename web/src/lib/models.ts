@@ -215,10 +215,9 @@ export function forceReadOnly(editor: monaco.editor.ICodeEditor, message: string
 }
 
 const NORMAL_MODE_MESSAGE = 'NORMAL mode -- press i to edit';
-const PEEK_READ_ONLY_MESSAGE = 'Read-only preview while vim keys are on -- open the file to edit';
 
-// Every editor showing one of our models follows the model's editability -- including Monaco's peek
-// previews, which would otherwise let you type into GOROOT or a read-only PR checkout.
+// Every editor showing one of our models follows the model's editability, so nobody types into GOROOT or a
+// read-only PR checkout. Previews (the locations picker) are forced read-only instead (forceReadOnly).
 export function applyEditability(editor: monaco.editor.ICodeEditor): void {
   const forced = alwaysReadOnly.get(editor);
   if (forced !== undefined) {
@@ -234,7 +233,7 @@ export function applyEditability(editor: monaco.editor.ICodeEditor): void {
   const vimEditor = isVimEditor(editor);
   editor.updateOptions({
     readOnly: !editable || blocked,
-    readOnlyMessage: editable && blocked ? { value: vimEditor ? NORMAL_MODE_MESSAGE : PEEK_READ_ONLY_MESSAGE } : baseEditorOptions().readOnlyMessage,
+    readOnlyMessage: editable && blocked ? { value: NORMAL_MODE_MESSAGE } : baseEditorOptions().readOnlyMessage,
     cursorStyle: settings.vimKeys && vimEditor && vim.mode !== 'insert' ? 'block' : 'line',
   });
 }

@@ -8,11 +8,9 @@
   import { api } from '../lib/api';
   import { DIRTY_MESSAGE } from '../lib/comments/actions';
   import { ZONE_CONTEXT, type ZoneContext } from '../lib/comments/context';
-  import { commentsFilter } from '../lib/comments/filter.svelte';
   import { drafts } from '../lib/comments/drafts';
   import { hasDiff } from '../lib/features';
   import { plural } from '../lib/comments/format';
-  import { shownInDocument } from '../lib/comments/panel';
   import { addCommentKeys, threadUi } from '../lib/comments/ui.svelte';
   import { editors } from '../lib/editors.svelte';
   import { replaceHashWithCurrent, revealDir } from '../lib/navigation';
@@ -31,7 +29,7 @@
     type HighlightRange,
   } from '../lib/render/sourcemap';
   import { commentableSelection, highlightsFor, isExternalHref, lineToOffset, linkTarget, type RenderedDocHandle, type RenderedScroll } from '../lib/rendered';
-  import { formatKeys } from '../lib/shortcuts';
+  import { formatKeys } from '../lib/keys';
   import { app, notify, openLocation } from '../lib/state.svelte';
   import type { TextOffsets } from '../lib/textoffsets';
   import { formatHash } from '../lib/urlstate';
@@ -102,11 +100,8 @@
   const zone: ZoneContext = { focusEditor: () => scroller?.focus({ preventScroll: true }) };
   setContext(ZONE_CONTEXT, zone);
 
-  /** Shown despite the filter until the next navigation to a thread (or to another file, which remounts this). */
-  let revealedId = $state<string | null>(null);
-  /** The Comments tab filter's open/resolved choice applies here too. */
-  const shownThreads = $derived(shownInDocument(threads, commentsFilter.value, revealedId));
-  const threadHighlights = $derived(highlightsFor(shownThreads, path, offsets));
+  /** Every thread, like the editors: resolved ones collapsed (the drawer's filter is the drawer's). */
+  const threadHighlights = $derived(highlightsFor(threads, path, offsets));
   /** Composers whose offsets are in the shown text get a pending highlight. */
   const highlights = $derived.by<HighlightRange[]>(() => {
     if (dirty || !offsets) return threadHighlights;
@@ -115,9 +110,9 @@
       .map((c) => ({ id: c.id, start: offsets.toModel(c.range.start), end: offsets.toModel(c.range.end), className: 'm-pending' }));
     return [...threadHighlights, ...pending];
   });
-  const fileThreads = $derived(shownThreads.filter((t) => t.path === path && t.side === 'new'));
+  const fileThreads = $derived(threads.filter((t) => t.path === path && t.side === 'new'));
   /** Comments on removed lines (diff reviews) have no place in the rendered new version. */
-  const oldSideCount = $derived(shownThreads.filter((t) => t.path === path && t.side === 'old').length);
+  const oldSideCount = $derived(threads.filter((t) => t.path === path && t.side === 'old').length);
   /** Threads with a highlight, in document order. */
   const railThreads = $derived.by(() => {
     const byId = new Map(fileThreads.map((t) => [t.id, t]));
@@ -332,7 +327,6 @@
   }
 
   function revealThread(id: string): boolean {
-    revealedId = id;
     sync();
     const thread = fileThreads.find((t) => t.id === id);
     if (!thread) return false;
@@ -422,7 +416,7 @@
     composers.push({ id, range: sel.range, contentHash: sel.contentHash, autofocus: true, fallbackTop: sel.railTop });
   }
 
-  /** `Mod+Alt+C`: comment on the selected text. */
+  /** Add comment (its key, the bubble, the palette): comment on the selected text. */
   function commentOnSelection(): void {
     if (dirty) {
       notify(DIRTY_MESSAGE, 'error');
@@ -432,7 +426,7 @@
       notify(UNMATCHED_MESSAGE, 'error');
       return;
     }
-    const sel = readSelection();
+    const sel = readSelection() ?? selected;
     if (sel) openComposer(sel);
     else notify('Select some text in the document to comment on it');
   }
@@ -510,6 +504,7 @@
       }
     },
     stepThread,
+    commentOnSelection,
     focus: () => scroller?.focus({ preventScroll: true }),
   };
 
@@ -527,7 +522,7 @@
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
         if (docPath) openLocation({ kind: 'review-file', path: docPath });
-        else if (hasDiff(app.review)) notify('Folders are listed in the Files tab of a files review, not in a diff review');
+        else if (hasDiff(app.review)) notify('Folders open in the file list of a files review, not in a diff review');
         else revealDir(dirPath!);
       } else if (href.startsWith('#')) {
         e.preventDefault();
@@ -567,12 +562,6 @@
 
   function onKeydown(e: KeyboardEvent): void {
     if (e.defaultPrevented || (e.target as HTMLElement).closest('textarea, input, [role=menu], [role=alertdialog]')) return;
-    // Like Monaco's "Add Comment": Ctrl+Alt+C also on macOS, where Cmd+Opt+C is the browser's.
-    if (e.code === 'KeyC' && e.altKey && (e.metaKey || e.ctrlKey) && !e.shiftKey) {
-      e.preventDefault();
-      commentOnSelection();
-      return;
-    }
     if (e.key !== 'Escape') return;
     if (selected) {
       selected = null;
@@ -618,7 +607,10 @@
       if (e.shiftKey || e.key === 'Shift' || ((e.metaKey || e.ctrlKey) && e.key === 'a')) reportSelection();
     };
     const onSelectionChange = () => {
-      if (!pointerDown && window.getSelection()?.isCollapsed) selected = null;
+      // Focus moving to an input outside the document (the palette, to run Add comment) keeps the selection.
+      const el = document.activeElement;
+      const inputElsewhere = (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && !scroller.contains(el);
+      if (!pointerDown && !inputElsewhere && window.getSelection()?.isCollapsed) selected = null;
     };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('pointerup', onPointerUp);
@@ -643,11 +635,11 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div class="rendered-view" role="document" aria-label="Rendered {path}" data-rendered-view tabindex="0" bind:this={scroller} onscroll={onScroll} onkeydown={onKeydown}>
   {#if dirty}
-    <div class="notice"><Icon name="info" size={14} /><span>Unsaved edits are shown; comment highlights may be misplaced and new comments wait until you save.</span></div>
+    <div class="banner info notice"><Icon name="info" size={14} /><span>Unsaved edits are shown; comment highlights may be misplaced and new comments wait until you save.</span></div>
   {:else if !offsets}
-    <div class="notice"><Icon name="info" size={14} /><span>{UNMATCHED_MESSAGE}</span></div>
+    <div class="banner info notice"><Icon name="info" size={14} /><span>{UNMATCHED_MESSAGE}</span></div>
   {/if}
-  <div class="page">
+  <div class="page" class:bare={railThreads.length === 0 && composers.length === 0}>
     <div class="doc-column" bind:this={docColumn}>
       {#if oldSideCount > 0}
         <p class="old-side-hint">
@@ -667,7 +659,7 @@
             <div class="orphan-list">
               {#each orphans as thread (thread.id)}
                 <div class="orphan-card" id="rendered-card-{thread.id}" class:is-active={activeId === thread.id} onfocusin={() => activate(thread.id)}>
-                  <ThreadCard {thread} />
+                  <ThreadCard {thread} rendered />
                 </div>
               {/each}
             </div>
@@ -701,9 +693,6 @@
     </div>
 
     <aside class="rail gutter-comments" class:ready={railReady} style:min-height="{railMinHeight}px" bind:this={railEl} aria-label="Comments" data-rendered-rail data-keep-selection>
-      {#if railThreads.length === 0 && composers.length === 0}
-        <p class="rail-empty">No comments on this file.</p>
-      {/if}
       {#each railThreads as thread (thread.id)}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
@@ -718,7 +707,7 @@
           onmouseenter={() => (hoverId = thread.id)}
           onmouseleave={() => (hoverId = hoverId === thread.id ? null : hoverId)}
         >
-          <ThreadCard {thread} />
+          <ThreadCard {thread} rendered />
         </div>
       {/each}
       {#each composers as c (c.id)}
@@ -738,7 +727,6 @@
               contentHash: c.contentHash,
               staleDraft: c.contentHash !== contentHash,
               autofocus: c.autofocus,
-              showSide: false,
               isDirty: () => dirty,
               onclose: () => closeComposer(c.id),
               oncreated: (thread) => composerCreated(c.id, thread),
@@ -757,30 +745,28 @@
     overflow: auto;
     background: var(--bg);
     outline: none;
+    container: rendered-view / inline-size;
   }
   .notice {
     position: sticky;
     top: 0;
-    z-index: 3;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 5px 12px;
-    font-size: var(--fs-small);
-    background: var(--accent-soft);
-    border-bottom: 1px solid var(--border);
+    z-index: var(--z-sticky);
     backdrop-filter: blur(6px);
-  }
-  .notice :global(.icon) {
-    color: var(--accent);
   }
   .page {
     display: grid;
-    grid-template-columns: minmax(0, 760px) minmax(240px, 320px);
-    gap: 40px;
+    grid-template-columns: minmax(0, 760px) min(280px, 35%);
+    gap: 24px;
     justify-content: center;
     align-items: start;
-    padding: 28px 20px 120px 40px;
+    padding: 24px 16px 120px 24px;
+  }
+  /* No threads: on a stage too narrow for both, the rail is only a margin until a comment is started. Wider, the
+     rail stays reserved, so starting a comment does not move the text under the selection. */
+  @container rendered-view (max-width: 1100px) {
+    .page.bare {
+      grid-template-columns: minmax(0, 760px) 24px;
+    }
   }
   .doc-column {
     position: relative;
@@ -795,7 +781,7 @@
     height: 30px;
     padding: 0 12px 0 10px;
     border: 1px solid var(--border-strong);
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--bg-elev);
     color: var(--text);
     box-shadow: var(--shadow-pop);
@@ -868,13 +854,6 @@
   }
   .rail {
     position: relative;
-  }
-  .rail-empty {
-    margin: 0;
-    padding-left: 12px;
-    border-left: 2px solid var(--border);
-    color: var(--text-faint);
-    font-size: var(--fs-small);
   }
   .slot {
     position: absolute;

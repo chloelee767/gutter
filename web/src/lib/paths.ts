@@ -1,9 +1,22 @@
 // Human-friendly labels for absolute paths (file view breadcrumb, palette): repo-relative, Go module cache,
 // GOROOT, or ~-shortened.
+import type { LspFiles } from '../../../src/shared/types';
 
 export interface PathLabel {
   prefix: string | null; // e.g. "$GOROOT", "github.com/foo/bar@v1.2.3", "~"; null when repo-relative
   rest: string; // path after the prefix
+}
+
+/**
+ * A language server is configured for this file (the server's `matchLanguage` rule). Unknown, before the review has
+ * loaded, counts as yes: the request itself then says.
+ */
+export function hasLanguageServer(files: LspFiles | undefined, path: string): boolean {
+  if (!files) return true;
+  const base = path.slice(path.lastIndexOf('/') + 1);
+  if (files.filenames.includes(base)) return true;
+  const dot = base.lastIndexOf('.');
+  return dot > 0 && files.extensions.includes(base.slice(dot).toLowerCase());
 }
 
 /** A root-relative path that stays under the root as written: no empty, `.` or `..` segments. */

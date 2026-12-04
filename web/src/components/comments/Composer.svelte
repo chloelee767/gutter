@@ -66,6 +66,8 @@
       submit();
     } else if (e.key === 'Escape') {
       e.preventDefault();
+      // Handled here: the page's own Esc (vim off, all-files view: leave the code) must not also run.
+      e.stopPropagation();
       // Esc never throws typed text away: it closes an untouched editor, otherwise just leaves it.
       if (oncancel && value.trim() === pristine.trim()) oncancel();
       else {
@@ -99,9 +101,9 @@
       <span class="hint">{modKey}+Enter to {submitLabel.toLowerCase()} · Esc to leave · Markdown</span>
       <div class="buttons">
         {#if oncancel}
-          <button type="button" class="gc-btn ghost" disabled={busy} onclick={() => oncancel?.()}>Cancel</button>
+          <button type="button" class="btn sm ghost" disabled={busy} onclick={() => oncancel?.()}>Cancel</button>
         {/if}
-        <button type="button" class="gc-btn primary" disabled={!canSubmit} onclick={submit}>
+        <button type="button" class="btn sm primary" disabled={!canSubmit} onclick={submit}>
           {busy ? 'Saving…' : submitLabel}
         </button>
       </div>
@@ -137,7 +139,7 @@
   }
   textarea:focus {
     border-color: var(--accent);
-    box-shadow: 0 0 0 2px var(--accent-soft);
+    box-shadow: 0 0 0 2px var(--focus-ring);
   }
   .compact:not(.expanded) textarea {
     min-height: 0;

@@ -6,5 +6,5 @@
 </script>
 
 {#each model.threads as p (p.thread.id)}
-  <ThreadCard thread={p.thread} mappedFromOld={p.mappedFromOld} />
+  <ThreadCard thread={p.thread} />
 {/each}

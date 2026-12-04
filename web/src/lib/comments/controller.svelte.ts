@@ -147,46 +147,20 @@ export class CommentsController implements CommentsAttachment {
       editor.onDidChangeModelContent((e) => {
         if (e.isFlush) this.refresh();
       }),
-      this.addCommentAction(),
       ...this.permalinkActions(),
       undoNativeScroll(editor.getDomNode()),
     );
   }
 
-  /** "Add Comment" in the context menu + Mod+Alt+C, using the selected lines. */
-  private addCommentAction(): monaco.IDisposable {
-    const run = () => this.startCommentAtSelection();
+  /** "Open / Copy GitHub permalink" for the selected lines; the action table runs these by id. */
+  private permalinkActions(): monaco.IDisposable[] {
     // Inner editors of a standalone diff editor are standalone editors too; addAction is just not on ICodeEditor's type.
     const standalone = this.editor as Partial<monaco.editor.IStandaloneCodeEditor>;
-    if (typeof standalone.addAction === 'function') {
-      return standalone.addAction({
-        id: 'gutter.comments.add',
-        label: 'Add Comment',
-        // Cmd+Opt+C is taken by the browser on macOS (DevTools "inspect"); Ctrl+Opt+C is the Mac alternative.
-        keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Alt | monaco.KeyCode.KeyC, monaco.KeyMod.WinCtrl | monaco.KeyMod.Alt | monaco.KeyCode.KeyC],
-        contextMenuGroupId: '1_modification',
-        contextMenuOrder: 0,
-        run,
-      });
-    }
-    return this.editor.onKeyDown((e) => {
-      if (e.keyCode === monaco.KeyCode.KeyC && e.altKey && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        run();
-      }
-    });
-  }
-
-  /** "Open / Copy GitHub permalink" in the context menu and the palette (which runs these by id), for the selected lines. */
-  private permalinkActions(): monaco.IDisposable[] {
-    const standalone = this.editor as Partial<monaco.editor.IStandaloneCodeEditor>;
     if (typeof standalone.addAction !== 'function') return [];
-    const make = (mode: PermalinkMode, label: string, order: number) =>
+    const make = (mode: PermalinkMode, label: string) =>
       standalone.addAction!({
         id: `gutter.permalink.${mode}`,
         label,
-        contextMenuGroupId: '1_modification',
-        contextMenuOrder: order,
         run: () => {
           const sel = this.editor.getSelection();
           if (!sel) return;
@@ -198,7 +172,7 @@ export class CommentsController implements CommentsAttachment {
           void permalinkAt({ path: this.opts.path, side: this.opts.side, ...selectionToLines(sel) }, mode);
         },
       });
-    return [make('open', 'Open GitHub Permalink', 1), make('copy', 'Copy GitHub Permalink', 2)];
+    return [make('open', 'Open GitHub permalink'), make('copy', 'Copy GitHub permalink')];
   }
 
   /** Leaving a zone with the keyboard (Esc, resolve, delete). */
@@ -601,7 +575,6 @@ export class CommentsController implements CommentsAttachment {
           staleDraft: c.staleDraft,
           // focused by syncZones once in the editor (focus() is a no-op while it is being measured off-screen)
           autofocus: false,
-          showSide: !!this.opts.mapOldLineToModified,
           isDirty: () => this.opts.isDirty(),
           onclose: () => {
             close();
@@ -645,7 +618,7 @@ export class CommentsController implements CommentsAttachment {
 
   private cardWidth(): number {
     const info = this.editor.getLayoutInfo();
-    return Math.max(240, Math.min(MAX_CARD_WIDTH, info.contentWidth - info.verticalScrollbarWidth - 4));
+    return Math.max(160, Math.min(MAX_CARD_WIDTH, info.contentWidth - info.verticalScrollbarWidth - 4));
   }
 
   private updateWidths(): void {

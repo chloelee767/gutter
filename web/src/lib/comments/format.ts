@@ -48,3 +48,13 @@ export function threadLineLabel(thread: ResolvedThread): string {
   }
   return lineLabel(r.startLine, r.endLine);
 }
+
+/**
+ * Where a thread is, next to its badges (the side and outdated state are badges): its lines, nothing for a text
+ * selection in the rendered view (its highlight shows where it is) or for an outdated thread with no line left.
+ */
+export function threadLocationLabel(thread: ResolvedThread, opts: { rendered: boolean }): string {
+  if (opts.rendered && thread.granularity === 'chars') return '';
+  const label = threadLineLabel(thread);
+  return label === 'outdated' ? '' : label;
+}

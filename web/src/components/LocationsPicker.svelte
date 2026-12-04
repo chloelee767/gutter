@@ -1,11 +1,12 @@
 <script lang="ts">
-  // References / implementations as a list with a live preview: arrows or j/k move, Enter goes there, Esc closes.
+  // Definitions, references or implementations as a list with a live preview: arrows or j/k move, Enter goes there, Esc closes.
   import { onDestroy, onMount, tick } from 'svelte';
-  import { closeLocations, locations, type LocationItem } from '../lib/locations.svelte';
+  import { KEY_SEQUENCE_TIMEOUT_MS } from '../lib/keys';
+  import { closeLocations, goToLocation, locations, type LocationItem } from '../lib/locations.svelte';
   import { ensureModels } from '../lib/lsp';
   import { forceReadOnly } from '../lib/models';
+  import { closeOnBackdrop } from '../lib/overlay';
   import { baseEditorOptions, monaco } from '../lib/monaco';
-  import { navigateToUri } from '../lib/navigation';
 
   let panel: HTMLDivElement;
   let listEl: HTMLDivElement;
@@ -42,13 +43,19 @@
   }
 
   function accept(item: LocationItem | null = selected): void {
-    if (!item) return;
+    const origin = locations.origin;
+    if (!item || !origin) return;
     closeLocations({ refocus: false });
-    navigateToUri(item.uri, { lineNumber: item.range.startLineNumber, column: item.range.startColumn });
+    goToLocation(origin, item.uri, item.range);
   }
+
+  // `gg` like vim and the all-files view.
+  let gPressedAt = -Infinity;
 
   function onKeydown(e: KeyboardEvent): void {
     if (e.metaKey || e.altKey) return;
+    const gg = e.key === 'g' && !e.ctrlKey && performance.now() - gPressedAt < KEY_SEQUENCE_TIMEOUT_MS;
+    gPressedAt = e.key === 'g' && !gg ? performance.now() : -Infinity;
     const page = Math.max(1, Math.floor((listEl?.clientHeight ?? 300) / 26) - 2);
     const key = e.ctrlKey ? `C-${e.key}` : e.key;
     const actions: Record<string, () => void> = {
@@ -63,7 +70,9 @@
       PageUp: () => move(-page),
       'C-u': () => move(-page),
       Home: () => (locations.index = 0),
-      g: () => (locations.index = 0),
+      g: () => {
+        if (gg) locations.index = 0;
+      },
       End: () => (locations.index = items.length - 1),
       G: () => (locations.index = items.length - 1),
       Tab: () => moveFile(e.shiftKey ? -1 : 1),
@@ -140,30 +149,28 @@
   });
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="backdrop" onclick={(e) => e.target === e.currentTarget && closeLocations()}>
+<div class="overlay-backdrop" role="presentation" use:closeOnBackdrop={() => closeLocations()}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <div class="panel" role="dialog" aria-label={locations.title} tabindex="0" bind:this={panel} onkeydown={onKeydown}>
-    <header>
-      <span class="title">{locations.title}</span>
+  <div class="overlay-panel panel" role="dialog" aria-label={locations.title} tabindex="0" bind:this={panel} onkeydown={onKeydown}>
+    <header class="overlay-head">
+      <span class="overlay-title">{locations.title}</span>
       {#if locations.symbol}<code class="symbol">{locations.symbol}</code>{/if}
       {#if !locations.loading && fileCount > 1}<span class="faint">in {fileCount} files</span>{/if}
-      <span class="grow"></span>
-      <span class="keys"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>Tab</kbd> next file <kbd>↵</kbd> open <kbd>esc</kbd> close</span>
     </header>
     <div class="split">
       <div class="list" bind:this={listEl} role="listbox" aria-label="Locations">
         {#if locations.loading}
-          <div class="loading muted">Asking the language server…</div>
+          <div class="empty-state">Loading…</div>
         {/if}
         {#each items as item, i (i)}
           {#if item.firstOfFile}
             <div class="file">
               <span class="dir">{item.dir}</span><span class="name">{item.name}</span>
-              {#if item.inReview}<span class="in-review" title="This file is part of the review">in review</span>{/if}
+              {#if item.inReview}<span class="badge accent in-review" title="This file is part of the review">in review</span>{/if}
             </div>
           {/if}
           {@const seg = segments(item)}
+          <!-- svelte-ignore a11y_click_events_have_key_events (the panel owns the keys) -->
           <div
             class="item"
             class:selected={i === locations.index}
@@ -187,66 +194,27 @@
         {#if missing}<div class="no-preview muted">No preview for this file -- press Enter to open it.</div>{/if}
       </div>
     </div>
+    <div class="overlay-footer">
+      <span><kbd class="sm">↑↓</kbd><kbd class="sm">j</kbd><kbd class="sm">k</kbd> move</span>
+      <span><kbd class="sm">gg</kbd><kbd class="sm">G</kbd> top / bottom</span>
+      <span><kbd class="sm">Tab</kbd> next file</span>
+      <span><kbd class="sm">o</kbd><kbd class="sm">↵</kbd> open</span>
+      <span><kbd class="sm">q</kbd><kbd class="sm">esc</kbd> close</span>
+    </div>
   </div>
 </div>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 90;
-    display: grid;
-    place-items: start center;
-    padding-top: 9vh;
-    background: color-mix(in srgb, #000 28%, transparent);
-  }
   .panel {
-    display: flex;
-    flex-direction: column;
-    width: min(1180px, calc(100vw - 48px));
-    height: min(680px, 78vh);
-    border: 1px solid var(--border-strong);
-    border-radius: 12px;
-    background: var(--bg);
-    box-shadow: var(--shadow-pop);
-    overflow: hidden;
-    outline: none;
-  }
-  header {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    height: 44px;
-    padding: 0 14px;
-    border-bottom: 1px solid var(--border);
-    white-space: nowrap;
-  }
-  .title {
-    font-weight: 650;
+    width: 1180px;
+    height: min(680px, 80vh);
   }
   .symbol {
     padding: 1px 7px;
     border-radius: var(--radius-sm);
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--accent-text);
     font-weight: 600;
-  }
-  .grow {
-    flex: 1;
-  }
-  .keys {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    color: var(--text-faint);
-    font-size: 11px;
-  }
-  .keys kbd:not(:first-child) {
-    margin-left: 6px;
-  }
-  .keys kbd + kbd {
-    margin-left: 0;
   }
   .split {
     flex: 1;
@@ -256,12 +224,8 @@
   }
   .list {
     overflow-y: auto;
-    padding: 6px;
+    padding: 4px;
     border-right: 1px solid var(--border);
-    background: var(--bg-elev);
-  }
-  .loading {
-    padding: 14px 10px;
   }
   .file {
     display: flex;
@@ -284,20 +248,14 @@
     font-weight: 650;
   }
   .in-review {
-    flex: none;
     margin-left: 8px;
-    padding: 0 6px;
-    border-radius: 8px;
-    background: var(--accent-soft);
-    color: var(--accent);
-    font-size: 10.5px;
-    line-height: 16px;
+    align-self: center;
   }
   .item {
     display: flex;
     align-items: center;
     gap: 10px;
-    height: 26px;
+    height: var(--row-h-lg);
     padding: 0 8px;
     border-radius: var(--radius-sm);
     cursor: pointer;
@@ -308,8 +266,7 @@
     background: var(--bg-hover);
   }
   .item.selected {
-    background: var(--accent);
-    color: var(--accent-fg);
+    background: var(--bg-active);
   }
   .ln {
     flex: none;
@@ -317,11 +274,7 @@
     text-align: right;
     color: var(--text-faint);
     font-family: var(--font-mono);
-    font-size: 11px;
-  }
-  .item.selected .ln {
-    color: inherit;
-    opacity: 0.75;
+    font-size: var(--fs-xs);
   }
   .code {
     overflow: hidden;
@@ -331,12 +284,9 @@
     white-space: pre;
   }
   mark {
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     background: color-mix(in srgb, var(--warn) 30%, transparent);
     color: inherit;
-  }
-  .item.selected mark {
-    background: color-mix(in srgb, #fff 30%, transparent);
   }
   .preview {
     position: relative;

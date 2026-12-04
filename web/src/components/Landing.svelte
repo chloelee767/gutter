@@ -2,18 +2,21 @@
   import type { ReviewSummary } from '../../../src/shared/types';
   import { api } from '../lib/api';
   import { relativeTime } from '../lib/comments/format';
-  import { targetLabel } from '../lib/format';
+  import { revsLabel } from '../lib/format';
   import Icon from './Icon.svelte';
+  import Revs from './Revs.svelte';
+  import TopBar from './TopBar.svelte';
 
   let reviews = $state<ReviewSummary[] | null>(null);
   let error = $state<string | null>(null);
   let filter = $state('');
 
+
   const shown = $derived(
     (reviews ?? []).filter((r) => {
       const q = filter.trim().toLowerCase();
       if (!q) return true;
-      return `${r.repoName} ${r.title} ${targetLabel(r.target)} ${r.repoRoot}`.toLowerCase().includes(q);
+      return `${r.repoName} ${r.title} ${revsLabel(r)} ${r.repoRoot}`.toLowerCase().includes(q);
     }),
   );
 
@@ -33,10 +36,7 @@
 </script>
 
 <div class="page">
-  <header>
-    <span class="logo">gutter</span>
-    <span class="muted">local reviews</span>
-  </header>
+  <TopBar />
   <main>
     <div class="head">
       <h1>Reviews</h1>
@@ -45,29 +45,29 @@
       {/if}
     </div>
     {#if error}
-      <div class="empty">
+      <div class="empty-state empty">
         <p>Could not reach the gutter server: {error}</p>
-        <button class="btn" onclick={load}>Retry</button>
+        <button class="btn sm" onclick={load}>Retry</button>
       </div>
     {:else if reviews === null}
-      <div class="empty muted">Loading…</div>
+      <div class="empty-state">Loading…</div>
     {:else if reviews.length === 0}
-      <div class="empty">
-        <p>No reviews yet.</p>
-        <p class="muted">Run <code>gutter</code> in a git repository (or <code>gutter main</code>, <code>gutter pr 123</code>), or <code>gutter &lt;folder&gt;</code> to review plain files.</p>
+      <div class="empty-state empty">
+        <p class="title">No reviews yet.</p>
+        <p>Run <code>gutter</code> in a git repository (or <code>gutter main</code>, <code>gutter pr 123</code>), or <code>gutter &lt;folder&gt;</code> to review plain files.</p>
       </div>
     {:else}
       <ul class="list">
         {#each shown as r (r.id)}
           <li>
             <a class="row" href={`/r/${encodeURIComponent(r.id)}`}>
-              <Icon name={r.target.kind === 'pr' ? 'pull-request' : r.target.kind === 'files' ? 'folder' : 'branch'} size={15} />
+              <Icon name={r.target.kind === 'pr' ? 'pull-request' : r.target.kind === 'files' ? 'folder' : 'branch'} size={16} />
               <span class="main">
                 <span class="title">{r.title}</span>
-                <span class="sub"><span class="repo">{r.repoName}</span> · <span class="mono" class:tag={r.target.kind === 'files'}>{targetLabel(r.target)}</span></span>
+                <span class="sub"><span class="repo">{r.repoName}</span> · {#if r.target.kind === 'files'}<span class="badge">files</span>{:else}<Revs review={r} />{/if}</span>
               </span>
               <span class="meta">
-                {#if r.openThreads > 0}<span class="threads"><Icon name="comment" size={13} />{r.openThreads}</span>{/if}
+                {#if r.openThreads > 0}<span class="threads"><Icon name="comment" size={14} />{r.openThreads}</span>{/if}
                 <span class="faint" title={r.updatedAt}>{relativeTime(r.updatedAt)}</span>
               </span>
             </a>
@@ -79,36 +79,15 @@
 </div>
 
 <style>
-  .tag {
-    padding: 0 6px;
-    border-radius: 8px;
-    background: var(--bg-hover);
-    font-size: 11px;
-  }
   .page {
     height: 100%;
     overflow: auto;
     background: var(--bg);
   }
-  header {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    height: var(--topbar-h);
-    padding: 0 18px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-elev);
-    line-height: var(--topbar-h);
-  }
-  .logo {
-    font-weight: 650;
-    letter-spacing: -0.02em;
-    color: var(--accent);
-  }
   main {
     max-width: 860px;
     margin: 0 auto;
-    padding: 28px 20px 60px;
+    padding: 16px 20px 60px;
   }
   .head {
     display: flex;
@@ -119,7 +98,7 @@
   }
   h1 {
     margin: 0;
-    font-size: 18px;
+    font-size: var(--fs-xl);
     font-weight: 600;
   }
   .filter {
@@ -130,7 +109,7 @@
     margin: 0;
     padding: 0;
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     overflow: hidden;
   }
   li + li {
@@ -140,7 +119,7 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 10px 14px;
+    padding: 8px 12px;
     color: var(--text);
   }
   .row:hover {
@@ -188,10 +167,10 @@
   .empty {
     padding: 36px;
     border: 1px dashed var(--border-strong);
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     text-align: center;
   }
   .empty p {
-    margin: 4px 0 12px;
+    margin: 0;
   }
 </style>

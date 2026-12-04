@@ -1,13 +1,12 @@
 // Vim key routing: resolves the context a key belongs to, feeds the key sequence, runs or routes the command,
 // and installs the listeners vim needs outside handle(): Esc after Monaco, focus rules, selection -> VISUAL.
-import { back, forward, markUnviewed, openPalette, setHideUnchanged, toggleFlowMode } from '../actions';
+import { leaveStreamCode } from '../actions';
+import { checkAvailable, runAction } from '../commands';
 import { editors } from '../editors.svelte';
-import { hasDiff, NO_DIFF_NOTICE } from '../features';
-import { activateCard, activeSurface, adjacentCard, cardFor, inStream, scrollStreamBy, settleStreamCursor, streamFile, streamScroller } from '../flow.svelte';
+import { activateCard, activeSurface, adjacentCard, cardFor, inStream, scrollStreamBy, settleStreamCursor, streamScroller } from '../flow.svelte';
 import { monaco } from '../monaco';
 import { settings } from '../settings.svelte';
-import { app } from '../state.svelte';
-import { IS_MAC } from '../shortcuts';
+import { IS_MAC, KEY_SEQUENCE_TIMEOUT_MS } from '../keys';
 import { jump } from '../navigation';
 import { isRenderedScroll } from '../rendered';
 import { pushToast, pushToastThrottled } from '../toasts.svelte';
@@ -31,11 +30,12 @@ import {
   type VimTarget,
 } from './commands';
 import { nextFocus, pointerSpot as spotOf, type FocusChange, type FocusHolder as Holder, type PointerSpot } from './focus';
-import { KEYMAP, KeySequence, normalizeKey, undoChord, type FeedResult, type VimCommand, type VimContext } from './keymap';
+import { KEYMAP, KeySequence, normalizeKey, undoChord, VIM_ACTION, type FeedResult, type VimCommand, type VimContext } from './keymap';
+import { EDITOR_CONTENT } from './landing';
 import { isVimEditor, noteUserInput, onVimEditorRegistered, onVimModeChange, setVimMode, vim } from './mode.svelte';
-import { commentHere, focusPane, jumpHunk, jumpThread, markViewedAndAdvance, stepFile } from './review';
+import { commentHere, focusPane, jumpHunk, jumpThread, stepFile } from './review';
 import { acceptSearchOnEnter, searchFocusMoved } from './search';
-import { TREE_PANE_SELECTOR } from './windows';
+import { ownKeysRoute, TREE_PANE_SELECTOR } from './windows';
 
 type ICodeEditor = monaco.editor.ICodeEditor;
 
@@ -51,15 +51,12 @@ interface KeyTarget extends VimTarget {
   focused: boolean; // the editor has keyboard focus (vs. resolved from body focus)
 }
 
-const PENDING_TIMEOUT_MS = 1000;
 const FILE_VIEWS: ReadonlySet<MainView['kind']> = new Set(['diff', 'single', 'rendered', 'placeholder', 'error']);
 const EDITOR_VIEWS: ReadonlySet<MainView['kind']> = new Set(['diff', 'single']);
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn']);
 const TEXT_INPUT = '.native-edit-context, .ime-text-area, textarea.inputarea';
-/** Parts of an editor with selectable text of their own (not chrome): comment zones, find, peek, hover. */
-const EDITOR_CONTENT = '.view-zones, .overlayWidgets, .contentWidgets, .overflowingContentWidgets';
 
-let sequence: KeySequence | null = null;
+const sequence = new KeySequence({ mac: IS_MAC });
 let sequenceOwner: { context: VimContext; editor: ICodeEditor | null; model: monaco.editor.ITextModel | null; view: MainView } | null = null;
 let pendingTimer: ReturnType<typeof setTimeout> | undefined;
 let onboarded = false;
@@ -69,13 +66,8 @@ let focusOutTimer: ReturnType<typeof setTimeout> | undefined;
 let lastPointerDown: Element | null = null;
 const escapesClosingHover = new WeakSet<KeyboardEvent>();
 
-// Created lazily: IS_MAC is still uninitialized while the shortcuts.ts <-> dispatch.ts import cycle evaluates.
-function keySequence(): KeySequence {
-  return (sequence ??= new KeySequence({ mac: IS_MAC }));
-}
-
 export function cancelPendingKeys(): void {
-  sequence?.reset();
+  sequence.reset();
   sequenceOwner = null;
   clearTimeout(pendingTimer);
   vim.pending = '';
@@ -93,15 +85,22 @@ function startedHere(target: KeyTarget): boolean {
 }
 
 function publishPending(target: KeyTarget): void {
-  const pending = keySequence().pending;
+  const pending = sequence.pending;
   vim.pending = pending;
   clearTimeout(pendingTimer);
   if (pending) {
     sequenceOwner = ownerOf(target);
-    pendingTimer = setTimeout(cancelPendingKeys, PENDING_TIMEOUT_MS);
+    pendingTimer = setTimeout(cancelPendingKeys, KEY_SEQUENCE_TIMEOUT_MS);
   } else {
     sequenceOwner = null;
   }
+}
+
+/** A panel that owns its keys (the comments drawer): vim sees only `Ctrl-w` sequences, as in the tree. undefined = not such a panel. */
+function ownKeysTarget(e: KeyboardEvent): KeyTarget | null | undefined {
+  const route = ownKeysRoute(e, vim.pending);
+  if (route === null) return undefined;
+  return route === 'ctrl-w' ? { context: 'tree', editor: null, focused: false } : null;
 }
 
 /**
@@ -109,6 +108,8 @@ function publishPending(target: KeyTarget): void {
  * the caller makes it NORMAL first, so nothing is ever typed into a file that is not on screen.
  */
 function resolveTarget(e: KeyboardEvent): { target: KeyTarget | null; hiddenFocus: boolean } {
+  const owner = ownKeysTarget(e);
+  if (owner !== undefined) return { target: owner, hiddenFocus: false };
   if (inStream()) return { target: resolveStreamTarget(e), hiddenFocus: false };
   const focused = editors.focusedEditor();
   const shown = !!focused && editors.isShown(focused);
@@ -132,6 +133,8 @@ function resolveTarget(e: KeyboardEvent): { target: KeyTarget | null; hiddenFocu
  * with the cursor brought into the window first. Keys that press a focused control stay the control's.
  */
 function resolveStreamTarget(e: KeyboardEvent): KeyTarget | null {
+  const owner = ownKeysTarget(e);
+  if (owner !== undefined) return owner;
   const focused = editors.focusedEditor();
   if (focused && isVimEditor(focused)) {
     return vim.mode === 'insert' ? null : { context: vim.mode === 'normal' ? 'normal' : 'visual', editor: focused, focused: true };
@@ -226,13 +229,45 @@ async function runInEditor(command: VimCommand, count: number | null, target: Ke
   if (editor) await runEditorCommand(editor, command, count);
 }
 
+/**
+ * Table actions vim runs its own way: with a count, or in the key's target editor (focused first when the key came
+ * from the page). The other actions in VIM_ACTION run the table's runner.
+ */
+const RUN_IN_VIM: ReadonlySet<VimCommand> = new Set<VimCommand>([
+  'definition',
+  'typeDefinition',
+  'implementation',
+  'references',
+  'hover',
+  'find',
+  'comment',
+  'nextHunk',
+  'prevHunk',
+  'nextFile',
+  'prevFile',
+  'nextUnviewed',
+  'prevUnviewed',
+  'nextThread',
+  'prevThread',
+]);
+
 /** Commands not listed here run in the editor. */
 async function route(command: VimCommand, count: number | null, target: KeyTarget): Promise<void> {
   const n = count ?? 1;
+  const id = VIM_ACTION[command];
+  if (id && !RUN_IN_VIM.has(command)) {
+    runAction(id);
+    return;
+  }
+  if (id && !checkAvailable(id)) return;
   if (inStream() && (await routeInStream(command, count, target))) return;
   const rendered = editors.renderedView();
   if (rendered && isRenderedScroll(command)) {
     rendered.scroll(command, count);
+    return;
+  }
+  if (rendered && command === 'comment') {
+    rendered.commentOnSelection();
     return;
   }
   if (rendered && (command === 'nextThread' || command === 'prevThread')) {
@@ -240,31 +275,6 @@ async function route(command: VimCommand, count: number | null, target: KeyTarge
     return;
   }
   switch (command) {
-    case 'back':
-      back();
-      return;
-    case 'forward':
-      forward();
-      return;
-    case 'exLine':
-      openPalette(':');
-      return;
-    case 'showUnchanged':
-    case 'hideUnchanged':
-      if (hasDiff(app.review)) setHideUnchanged(command === 'hideUnchanged');
-      else pushToast(NO_DIFF_NOTICE);
-      return;
-    case 'collapseUnchanged':
-      if (!editors.collapseUnchanged('cursor')) pushToast(hasDiff(app.review) ? 'No unchanged lines to collapse here' : NO_DIFF_NOTICE);
-      return;
-    case 'toggleFile':
-      if (!inStream()) pushToast('za collapses a file in the all-files view');
-      else if (cardFor(streamFile())?.collapsed()) void activateCard(streamFile()!);
-      else cardFor(streamFile())?.toggleCollapsed();
-      return;
-    case 'switchView':
-      toggleFlowMode();
-      return;
     case 'nextHunk':
     case 'prevHunk':
       await jumpHunk(command === 'nextHunk' ? 1 : -1, n);
@@ -276,12 +286,6 @@ async function route(command: VimCommand, count: number | null, target: KeyTarge
     case 'nextUnviewed':
     case 'prevUnviewed':
       await stepFile(command === 'nextUnviewed' ? 1 : -1, n, { unviewedOnly: true });
-      return;
-    case 'markViewed':
-      await markViewedAndAdvance();
-      return;
-    case 'markUnviewed':
-      await markUnviewed();
       return;
     case 'nextThread':
     case 'prevThread':
@@ -366,7 +370,7 @@ export function handleVimKey(e: KeyboardEvent): boolean {
     if (!MODIFIER_KEYS.has(e.key)) cancelPendingKeys();
     return false;
   }
-  const seq = keySequence();
+  const seq = sequence;
   // Clearing vim.pending from outside (toggling vim) also cancels the sequence.
   if (!startedHere(target) || seq.pending !== vim.pending) seq.reset();
   // A mouse selection enters VISUAL by accident as often as on purpose: NORMAL-only keys leave it and run as NORMAL.
@@ -492,7 +496,12 @@ function noteEscapeClosingHover(e: KeyboardEvent): void {
 
 /** Bubble phase: only Esc that Monaco did not handle (it stops propagation when it closes a widget or a selection). */
 function onEscape(e: KeyboardEvent): void {
-  if (e.key !== 'Escape' || e.isComposing || !settings.vimKeys || escapesClosingHover.has(e)) return;
+  if (e.key !== 'Escape' || e.isComposing || escapesClosingHover.has(e)) return;
+  if (!settings.vimKeys) {
+    if (e.defaultPrevented) return;
+    leaveStreamCode();
+    return;
+  }
   const editor = editors.focusedEditor();
   if (!editor || !isVimEditor(editor)) return;
   if (vim.mode === 'insert') {

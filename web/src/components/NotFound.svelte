@@ -1,39 +1,44 @@
 <script lang="ts">
+  import TopBar from './TopBar.svelte';
+
   let { title, detail }: { title: string; detail: string } = $props();
 </script>
 
 <div class="page">
-  <div class="card">
-    <div class="logo">gutter</div>
-    <h1>{title}</h1>
-    <p class="muted">{detail}</p>
-    <a class="btn" href="/">All reviews</a>
-  </div>
+  <TopBar />
+  <main>
+    <div class="card">
+      <h1>{title}</h1>
+      <p class="muted">{detail}</p>
+      <a class="btn" href="/">All reviews</a>
+    </div>
+  </main>
 </div>
 
 <style>
   .page {
     height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+  }
+  main {
+    flex: 1;
     display: grid;
     place-items: center;
-    background: var(--bg-elev);
+    padding: 16px 20px;
   }
   .card {
     max-width: 460px;
-    padding: 28px 32px;
+    padding: 24px 28px;
     border: 1px solid var(--border);
-    border-radius: 10px;
-    background: var(--bg);
+    border-radius: var(--radius-lg);
+    background: var(--bg-elev);
     text-align: center;
   }
-  .logo {
-    font-weight: 650;
-    letter-spacing: -0.02em;
-    color: var(--accent);
-  }
   h1 {
-    margin: 10px 0 6px;
-    font-size: 17px;
+    margin: 0 0 6px;
+    font-size: var(--fs-xl);
     font-weight: 600;
   }
   p {

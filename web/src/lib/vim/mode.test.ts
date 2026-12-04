@@ -22,7 +22,7 @@ describe('blocksTyping', () => {
     expect(blocksTyping(editor)).toBe(false);
   });
 
-  it('blocks other editors (peek previews) in every mode while vim is on', () => {
+  it('blocks other editors (previews) in every mode while vim is on', () => {
     const peek = {} as never;
     settings.vimKeys = true;
     setVimMode('insert');

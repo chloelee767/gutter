@@ -6,6 +6,7 @@
 
 import type {
   FileDiff,
+  LspFiles,
   LspRequest,
   LspResponse,
   LspStatus,
@@ -144,5 +145,7 @@ export interface LspHub {
   isAllowed(reviewId: string, absPath: string): boolean;
   /** Language id (config key) for a path, or null if no server is configured. */
   languageFor(absPath: string): string | null;
+  /** What languageFor() matches on, for the web to tell without asking. */
+  lspFiles(): LspFiles;
   shutdown(): Promise<void>;
 }

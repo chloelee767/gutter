@@ -42,6 +42,12 @@ describe('listDirectory (non-git)', () => {
     ]);
   });
 
+  it('sorts names ignoring case, dirs first', async () => {
+    writeFiles(root, { 'B.md': 'b', 'a.md': 'a', 'Z/c.md': 'c', 'y/d.md': 'd' });
+    const listing = await listDirectory(root, '', false);
+    expect(listing.entries.map((e) => e.name)).toEqual(['y', 'Z', 'a.md', 'B.md']);
+  });
+
   it('caps the entries and reports truncation', async () => {
     writeFiles(root, Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f'].map((n) => [`${n}.txt`, n])));
     const listing = await listDirectory(root, '', false, 5);

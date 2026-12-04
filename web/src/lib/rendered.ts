@@ -112,5 +112,7 @@ export interface RenderedDocHandle {
   scroll(command: RenderedScroll, count: number | null): void;
   /** `]t` / `[t`: the next / previous thread in document order. */
   stepThread(direction: 1 | -1, count: number): void;
+  /** Add comment: opens a composer for the selected text, or says to select some. */
+  commentOnSelection(): void;
   focus(): void;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coalescesWithPreviousJump, NavigationHistory, throttleDelay } from './history';
+import { coalescesWithPreviousJump, NavigationHistory, reselectsOpenFile, throttleDelay } from './history';
 
 describe('NavigationHistory', () => {
   it('starts empty', () => {
@@ -125,5 +125,35 @@ describe('NavigationHistory rollback (a push the browser refused)', () => {
     expect(restored.current?.value).toBe('a');
     expect(restored.canForward).toBe(true);
     expect(restored.push('d').id).toBe(3); // the refused push's id, which no browser entry carries
+  });
+});
+
+describe('reselectsOpenFile', () => {
+  const main = { kind: 'review-file', path: 'main.go' } as const;
+
+  it('is true for the open file without a line (tree click, palette)', () => {
+    expect(reselectsOpenFile(main, { kind: 'review-file', path: 'main.go' }, false)).toBe(true);
+  });
+
+  it('is false when leaving the all-files view: the one-file view gets its own entry', () => {
+    expect(reselectsOpenFile(main, { kind: 'review-file', path: 'main.go' }, true)).toBe(false);
+  });
+
+  it('is false for a line, a thread, another file or the other side', () => {
+    expect(reselectsOpenFile(main, { kind: 'review-file', path: 'main.go', line: 3 }, false)).toBe(false);
+    expect(reselectsOpenFile(main, { kind: 'review-file', path: 'main.go', threadId: 't1' }, false)).toBe(false);
+    expect(reselectsOpenFile(main, { kind: 'review-file', path: 'util.go' }, false)).toBe(false);
+    expect(reselectsOpenFile(main, { kind: 'review-file', path: 'main.go', side: 'old' }, false)).toBe(false);
+  });
+
+  it('compares a plain file (outside the review) by its absolute path', () => {
+    const file = { kind: 'file', absPath: '/repo/notes.md' } as const;
+    expect(reselectsOpenFile(file, { kind: 'file', absPath: '/repo/notes.md' }, false)).toBe(true);
+    expect(reselectsOpenFile(file, { kind: 'file', absPath: '/repo/todo.md' }, false)).toBe(false);
+    expect(reselectsOpenFile(file, { kind: 'review-file', path: 'notes.md' }, false)).toBe(false);
+  });
+
+  it('is false without a current entry', () => {
+    expect(reselectsOpenFile(null, { kind: 'review-file', path: 'main.go' }, false)).toBe(false);
   });
 });

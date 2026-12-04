@@ -77,7 +77,7 @@ Multi-module repos: gopls navigates within each module out of the box; cross-mod
 ## Troubleshooting
 
 - **LSP pill says "unavailable"**: the language server binary was not found on the server's PATH. Install it, or point `lsp.<id>.command` in `~/.gutter/config.json` at it. Start `gutter` from a shell that has your usual PATH.
-- **Navigation does nothing on the left (old) side**: old-side navigation works on unchanged lines only (they are mapped to the new side).
+- **Navigation is disabled on the left (old) side**: old-side navigation works on unchanged lines only (they are mapped to the new side), so on a changed line it is disabled with that reason.
 - **Stale UI after upgrading gutter**: stop the running server (Ctrl-C in its terminal, or `kill $(jq .pid ~/.gutter/server.json)`) and run `gutter` again.
 
 ## Development

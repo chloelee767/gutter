@@ -36,7 +36,12 @@ const PREV_SELECTION_MATCH = 'editor.action.previousSelectionMatchFindAction';
 let session: SearchSession | null = null;
 
 function findState(editor: ICodeEditor): FindState | null {
-  return editor.getContribution<FindController>('editor.contrib.findController')?.getState() ?? null;
+  const controller = editor.getContribution<FindController>('editor.contrib.findController');
+  return typeof controller?.getState === 'function' ? controller.getState() : null;
+}
+
+export function isFindWidgetOpen(editor: ICodeEditor | null): boolean {
+  return !!editor && !!findState(editor)?.isRevealed;
 }
 
 function hasMatches(editor: ICodeEditor): boolean {

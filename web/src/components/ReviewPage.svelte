@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { api, ApiRequestError } from '../lib/api';
+  import { installEditorCommands } from '../lib/editorcommands';
   import { editors } from '../lib/editors.svelte';
   import { connectEvents } from '../lib/events';
   import { fetchLspStatus, registerLspProviders, updateLspStatus } from '../lib/lsp';
@@ -11,6 +12,7 @@
   import { app, applyReview, onReviewChanged, refreshReview, setReviewId } from '../lib/state.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import ConflictDialog from './ConflictDialog.svelte';
+  import ContextMenu from './ContextMenu.svelte';
   import FlowShell from './flow/FlowShell.svelte';
   import LocationsPicker from './LocationsPicker.svelte';
   import HelpOverlay from './HelpOverlay.svelte';
@@ -100,7 +102,9 @@
 
   onMount(() => {
     void load();
-    cleanups.push(installShortcuts({ onSave: () => void editors.save() }));
+    cleanups.push(installShortcuts());
+    const commands = installEditorCommands();
+    cleanups.push(() => commands.dispose());
     window.addEventListener('beforeunload', beforeUnload);
     cleanups.push(() => window.removeEventListener('beforeunload', beforeUnload));
   });
@@ -118,9 +122,9 @@
     <NotFound title="Could not load the review" detail={loadError.message} />
   {/if}
 {:else if !app.review}
-  <div class="loading">
+  <div class="empty-state loading">
     <span class="logo">gutter</span>
-    <span class="muted">Loading review…</span>
+    <span>Loading review…</span>
   </div>
 {:else}
   <FlowShell onready={onEditorsReady} />
@@ -138,13 +142,13 @@
   {#if locations.open}
     <LocationsPicker />
   {/if}
+  <ContextMenu />
 {/if}
 
 <style>
   .loading {
     height: 100%;
-    display: flex;
-    align-items: center;
+    flex-direction: row;
     justify-content: center;
     gap: 10px;
   }
