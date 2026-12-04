@@ -106,7 +106,8 @@
     {#if order.length === 0}
       <div class="empty-state">No changes in this review.</div>
     {:else}
-      <div class="end">End of changes</div>
+      <!-- Tall enough that the last card, however short, can scroll to the top and become the current file. -->
+      <div class="end" style:min-height="{scrollerH - CARD_HEADER_H - 16}px">End of changes</div>
     {/if}
   </div>
 </div>
@@ -124,7 +125,7 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 0 8px 40vh;
+    padding: 0 8px;
     min-width: 0;
   }
   .intro {
