@@ -430,23 +430,37 @@ export class LocalReviewService implements GutterReviewService {
     return { repoRoot: await this.ensureClone(ref), target };
   }
 
-  /** A checkout whose GitHub remote is `ref`: known reviews' repos (most recently used first), then gutter's own clone. */
+  /** A checkout whose GitHub remote is `ref`: repos of live and trashed reviews (most recently used first), then gutter's own clone. */
   private async findKnownCheckout(ref: RepoRef): Promise<string | null> {
-    const records = (await this.store.list())
+    const clone = this.clonePath(ref);
+    const records = [...(await this.store.list()), ...(await this.store.listTrash()).map((t) => t.record)]
       .filter((r) => r.target.kind !== 'files')
       .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
-    const candidates = [...new Set(records.map((r) => r.repoRoot))].filter((root) => existsSync(root));
-    const clone = this.clonePath(ref);
-    if (existsSync(join(clone, '.git')) && !candidates.includes(clone)) candidates.push(clone);
+    // The gutter clone is checked separately, under the clone lock.
+    const candidates = [...new Set(records.map((r) => r.repoRoot))].filter(
+      (root) => existsSync(root) && root !== clone && root !== realpathOrSelf(clone),
+    );
     for (const root of candidates) {
-      try {
-        if ((await toplevel(root).then(realpathOrSelf)) !== realpathOrSelf(root)) continue;
-        if (pickRemote(await githubRemoteUrls(await remoteUrls(root)), ref)) return root;
-      } catch {
-        // Unreadable remotes: not a usable candidate.
-      }
+      if (await this.hasGithubRemote(root, ref)) return root;
     }
-    return null;
+    if (!existsSync(clone)) return null;
+    // Another open may be mid-clone: `.git` appears before the fetch finishes, and a failed clone is deleted.
+    return withDirLock(this.home, this.cloneLockKey(ref), async () =>
+      existsSync(join(clone, '.git')) && (await this.hasGithubRemote(clone, ref)) ? realpathOrSelf(clone) : null,
+    );
+  }
+
+  private async hasGithubRemote(root: string, ref: RepoRef): Promise<boolean> {
+    try {
+      if ((await toplevel(root).then(realpathOrSelf)) !== realpathOrSelf(root)) return false;
+      return pickRemote(await githubRemoteUrls(await remoteUrls(root)), ref) !== null;
+    } catch {
+      return false; // unreadable remotes: not a usable candidate
+    }
+  }
+
+  private cloneLockKey(ref: RepoRef): string {
+    return `clone-${ref.owner.toLowerCase()}-${ref.repo.toLowerCase()}`;
   }
 
   private clonePath(ref: RepoRef): string {
@@ -456,7 +470,7 @@ export class LocalReviewService implements GutterReviewService {
   private async ensureClone(ref: RepoRef): Promise<string> {
     assertGithubRepoName(ref);
     const clone = this.clonePath(ref);
-    await withDirLock(this.home, `clone-${ref.owner.toLowerCase()}-${ref.repo.toLowerCase()}`, async () => {
+    await withDirLock(this.home, this.cloneLockKey(ref), async () => {
       if (existsSync(join(clone, '.git'))) return;
       await rm(clone, { recursive: true, force: true });
       this.notice(`cloning ${ref.owner}/${ref.repo} into ${clone} (blobless), this may take a while`);

@@ -500,7 +500,18 @@ echo "$@" >> "${join(dir, 'gh.log')}"
 if [ -f "${join(dir, 'offline')}" ]; then echo "error connecting to api.github.com" >&2; exit 1; fi
 case "$1 $2" in
   "pr view") cat "${join(dir, 'pr.json')}" ;;
-  "repo clone") dest="$4"; shift 5; exec git clone -q "$@" "${bare}" "$dest" ;;
+  "repo clone")
+    dest="$4"
+    if [ -f "${join(dir, 'slow-clone')}" ]; then
+      git init -q "$dest"
+      git -C "$dest" remote add origin https://github.com/acme/widget.git
+      touch "${join(dir, 'clone-started')}"
+      sleep 1
+      echo "clone interrupted" >&2
+      exit 1
+    fi
+    shift 5
+    exec git clone -q "$@" "${bare}" "$dest" ;;
   *) echo "unexpected gh $*" >&2; exit 1 ;;
 esac
 `,
@@ -688,6 +699,24 @@ esac
       const { id } = await service.openInput(url);
       await service.deleteReview(id);
       expect(await service.openInput(url)).toEqual({ id, path: null, restored: true });
+    });
+
+    it('restores a trashed PR review that lives in the user checkout instead of cloning', async () => {
+      const first = await register(['pr', '7']);
+      await service.deleteReview(first);
+      expect(await service.openInput(url)).toEqual({ id: first, path: null, restored: true });
+      expect(existsSync(join(home, 'clones'))).toBe(false);
+    });
+
+    it('never reads a half-made clone that another open is still cloning', async () => {
+      writeFileSync(join(dir, 'slow-clone'), '');
+      const interrupted = rejection(service.openInput(url));
+      while (!existsSync(join(dir, 'clone-started'))) await new Promise((r) => setTimeout(r, 20));
+      rmSync(join(dir, 'slow-clone'));
+
+      const second = await service.openInput(url);
+      expect((await interrupted).code).toBe('UNAVAILABLE');
+      expect((await service.view(second.id)).files.map((f) => f.path)).toEqual(['b.txt']);
     });
 
     it('refuses owner or repo names that would escape the clones dir or look like a gh flag', async () => {
