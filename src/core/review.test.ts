@@ -648,6 +648,56 @@ esac
     gitSync(repo, 'remote', 'remove', 'origin');
     expect((await rejection(service.parseTarget(repo, ['pr', '7']))).message).toMatch(/no GitHub remote/);
   });
+
+  describe('openInput with a PR URL', () => {
+    const url = 'https://github.com/acme/widget/pull/7';
+
+    it('clones the repo when no known checkout matches', async () => {
+      const opened = await service.openInput(url);
+      expect(opened).toMatchObject({ path: null, restored: false });
+      expect((await service.view(opened.id)).files.map((f) => f.path)).toEqual(['b.txt']);
+      expect(existsSync(join(home, 'clones', 'acme', 'widget'))).toBe(true);
+    });
+
+    it('reuses a registered checkout instead of cloning', async () => {
+      const first = await register(['pr', '7']);
+      expect(await service.openInput(url)).toEqual({ id: first, path: null, restored: false });
+      expect(existsSync(join(home, 'clones'))).toBe(false);
+    });
+
+    it('matches the checkout owner and repo case-insensitively', async () => {
+      const first = await register(['pr', '7']);
+      expect((await service.openInput('https://github.com/ACME/Widget/pull/7')).id).toBe(first);
+      expect(existsSync(join(home, 'clones'))).toBe(false);
+    });
+
+    it('reports a missing gh as unavailable when a clone is needed', async () => {
+      const saved = process.env.GUTTER_GH;
+      process.env.GUTTER_GH = join(dir, 'no-such-gh');
+      try {
+        const err = await rejection(service.openInput(url));
+        expect(err.code).toBe('UNAVAILABLE');
+        expect(err.message).toMatch(/GitHub CLI/);
+      } finally {
+        if (saved === undefined) delete process.env.GUTTER_GH;
+        else process.env.GUTTER_GH = saved;
+      }
+    });
+
+    it('restores a trashed PR review', async () => {
+      const { id } = await service.openInput(url);
+      await service.deleteReview(id);
+      expect(await service.openInput(url)).toEqual({ id, path: null, restored: true });
+    });
+
+    it('refuses owner or repo names that would escape the clones dir or look like a gh flag', async () => {
+      for (const bad of ['https://github.com/../../pull/7', 'https://github.com/acme/../pull/7', 'https://github.com/-x/widget/pull/7']) {
+        expect((await rejection(service.openInput(bad))).code).toBe('INVALID');
+      }
+      expect(existsSync(repo)).toBe(true);
+      expect(existsSync(join(home, 'clones'))).toBe(false);
+    });
+  });
 });
 
 describe('big diffs', () => {
