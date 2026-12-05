@@ -297,7 +297,9 @@ export class LocalReviewService implements GutterReviewService {
   }
 
   async inspectInput(input: string): Promise<InputInspection> {
-    return this.resolveInput(input);
+    const inspection = await this.resolveInput(input);
+    if (inspection.kind === 'pr') assertGithubRepoName(inspection);
+    return inspection;
   }
 
   async openInput(input: string, choice?: OpenChoice): Promise<OpenResult> {

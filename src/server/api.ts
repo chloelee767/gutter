@@ -4,7 +4,7 @@ import { defaultAuthor } from '../core/author.js';
 import { GutterError, type CommentService, type CreateThreadInput, type LspHub } from '../core/contracts.js';
 import { packageVersion } from '../core/package-root.js';
 import type { GutterReviewService } from '../core/review.js';
-import { validateTarget } from '../core/targets.js';
+import { parseOpenChoice, validateTarget } from '../core/targets.js';
 import type { LspRequest, ReviewView, Side, ThreadStatus } from '../shared/types.js';
 import type { EventHub } from './events.js';
 import { optionalString, readJsonBody, requireBoolean, requireInteger, requireString, requireText, sendJson } from './http.js';
@@ -36,6 +36,14 @@ interface Route {
 }
 
 const ID = '([A-Za-z0-9_-]+)';
+
+const MAX_INPUT_LENGTH = 4096;
+
+function requireInput(body: Record<string, unknown>): string {
+  const input = requireString(body.input, 'input');
+  if (input.length > MAX_INPUT_LENGTH) throw new GutterError('INVALID', `"input" is longer than ${MAX_INPUT_LENGTH} characters`);
+  return input;
+}
 
 function query(url: URL, name: string): string {
   const value = url.searchParams.get(name);
@@ -175,6 +183,36 @@ const routes: Route[] = [
     handler: ({ params, url, ctx }) => ctx.reviews.listTree(params[0]!, url.searchParams.get('dir') ?? ''),
   },
   { method: 'GET', pattern: new RegExp(`^/api/reviews/${ID}/asset$`), handler: sendAsset },
+  {
+    method: 'POST',
+    pattern: /^\/api\/inspect$/,
+    handler: async ({ req, ctx }) => ctx.reviews.inspectInput(requireInput(await readJsonBody(req))),
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/open$/,
+    handler: async ({ req, ctx }) => {
+      const body = await readJsonBody(req);
+      return ctx.reviews.openInput(requireInput(body), parseOpenChoice(body.choice));
+    },
+  },
+  { method: 'GET', pattern: /^\/api\/trash$/, handler: ({ ctx }) => ctx.reviews.listTrash() },
+  {
+    method: 'POST',
+    pattern: new RegExp(`^/api/trash/${ID}/restore$`),
+    handler: async ({ params, ctx }) => {
+      await ctx.reviews.restoreReview(params[0]!);
+      return { ok: true };
+    },
+  },
+  {
+    method: 'DELETE',
+    pattern: new RegExp(`^/api/trash/${ID}$`),
+    handler: async ({ params, ctx }) => {
+      await ctx.reviews.purgeReview(params[0]!);
+      return { ok: true };
+    },
+  },
   {
     method: 'GET',
     pattern: /^\/api\/fs$/,

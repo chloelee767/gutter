@@ -1,6 +1,6 @@
 // CLI target syntax, target keys, review ids and titles.
 
-import type { Target } from '../shared/types.js';
+import type { OpenChoice, Target } from '../shared/types.js';
 import { GutterError } from './contracts.js';
 import { sha1Hex } from './hash.js';
 import { validateRevSpec } from './git.js';
@@ -130,4 +130,28 @@ export function validateTarget(value: unknown): Target {
     return { kind: 'pr', owner: t.owner, repo: t.repo, number: t.number as number };
   }
   throw invalid();
+}
+
+const MAX_SPEC_LENGTH = 256;
+
+/** Validates an untrusted OpenChoice (e.g. from POST /api/open); `undefined` and `null` mean "no choice". */
+export function parseOpenChoice(value: unknown): OpenChoice | undefined {
+  if (value === undefined || value === null) return undefined;
+  const choice = value as Record<string, unknown>;
+  if (typeof choice !== 'object' || Array.isArray(choice)) throw new GutterError('INVALID', '"choice" must be an object');
+  switch (choice.mode) {
+    case 'files':
+      return { mode: 'files' };
+    case 'local':
+      return { mode: 'local' };
+    case 'branch': {
+      const spec = choice.spec;
+      if (typeof spec !== 'string' || spec.trim() === '') throw new GutterError('INVALID', 'a branch choice needs a "spec"');
+      if (spec.length > MAX_SPEC_LENGTH) throw new GutterError('INVALID', `"spec" is longer than ${MAX_SPEC_LENGTH} characters`);
+      validateRevSpec(spec.trim());
+      return { mode: 'branch', spec };
+    }
+    default:
+      throw new GutterError('INVALID', '"choice.mode" must be "files", "local" or "branch"');
+  }
 }

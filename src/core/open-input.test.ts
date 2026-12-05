@@ -105,6 +105,13 @@ describe('inspectInput', () => {
       });
     });
 
+    it.each(['https://github.com/-x/widget/pull/7', 'https://github.com/../widget/pull/7', 'https://github.com/acme/../pull/7'])(
+      'the PR URL %s, whose owner or repo is not a GitHub name',
+      async (url) => {
+        await expect(service.inspectInput(url)).rejects.toMatchObject({ name: 'GutterError', code: 'INVALID' });
+      },
+    );
+
     it('empty and blank input', async () => {
       await expect(service.inspectInput('')).rejects.toMatchObject({ name: 'GutterError', code: 'INVALID' });
       await expect(service.inspectInput('   ')).rejects.toMatchObject({ name: 'GutterError', code: 'INVALID' });

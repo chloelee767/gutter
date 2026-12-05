@@ -104,7 +104,7 @@ Authors: `--author`, else `$GUTTER_AUTHOR`, else `git config user.name`, else `$
 | GET | `/api/reviews` | | `ReviewSummary[]` (known reviews, newest first) |
 | POST | `/api/reviews` | `{ repoRoot, target }` (target may be `{ kind: 'files' }`, `repoRoot` the root) | `{ id }` -- register (CLI uses this) |
 | GET | `/api/reviews/:id` | | `ReviewView` (re-resolves base/head, file list, all threads) |
-| DELETE | `/api/reviews/:id` | | `{ ok }` -- moves the record to the trash and deletes its managed worktree (restore, list and purge are CLI-only; snapshots are left to GC) |
+| DELETE | `/api/reviews/:id` | | `{ ok }` -- moves the record to the trash and deletes its managed worktree (`/api/trash` lists, restores and purges; snapshots are left to GC) |
 | POST | `/api/reviews/:id/refresh` | | `ReviewView` (PR: re-fetch + update worktree) |
 | GET | `/api/reviews/:id/file` | `?path=` | `FileDiff` (both sides' content; snapshots served versions) |
 | PUT | `/api/reviews/:id/file` | `{ path, content, baseHash }` (body limit 200MB) | `{ hash }`; 409 if disk hash != baseHash; 400 if head not editable |
@@ -112,6 +112,11 @@ Authors: `--author`, else `$GUTTER_AUTHOR`, else `git config user.name`, else `$
 | GET | `/api/reviews/:id/permalink` | `?path=&side=&startLine=&endLine=` (same `path` as the review's file entries; root-relative in files reviews) | `Permalink` `{ url: string \| null, exact, reason? }`; 503 UNAVAILABLE for a non-git folder or no GitHub remote; see §7 *GitHub permalinks* |
 | GET | `/api/reviews/:id/tree` | `?dir=<root-relative>` (default root) | `TreeListing` `{ dir, entries: { name, path, kind: 'dir'\|'file' }[], truncated }`, dirs first; files reviews' lazy folder tree. Git roots drop `.git` and git-ignored entries; plain folders skip hidden entries and a junk list (`node_modules`, `.venv`, `venv`, `__pycache__`, `target`, `dist`, `build`, ...); cap 5000 entries per directory (`truncated`); symlinks shown only if they stay under the root |
 | GET | `/api/reviews/:id/asset` | `?path=<root-relative>` | image bytes (png, jpg, jpeg, gif, webp, svg) for rendered markdown `<img>`; stricter than `/api/fs`: only files under the head root (no repo root, GOROOT or LSP paths), never `.git`, also after realpath; svg gets `Content-Security-Policy: sandbox` |
+| POST | `/api/inspect` | `{ input }` (string, 1..4096 chars: a GitHub PR URL, an absolute path or `~/...`) | `InputInspection`; 400 INVALID for anything else, a missing path, or a PR URL whose owner/repo is not a GitHub name. Starts no clone |
+| POST | `/api/open` | `{ input, choice? }` (`input` as above; `choice` is `{ mode: 'files' }`, `{ mode: 'local' }` or `{ mode: 'branch', spec }` with `spec` <= 256 chars and a valid rev spec; a PR URL ignores `choice`; default is `local` in a git work tree, else `files`) | `OpenResult` `{ id, path, restored }` -- registers the review, restoring a trashed one with the same id; a PR URL reuses a known checkout or clones first; 409 CONFLICT / AMBIGUOUS from the service |
+| GET | `/api/trash` | | `TrashedReviewSummary[]` (`ReviewSummary` plus `deletedAt`, `purgeAt`) |
+| POST | `/api/trash/:id/restore` | | `{ ok }`; 404 if not in the trash, 409 if the same review was registered again meanwhile |
+| DELETE | `/api/trash/:id` | | `{ ok }` -- deletes the trashed review for good; 404 if not in the trash |
 | GET | `/api/fs` | `?review=&path=<abs>` | `OpenedFile` (allowlist, §2) |
 | POST | `/api/reviews/:id/threads` | `{ path, side, contentHash, body, author? }` plus `{ startLine, endLine }` (lines) or `{ start, end }` (char range, `granularity: 'chars'`) | `ResolvedThread` |
 | POST | `/api/threads/:id/replies` | `{ body, author? }` | `ResolvedThread` |

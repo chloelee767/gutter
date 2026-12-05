@@ -460,3 +460,77 @@ describe('events', () => {
     expect((await api('/api/reviews/0000000000000000/events')).status).toBe(404);
   });
 });
+
+describe('inspect and open', () => {
+  it('requires X-Gutter on POST /api/inspect', async () => {
+    const res = await fetch(`${server.url}/api/inspect`, { method: 'POST', body: JSON.stringify({ input: repo }) });
+    expect(res.status).toBe(403);
+  });
+
+  it('inspects a path', async () => {
+    const inspection = await send<{ kind: string; git: { repoRoot: string } }>('POST', '/api/inspect', { input: repo });
+    expect(inspection.kind).toBe('path');
+    expect(inspection.git.repoRoot).toBe(repo);
+  });
+
+  it('400s for an input that is neither a PR URL nor an absolute path', async () => {
+    const res = await api('/api/inspect', { method: 'POST', body: JSON.stringify({ input: 'foo' }) });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('INVALID');
+  });
+
+  it('opens a path as a files review', async () => {
+    const opened = await send<{ id: string; path: string; restored: boolean }>('POST', '/api/open', { input: repo, choice: { mode: 'files' } });
+    expect(opened).toEqual({ id: expect.any(String), path: '', restored: false });
+    const reviews = await json<ReviewSummary[]>('/api/reviews');
+    expect(reviews.map((r) => r.id)).toContain(opened.id);
+  });
+
+  it.each([
+    ['a non-string input', { input: 5 }],
+    ['an empty input', { input: '' }],
+    ['an input over 4096 chars', { input: '/' + 'a'.repeat(5000) }],
+    ['an unknown mode', { input: repo, choice: { mode: 'nope' } }],
+    ['a branch without a spec', { input: repo, choice: { mode: 'branch' } }],
+    ['a branch spec that is a git option', { input: repo, choice: { mode: 'branch', spec: '--output=x' } }],
+    ['a branch spec over 256 chars', { input: repo, choice: { mode: 'branch', spec: 'a'.repeat(257) } }],
+  ])('400s for %s', async (_name, body) => {
+    const res = await api('/api/open', { method: 'POST', body: JSON.stringify(body) });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('INVALID');
+  });
+
+  it('400s inspecting a PR URL whose owner is not a GitHub name', async () => {
+    const res = await api('/api/inspect', { method: 'POST', body: JSON.stringify({ input: 'https://github.com/-x/widget/pull/7' }) });
+    expect(res.status).toBe(400);
+  });
+});
+
+describe('trash', () => {
+  it('lists, restores and purges a trashed review', async () => {
+    await json(`/api/reviews/${reviewId}`, { method: 'DELETE' });
+    expect(await json<ReviewSummary[]>('/api/reviews')).toEqual([]);
+
+    const trash = await json<(ReviewSummary & { deletedAt: string; purgeAt: string })[]>('/api/trash');
+    expect(trash).toHaveLength(1);
+    expect(trash[0]!.id).toBe(reviewId);
+    expect(trash[0]!.deletedAt).toEqual(expect.any(String));
+    expect(trash[0]!.purgeAt).toEqual(expect.any(String));
+
+    expect(await json(`/api/trash/${reviewId}/restore`, { method: 'POST' })).toEqual({ ok: true });
+    expect((await json<ReviewSummary[]>('/api/reviews')).map((r) => r.id)).toEqual([reviewId]);
+    expect((await api(`/api/trash/${reviewId}/restore`, { method: 'POST' })).status).toBe(404);
+
+    await json(`/api/reviews/${reviewId}`, { method: 'DELETE' });
+    expect(await services.reviews.register(repo, { kind: 'local', base: 'HEAD', mergeBase: false })).toBe(reviewId);
+    expect((await api(`/api/trash/${reviewId}/restore`, { method: 'POST' })).status).toBe(409);
+
+    expect(await json(`/api/trash/${reviewId}`, { method: 'DELETE' })).toEqual({ ok: true });
+    expect((await api(`/api/trash/${reviewId}`, { method: 'DELETE' })).status).toBe(404);
+  });
+
+  it('requires X-Gutter to restore or purge', async () => {
+    expect((await fetch(`${server.url}/api/trash/${reviewId}/restore`, { method: 'POST' })).status).toBe(403);
+    expect((await fetch(`${server.url}/api/trash/${reviewId}`, { method: 'DELETE' })).status).toBe(403);
+  });
+});
