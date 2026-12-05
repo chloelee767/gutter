@@ -131,6 +131,7 @@ export async function startServer(services: ServerServices, options: ServerOptio
   port = await listenWithFallback(server, options.port ?? DEFAULT_PORT, options.portAttempts ?? 1);
 
   const collectGarbage = () => {
+    services.store.purgeExpiredTrash().catch((err) => console.error('gutter: trash cleanup failed:', err));
     services.store.collectGarbageIfDue().catch((err) => console.error('gutter: snapshot cleanup failed:', err));
   };
   collectGarbage();

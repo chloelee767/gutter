@@ -1,9 +1,10 @@
-import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ReviewRecord } from '../shared/types.js';
 import { GutterError, type ReviewStore } from './contracts.js';
 import { SHA256_HEX, sha256Hex } from './hash.js';
+import { readTrashRetentionDays } from './config.js';
 import { withLock, writeFileAtomic } from './fs-atomic.js';
 
 export function defaultHome(): string {
@@ -16,6 +17,8 @@ const TOUCH_INTERVAL_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const SNAPSHOT_MAX_AGE_MS = 7 * DAY_MS;
 const SNAPSHOT_NAME = /^([0-9a-f]{64})\.txt$/;
+/** `<reviewId>.<deletedAtMs>.json` */
+const TRASH_NAME = /^([A-Za-z0-9_-]{1,128})\.(\d+)\.json$/;
 /** Review ids end up in file names. */
 const REVIEW_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -78,6 +81,10 @@ export class FileReviewStore implements ReviewStore {
 
   get reviewsDir(): string {
     return join(this.home, 'reviews');
+  }
+
+  get trashDir(): string {
+    return join(this.home, 'trash');
   }
 
   get snapshotsDir(): string {
@@ -239,6 +246,81 @@ export class FileReviewStore implements ReviewStore {
     this.snapshotCacheChars -= content.length;
   }
 
+  private trashEntries(reviewId?: string): { file: string; id: string; deletedAt: number }[] {
+    const entries: { file: string; id: string; deletedAt: number }[] = [];
+    for (const name of readDirOrEmpty(this.trashDir)) {
+      const match = TRASH_NAME.exec(name);
+      if (!match || (reviewId !== undefined && match[1] !== reviewId)) continue;
+      entries.push({ file: join(this.trashDir, name), id: match[1]!, deletedAt: Number(match[2]) });
+    }
+    return entries.sort((a, b) => b.deletedAt - a.deletedAt);
+  }
+
+  /** Moves the record out of `reviews/`, keeping it restorable until `purgeExpiredTrash` removes it. */
+  async trash(reviewId: string, opts: { onlyWithoutThreads?: boolean; now?: number } = {}): Promise<boolean> {
+    const file = this.reviewFile(reviewId);
+    return withLock(this.lockFile(reviewId), () => {
+      const existing = this.readRecordFile(file);
+      if (!existing) throw new GutterError('NOT_FOUND', `review ${reviewId} not found`);
+      if (opts.onlyWithoutThreads && existing.threads.length > 0) return false;
+      mkdirSync(this.trashDir, { recursive: true, mode: 0o700 });
+      renameSync(file, join(this.trashDir, `${reviewId}.${opts.now ?? Date.now()}.json`));
+      return true;
+    });
+  }
+
+  /** Trashed reviews, most recently deleted first. */
+  async listTrash(): Promise<{ record: ReviewRecord; deletedAt: number }[]> {
+    const trashed: { record: ReviewRecord; deletedAt: number }[] = [];
+    for (const entry of this.trashEntries()) {
+      try {
+        const record = this.readRecordFile(entry.file);
+        if (record) trashed.push({ record, deletedAt: entry.deletedAt });
+      } catch {
+        // Unreadable: skip it rather than fail the whole listing.
+      }
+    }
+    return trashed;
+  }
+
+  /** Puts the most recently trashed record of the review back. */
+  async restore(reviewId: string): Promise<void> {
+    const file = this.reviewFile(reviewId);
+    return withLock(this.lockFile(reviewId), () => {
+      const [latest] = this.trashEntries(reviewId);
+      if (!latest) throw new GutterError('NOT_FOUND', `no trashed review ${reviewId}`);
+      if (existsSync(file)) {
+        throw new GutterError(
+          'CONFLICT',
+          `review ${reviewId} exists again (its target was opened after the delete); delete it first, or \`gutter reviews purge ${reviewId}\` the trashed one`,
+        );
+      }
+      renameSync(latest.file, file);
+    });
+  }
+
+  /** Permanently deletes every trashed record of the review. */
+  async purge(reviewId: string): Promise<void> {
+    this.reviewFile(reviewId);
+    return withLock(this.lockFile(reviewId), () => {
+      const entries = this.trashEntries(reviewId);
+      if (entries.length === 0) throw new GutterError('NOT_FOUND', `no trashed review ${reviewId}`);
+      for (const entry of entries) rmSync(entry.file, { force: true });
+    });
+  }
+
+  /** Permanently deletes trashed records older than `trashRetentionDays` (config.json); resolves how many. */
+  async purgeExpiredTrash(now = Date.now()): Promise<number> {
+    const maxAgeMs = readTrashRetentionDays(this.home) * DAY_MS;
+    let purged = 0;
+    for (const entry of this.trashEntries()) {
+      if (now - entry.deletedAt <= maxAgeMs) continue;
+      rmSync(entry.file, { force: true });
+      purged++;
+    }
+    return purged;
+  }
+
   /** Runs `collectGarbage` unless it already ran (in any process) within the last day. */
   async collectGarbageIfDue(now = Date.now()): Promise<GcResult | null> {
     try {
@@ -255,12 +337,17 @@ export class FileReviewStore implements ReviewStore {
    * version) and that were not written or served for `SNAPSHOT_MAX_AGE_MS`.
    */
   async collectGarbage(now = Date.now()): Promise<GcResult> {
+    await this.purgeExpiredTrash(now);
     const referenced = new Set<string>();
-    for (const name of readDirOrEmpty(this.reviewsDir)) {
-      if (!name.endsWith('.json')) continue;
+    // A trashed review keeps its snapshots: restoring it needs them to re-anchor its comments.
+    const recordFiles = [
+      ...readDirOrEmpty(this.reviewsDir).filter((name) => name.endsWith('.json')).map((name) => join(this.reviewsDir, name)),
+      ...this.trashEntries().map((entry) => entry.file),
+    ];
+    for (const file of recordFiles) {
       let record: ReviewRecord | null;
       try {
-        record = this.readRecordFile(join(this.reviewsDir, name));
+        record = this.readRecordFile(file);
       } catch {
         // Cannot tell what an unreadable record refers to: keep everything.
         return { removed: 0 };

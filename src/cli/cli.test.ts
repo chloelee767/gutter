@@ -455,12 +455,43 @@ describe('other commands', () => {
     expect(stdout).toContain('gutter comments');
   });
 
-  it('deletes a review by id prefix', async () => {
+  it('moves a review to the trash by id prefix', async () => {
     await gutter(['add', 'main.go:6', '-m', 'x']);
     const [review] = await gutterJson<ReviewSummary[]>(['reviews']);
-    expect(await gutter(['reviews', 'rm', review!.id.slice(0, 6)])).toMatchObject({ code: 0, stdout: `Deleted review ${review!.id} (Local changes vs HEAD)` });
+    const { code, stdout } = await gutter(['reviews', 'rm', review!.id.slice(0, 6)]);
+    expect(code).toBe(0);
+    expect(stdout).toMatch(new RegExp(`^Deleted review ${review!.id} \\(Local changes vs HEAD\\)\\. Restore it with \`gutter reviews restore ${review!.id}\` before \\d{4}-\\d{2}-\\d{2}\\.$`));
     expect(await gutterJson<ReviewSummary[]>(['reviews'])).toEqual([]);
     expect((await gutter(['reviews', 'rm', review!.id])).code).toBe(2);
+  });
+
+  it('lists the trash and restores from it by id prefix', async () => {
+    expect((await gutter(['reviews', 'trash'])).stdout).toBe('The trash is empty.');
+    await gutter(['add', 'main.go:6', '-m', 'x']);
+    const [review] = await gutterJson<ReviewSummary[]>(['reviews']);
+    await gutter(['reviews', 'rm', review!.id]);
+
+    expect((await gutter(['reviews', 'trash'])).stdout).toMatch(new RegExp(`^${review!.id} {2}Local changes vs HEAD {2}.*1 open, 0 resolved {2}· deleted just now, purged on \\d{4}-\\d{2}-\\d{2}$`));
+    expect(await gutter(['reviews', 'restore', review!.id.slice(0, 6)])).toMatchObject({ code: 0, stdout: `Restored review ${review!.id} (Local changes vs HEAD)` });
+    expect((await gutterJson<ReviewSummary[]>(['reviews'])).map((r) => r.id)).toEqual([review!.id]);
+    expect((await gutter(['reviews', 'trash'])).stdout).toBe('The trash is empty.');
+  });
+
+  it('refuses to restore a review whose target was opened again', async () => {
+    await gutter(['add', 'main.go:6', '-m', 'x']);
+    const [review] = await gutterJson<ReviewSummary[]>(['reviews']);
+    await gutter(['reviews', 'rm', review!.id]);
+    await gutter(['add', 'main.go:6', '-m', 'again']);
+    expect((await gutter(['reviews', 'restore', review!.id])).code).toBe(3);
+  });
+
+  it('purges a review in the trash for good', async () => {
+    await gutter(['add', 'main.go:6', '-m', 'x']);
+    const [review] = await gutterJson<ReviewSummary[]>(['reviews']);
+    await gutter(['reviews', 'rm', review!.id]);
+    expect(await gutter(['reviews', 'purge', review!.id.slice(0, 6)])).toMatchObject({ code: 0, stdout: `Permanently deleted review ${review!.id} (Local changes vs HEAD)` });
+    expect((await gutter(['reviews', 'trash'])).stdout).toBe('The trash is empty.');
+    expect((await gutter(['reviews', 'restore', review!.id])).code).toBe(2);
   });
 
   it('lists and prunes worktrees', async () => {

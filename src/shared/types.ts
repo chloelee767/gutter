@@ -119,6 +119,11 @@ export interface ReviewSummary {
   updatedAt: string;
 }
 
+export interface TrashedReviewSummary extends ReviewSummary {
+  deletedAt: string; // ISO
+  purgeAt: string; // ISO: when it is deleted for good
+}
+
 export interface FileSide {
   content: string | null; // null: absent on this side (added/deleted), binary, or too large
   hash: string | null; // sha256 hex of content

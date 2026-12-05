@@ -22,10 +22,12 @@ import type {
   RevInfo,
   Side,
   Target,
+  TrashedReviewSummary,
   TreeListing,
 } from '../shared/types.js';
 import { languageIdForPath } from '../shared/languages.js';
 import { GutterError, type CommentService, type ReviewContext, type ReviewService, type ReviewStore } from './contracts.js';
+import { readTrashRetentionDays } from './config.js';
 import { sha256Hex } from './hash.js';
 import {
   CommandError,
@@ -385,17 +387,25 @@ export class LocalReviewService implements GutterReviewService {
   async list(): Promise<ReviewSummary[]> {
     const records = await this.store.list();
     return records
-      .map((r) => ({
-        id: r.id,
-        title: r.title,
-        repoRoot: r.repoRoot,
-        repoName: basename(r.repoRoot),
-        target: r.target,
-        openThreads: r.threads.filter((t) => t.status === 'open').length,
-        resolvedThreads: r.threads.filter((t) => t.status === 'resolved').length,
-        updatedAt: r.updatedAt,
-      }))
+      .map(summarize)
       .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+  }
+
+  async listTrash(): Promise<TrashedReviewSummary[]> {
+    const retentionMs = readTrashRetentionDays(this.home) * 24 * 60 * 60 * 1000;
+    return (await this.store.listTrash()).map(({ record, deletedAt }) => ({
+      ...summarize(record),
+      deletedAt: new Date(deletedAt).toISOString(),
+      purgeAt: new Date(deletedAt + retentionMs).toISOString(),
+    }));
+  }
+
+  async restoreReview(reviewId: string): Promise<void> {
+    await this.store.restore(reviewId);
+  }
+
+  async purgeReview(reviewId: string): Promise<void> {
+    await this.store.purge(reviewId);
   }
 
   // ------------------------------------------------------------ resolution
@@ -906,12 +916,14 @@ export class LocalReviewService implements GutterReviewService {
     });
   }
 
-  async deleteReview(reviewId: string, opts: { onlyWithoutThreads?: boolean } = {}): Promise<boolean> {
+  async deleteReview(reviewId: string, opts: { onlyWithoutThreads?: boolean; permanent?: boolean } = {}): Promise<boolean> {
     return this.serialized(reviewId, async () => {
       const record = await this.readRecord(reviewId);
       // The record goes first so the thread check and the removal share the store's lock; a worktree left behind
       // by a failed removal has no review and `gutter worktrees --prune` removes it.
-      if (!(await this.store.remove(reviewId, opts))) return false;
+      const { permanent, ...removeOpts } = opts;
+      const removed = permanent ? await this.store.remove(reviewId, removeOpts) : await this.store.trash(reviewId, removeOpts);
+      if (!removed) return false;
       this.entryCache.delete(reviewId);
       this.recordShapes.delete(reviewId);
       this.prLoaded.delete(reviewId);
@@ -1098,6 +1110,19 @@ export class LocalReviewService implements GutterReviewService {
     for (const repo of repos) await gitRaw(repo, ['worktree', 'prune']);
     return removed;
   }
+}
+
+function summarize(r: ReviewRecord): ReviewSummary {
+  return {
+    id: r.id,
+    title: r.title,
+    repoRoot: r.repoRoot,
+    repoName: basename(r.repoRoot),
+    target: r.target,
+    openThreads: r.threads.filter((t) => t.status === 'open').length,
+    resolvedThreads: r.threads.filter((t) => t.status === 'resolved').length,
+    updatedAt: r.updatedAt,
+  };
 }
 
 export function createReviewService(opts: ReviewServiceOptions): LocalReviewService {

@@ -11,7 +11,7 @@ import { describeTarget, reviewIdFor } from '../core/targets.js';
 import { realpathOrSelf } from '../core/worktrees.js';
 import { DEFAULT_PORT, type RunningServer } from '../server/index.js';
 import { createCoreServices, type CoreServices } from '../server/services.js';
-import type { ErrorCode, ResolvedThread, ReviewSummary, Side, Target } from '../shared/types.js';
+import type { ErrorCode, ResolvedThread, ReviewSummary, Side, Target, TrashedReviewSummary } from '../shared/types.js';
 import { buildAgentReview, renderAgentReview } from './agent-view.js';
 import { resolveBody } from './body.js';
 import { relativeTime, threadHeader } from './format.js';
@@ -244,7 +244,7 @@ export function buildProgram(io: CliIO): Command {
 
   const reviews = program
     .command('reviews')
-    .description('list known reviews, newest first (`reviews rm <id>` deletes one)')
+    .description('list known reviews, newest first (`reviews rm <id>` moves one to the trash; see `reviews trash`)')
     .addOption(jsonOption())
     .action(async (opts: { json?: boolean }) => {
       const list = await services().reviews.list();
@@ -257,15 +257,72 @@ export function buildProgram(io: CliIO): Command {
 
   reviews
     .command('rm')
-    .description('delete a review: its comment threads and its managed worktree (if any)')
+    .description('move a review to the trash (its comment threads are kept, its managed worktree is removed); `reviews restore` undoes it until the trash expires')
     .argument('<review-id>', 'review id or unique prefix (see `gutter reviews`)')
     .addOption(jsonOption())
     .action(async (reviewId: string, opts: { json?: boolean }) => {
       const core = services();
+      await core.store.purgeExpiredTrash();
       const found = await findReview(core, [], reviewId);
       await core.reviews.deleteReview(found.id);
-      if (opts.json) return printJson({ deleted: found.id });
-      print(`Deleted review ${found.id} (${found.label})`);
+      const { purgeAt } = (await core.reviews.listTrash()).find((r) => r.id === found.id)!;
+      if (opts.json) return printJson({ deleted: found.id, restorableUntil: purgeAt });
+      print(`Deleted review ${found.id} (${found.label}). Restore it with \`gutter reviews restore ${found.id}\` before ${purgeAt.slice(0, 10)}.`);
+    });
+
+  /** The trashed review matching an id or unique prefix. */
+  async function findTrashed(core: CoreServices, idOrPrefix: string): Promise<TrashedReviewSummary> {
+    const matches = (await core.reviews.listTrash()).filter((r) => r.id.startsWith(idOrPrefix));
+    if (matches.length === 0) throw new GutterError('NOT_FOUND', `no trashed review matches "${idOrPrefix}" (see \`gutter reviews trash\`)`);
+    const ids = [...new Set(matches.map((r) => r.id))];
+    if (ids.length > 1) throw new GutterError('AMBIGUOUS', `"${idOrPrefix}" matches several trashed reviews: ${ids.join(', ')}`);
+    return matches[0]!;
+  }
+
+  reviews
+    .command('trash')
+    .description('list deleted reviews that can still be restored, most recently deleted first')
+    .addOption(jsonOption())
+    .action(async (opts: { json?: boolean }) => {
+      const core = services();
+      await core.store.purgeExpiredTrash();
+      const list = await core.reviews.listTrash();
+      if (opts.json) return printJson(list);
+      if (list.length === 0) return print('The trash is empty.');
+      print(
+        list.map(
+          (r) =>
+            `${r.id}  ${r.title}  [${r.repoName}: ${describeTarget(r.target)}]  ${r.openThreads} open, ${r.resolvedThreads} resolved  · deleted ${relativeTime(r.deletedAt)}, purged on ${r.purgeAt.slice(0, 10)}`,
+        ),
+      );
+    });
+
+  reviews
+    .command('restore')
+    .description('bring a review back from the trash')
+    .argument('<review-id>', 'review id or unique prefix (see `gutter reviews trash`)')
+    .addOption(jsonOption())
+    .action(async (reviewId: string, opts: { json?: boolean }) => {
+      const core = services();
+      await core.store.purgeExpiredTrash();
+      const found = await findTrashed(core, reviewId);
+      await core.reviews.restoreReview(found.id);
+      if (opts.json) return printJson({ restored: found.id });
+      print(`Restored review ${found.id} (${found.title})`);
+    });
+
+  reviews
+    .command('purge')
+    .description('permanently delete a review in the trash now')
+    .argument('<review-id>', 'review id or unique prefix (see `gutter reviews trash`)')
+    .addOption(jsonOption())
+    .action(async (reviewId: string, opts: { json?: boolean }) => {
+      const core = services();
+      await core.store.purgeExpiredTrash();
+      const found = await findTrashed(core, reviewId);
+      await core.reviews.purgeReview(found.id);
+      if (opts.json) return printJson({ purged: found.id });
+      print(`Permanently deleted review ${found.id} (${found.title})`);
     });
 
   program
@@ -336,7 +393,7 @@ export function buildProgram(io: CliIO): Command {
       // A refused add leaves no trace: the review needs to exist to be resolved, so one made here is removed again,
       // unless someone commented on it meanwhile (e.g. in the browser while a PR was being fetched).
       const thread = await addThread(core, id, location, loc, text, opts).catch(async (err: unknown) => {
-        if (created) await core.reviews.deleteReview(id, { onlyWithoutThreads: true }).catch(() => {});
+        if (created) await core.reviews.deleteReview(id, { onlyWithoutThreads: true, permanent: true }).catch(() => {});
         throw err;
       });
       if (opts.json) printJson(thread);

@@ -56,7 +56,8 @@ $GUTTER_HOME (default ~/.gutter)
   snapshots/<sha256>.txt       file contents comments were anchored to (content-addressed, shared)
   worktrees/<repoName>-<reviewId>/   managed worktrees
   server.json                  { port, pid, startedAt, version }
-  config.json                  user config (LSP servers, etc.), optional
+  config.json                  user config (LSP servers, `trashRetentionDays`, etc.), optional
+  trash/<reviewId>.<deletedAtMs>.json   reviews deleted with `reviews rm` (the record verbatim), restorable until purged
   locks/<reviewId>.lock
 ```
 
@@ -67,7 +68,9 @@ $GUTTER_HOME (default ~/.gutter)
 ```
 A file counts as *viewed* only while its current new-side hash equals the stored one (GitHub semantics: changes un-view it).
 
-Snapshot GC: snapshots not referenced by any thread and older than 7 days are deleted on server start (at most daily).
+Snapshot GC: snapshots not referenced by any thread (of a live or a trashed review) and older than 7 days are deleted on server start (at most daily).
+
+Trash: `reviews rm` renames the record into `trash/` (so `store.list()` and `read()`, which only look at `reviews/`, no longer see it) and removes the managed worktree; `restore` renames it back and the worktree is recreated on the next load. Records older than `trashRetentionDays` (`config.json`, a number > 0, default 7) are deleted for good by `purgeExpiredTrash`: on every server GC check (hourly) and at the start of each `gutter reviews` trash command, ungated by the daily snapshot GC stamp.
 
 ## 5. Comments and anchoring
 
@@ -101,7 +104,7 @@ Authors: `--author`, else `$GUTTER_AUTHOR`, else `git config user.name`, else `$
 | GET | `/api/reviews` | | `ReviewSummary[]` (known reviews, newest first) |
 | POST | `/api/reviews` | `{ repoRoot, target }` (target may be `{ kind: 'files' }`, `repoRoot` the root) | `{ id }` -- register (CLI uses this) |
 | GET | `/api/reviews/:id` | | `ReviewView` (re-resolves base/head, file list, all threads) |
-| DELETE | `/api/reviews/:id` | | `{ ok }` -- deletes the record and its managed worktree (snapshots are left to GC) |
+| DELETE | `/api/reviews/:id` | | `{ ok }` -- moves the record to the trash and deletes its managed worktree (restore, list and purge are CLI-only; snapshots are left to GC) |
 | POST | `/api/reviews/:id/refresh` | | `ReviewView` (PR: re-fetch + update worktree) |
 | GET | `/api/reviews/:id/file` | `?path=` | `FileDiff` (both sides' content; snapshots served versions) |
 | PUT | `/api/reviews/:id/file` | `{ path, content, baseHash }` (body limit 200MB) | `{ hash }`; 409 if disk hash != baseHash; 400 if head not editable |
@@ -196,7 +199,10 @@ gutter [target] [--no-open] [--port N]   open the UI for a review (starts the se
        --root <dir>   files root for a path target (on gutter, comments, add); errors without a path target or with --review
 gutter serve [--port 4488]
 gutter reviews [--json]                  known reviews
-gutter reviews rm <id>                   delete a review and its managed worktree
+gutter reviews rm <id>                   move a review to the trash and remove its managed worktree
+gutter reviews trash [--json]            deleted reviews, with when each is purged for good
+gutter reviews restore <id>              bring a review back from the trash (CONFLICT if its target was opened again since)
+gutter reviews purge <id>                delete a trashed review for good, now
 gutter comments [target] [--all] [--json]   threads with file:line and code context (agent view)
 gutter comments <path>|. [--root D]      a files target: that root's files review filtered to the file/folder; never creates a record
                                          (none covers it: exit 2, "No files review covers <path>; open one with `gutter <path>`")

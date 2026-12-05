@@ -107,7 +107,7 @@ gutter reply|resolve ...             # unchanged: thread ids work across reviews
 | Command | Purpose |
 |---|---|
 | `gutter reviews [--json]` | known reviews (id, title, repo, open/resolved counts) |
-| `gutter reviews rm <review-id>` | delete a review: its threads and its managed worktree (only when asked to) |
+| `gutter reviews rm <review-id>` | move a review to the trash (only when asked to); its threads stay restorable with `gutter reviews restore <review-id>` until `trashRetentionDays` pass (default 7). `gutter reviews trash` lists the trash; `gutter reviews purge <review-id>` deletes one for good |
 | `gutter reopen <thread-id>` | reopen a resolved thread |
 | `gutter edit <comment-id> -m <body>` | replace a comment's body |
 | `gutter rm <thread-id\|comment-id>` | delete a thread, or one comment (deleting a thread's first comment deletes the thread) |

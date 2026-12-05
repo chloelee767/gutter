@@ -361,6 +361,41 @@ describe('ranges', () => {
     expect((await rejection(service.deleteReview(id))).code).toBe('NOT_FOUND');
   });
 
+  it('moves a deleted review to the trash and restores it with its comments and a fresh worktree', async () => {
+    const id = await register(['main..topic']);
+    const ctx = await service.context(id);
+    await createCommentService(createStore({ home })).createThread(ctx, {
+      path: 'a.txt', side: 'new', startLine: 1, endLine: 1, contentHash: sha256Hex('a2\n'), body: 'bring me back', author: 'a',
+    });
+    await service.deleteReview(id);
+
+    expect(existsSync(ctx.headRoot)).toBe(false);
+    expect(await service.list()).toEqual([]);
+    const [trashed] = await service.listTrash();
+    expect(trashed).toMatchObject({ id, openThreads: 1 });
+    expect(Date.parse(trashed!.purgeAt) - Date.parse(trashed!.deletedAt)).toBe(7 * 24 * 60 * 60 * 1000);
+
+    await service.restoreReview(id);
+    const view = await service.view(id);
+    expect(view.threads.map((t) => t.comments[0]!.body)).toEqual(['bring me back']);
+    expect(existsSync(view.headRoot)).toBe(true);
+    expect(await service.listTrash()).toEqual([]);
+  });
+
+  it('skips the trash for a permanent delete', async () => {
+    const id = await register(['main..topic']);
+    await service.deleteReview(id, { permanent: true });
+    expect(await service.listTrash()).toEqual([]);
+  });
+
+  it('purges a trashed review', async () => {
+    const id = await register();
+    await service.deleteReview(id);
+    await service.purgeReview(id);
+    expect(await service.listTrash()).toEqual([]);
+    expect((await rejection(service.restoreReview(id))).code).toBe('NOT_FOUND');
+  });
+
   it('keeps a review that has threads when asked to delete it only without threads', async () => {
     const id = await register(['main..topic']);
     const ctx = await service.context(id);

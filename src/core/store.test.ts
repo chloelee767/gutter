@@ -189,6 +189,117 @@ describe('FileReviewStore', () => {
   });
 });
 
+describe('trash', () => {
+  const day = 24 * 60 * 60 * 1000;
+
+  it('moves a record out of the live listing and brings it back with its threads', async () => {
+    await store.ensure(record('r1', [thread('t_a')]));
+    await store.trash('r1');
+    expect(await store.read('r1')).toBeNull();
+    expect(await store.list()).toEqual([]);
+    expect((await store.listTrash()).map((t) => t.record.id)).toEqual(['r1']);
+
+    await store.restore('r1');
+    expect((await store.read('r1'))?.threads.map((t) => t.id)).toEqual(['t_a']);
+    expect(await store.listTrash()).toEqual([]);
+  });
+
+  it('throws NOT_FOUND for a review that does not exist or is not trashed', async () => {
+    await expect(store.trash('r1')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(store.restore('r1')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(store.purge('r1')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('keeps a record that has threads when trashing only without threads', async () => {
+    await store.ensure(record('r1', [thread('t_a')]));
+    expect(await store.trash('r1', { onlyWithoutThreads: true })).toBe(false);
+    expect(await store.read('r1')).not.toBeNull();
+  });
+
+  it('refuses to restore over a review that exists again', async () => {
+    await store.ensure(record('r1', [thread('t_a')]));
+    await store.trash('r1');
+    await store.ensure(record('r1'));
+    await expect(store.restore('r1')).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect((await store.read('r1'))?.threads).toEqual([]);
+    expect(await store.listTrash()).toHaveLength(1);
+  });
+
+  it('keeps every deletion of the same review and restores the newest', async () => {
+    await store.ensure(record('r1', [thread('t_old')]));
+    await store.trash('r1', { now: 1000 });
+    await store.ensure(record('r1', [thread('t_new')]));
+    await store.trash('r1', { now: 2000 });
+
+    expect((await store.listTrash()).map((t) => t.deletedAt)).toEqual([2000, 1000]);
+    await store.restore('r1');
+    expect((await store.read('r1'))?.threads.map((t) => t.id)).toEqual(['t_new']);
+    expect((await store.listTrash()).map((t) => t.deletedAt)).toEqual([1000]);
+  });
+
+  it('purges every trashed record of a review', async () => {
+    await store.ensure(record('r1'));
+    await store.trash('r1', { now: 1000 });
+    await store.ensure(record('r1'));
+    await store.trash('r1', { now: 2000 });
+    await store.ensure(record('r2'));
+    await store.trash('r2');
+
+    await store.purge('r1');
+    expect((await store.listTrash()).map((t) => t.record.id)).toEqual(['r2']);
+  });
+
+  it('purges only records past the retention window, without waiting for the daily GC', async () => {
+    const now = Date.now();
+    await store.ensure(record('old'));
+    await store.trash('old', { now: now - 7 * day - 1000 });
+    await store.ensure(record('recent'));
+    await store.trash('recent', { now: now - 6 * day });
+    writeFileSync(join(home, 'gc-stamp'), 'ran just now\n');
+
+    expect(await store.purgeExpiredTrash(now)).toBe(1);
+    expect((await store.listTrash()).map((t) => t.record.id)).toEqual(['recent']);
+  });
+
+  it('takes the retention window from config.json', async () => {
+    const now = Date.now();
+    await store.ensure(record('r1'));
+    await store.trash('r1', { now: now - 2 * day });
+    expect(await store.purgeExpiredTrash(now)).toBe(0);
+
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ trashRetentionDays: 1 }));
+    expect(await store.purgeExpiredTrash(now)).toBe(1);
+  });
+
+  it('skips a corrupt trashed record when listing', async () => {
+    await store.ensure(record('r1'));
+    await store.trash('r1');
+    writeFileSync(join(home, 'trash', 'r2.1000.json'), '{ not json');
+    expect((await store.listTrash()).map((t) => t.record.id)).toEqual(['r1']);
+  });
+
+  it('keeps the snapshots of a trashed review through garbage collection, then lets them go once it is purged', async () => {
+    const old = new Date(Date.now() - SNAPSHOT_MAX_AGE_MS - 60_000);
+    const hash = await store.writeSnapshot('anchored text');
+    utimesSync(join(home, 'snapshots', `${hash}.txt`), old, old);
+    await store.ensure(record('r1', [thread('t_a', hash)]));
+    await store.trash('r1');
+
+    expect(await store.collectGarbage()).toEqual({ removed: 0 });
+    expect(await store.readSnapshot(hash)).toBe('anchored text');
+
+    await store.purge('r1');
+    expect(await store.collectGarbage()).toEqual({ removed: 1 });
+  });
+
+  it('purges expired trash during garbage collection', async () => {
+    await store.ensure(record('r1'));
+    await store.trash('r1', { now: Date.now() - 8 * day });
+    await store.collectGarbage();
+    expect(await store.listTrash()).toEqual([]);
+  });
+});
+
 describe('snapshot garbage collection', () => {
   const old = new Date(Date.now() - SNAPSHOT_MAX_AGE_MS - 60_000);
 

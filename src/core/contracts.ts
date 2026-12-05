@@ -20,6 +20,7 @@ import type {
   Side,
   Target,
   ThreadStatus,
+  TrashedReviewSummary,
   TreeListing,
 } from '../shared/types.js';
 
@@ -66,6 +67,16 @@ export interface ReviewStore {
    * `onlyWithoutThreads` keeps a record that has threads; resolves whether it was deleted.
    */
   remove(reviewId: string, opts?: { onlyWithoutThreads?: boolean }): Promise<boolean>;
+  /** Like `remove`, but keeps the record in the trash (restorable) until `purgeExpiredTrash` deletes it. */
+  trash(reviewId: string, opts?: { onlyWithoutThreads?: boolean }): Promise<boolean>;
+  /** Trashed records, most recently deleted first; `deletedAt` is epoch ms. */
+  listTrash(): Promise<{ record: ReviewRecord; deletedAt: number }[]>;
+  /** Moves the most recently trashed record back; CONFLICT if the review exists again, NOT_FOUND if none is trashed. */
+  restore(reviewId: string): Promise<void>;
+  /** Deletes every trashed record of the review; NOT_FOUND if none. */
+  purge(reviewId: string): Promise<void>;
+  /** Deletes trashed records older than `trashRetentionDays`; resolves how many. */
+  purgeExpiredTrash(): Promise<number>;
   writeSnapshot(content: string): Promise<string /* sha256 hex */>;
   readSnapshot(hash: string): Promise<string | null>;
   /** Snapshot GC (unreferenced and older than 7 days), at most daily. */
@@ -98,10 +109,17 @@ export interface ReviewService {
   openFile(reviewId: string, absPath: string, extraAllowed: (absPath: string) => boolean): Promise<OpenedFile>;
   setViewed(reviewId: string, path: string, viewed: boolean, hash: string): Promise<void>;
   /**
-   * Deletes the review record and its managed worktree (if any); NOT_FOUND if missing.
+   * Deletes the review's managed worktree (if any) and moves its record to the trash, where `restoreReview` can bring it back
+   * until `trashRetentionDays` pass; NOT_FOUND if missing. `permanent` skips the trash.
    * `onlyWithoutThreads` keeps a review that has threads (e.g. one another process commented on meanwhile); resolves whether it was deleted.
    */
-  deleteReview(reviewId: string, opts?: { onlyWithoutThreads?: boolean }): Promise<boolean>;
+  deleteReview(reviewId: string, opts?: { onlyWithoutThreads?: boolean; permanent?: boolean }): Promise<boolean>;
+  /** Trashed reviews, most recently deleted first. */
+  listTrash(): Promise<TrashedReviewSummary[]>;
+  /** Brings a trashed review back (see `ReviewStore.restore`). */
+  restoreReview(reviewId: string): Promise<void>;
+  /** Permanently deletes a trashed review. */
+  purgeReview(reviewId: string): Promise<void>;
   /** Managed worktrees (for `gutter worktrees`). */
   listWorktrees(): Promise<{ path: string; reviewId: string | null; repoRoot: string | null }[]>;
   pruneWorktrees(): Promise<string[]>;

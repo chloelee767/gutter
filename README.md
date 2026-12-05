@@ -45,7 +45,10 @@ gutter reopen <thread-id>
 gutter edit <comment-id> -m "..."
 gutter rm <thread-id|comment-id>
 gutter reviews [--json]                        # known reviews
-gutter reviews rm <review-id>                  # forget a review (and remove its managed worktree)
+gutter reviews rm <review-id>                  # move a review to the trash (and remove its managed worktree)
+gutter reviews trash [--json]                  # deleted reviews and when they are purged for good
+gutter reviews restore <review-id>             # bring one back from the trash, comments included
+gutter reviews purge <review-id>               # delete one in the trash for good, now
 gutter worktrees [--prune]                     # managed worktrees; --prune removes ones whose review is gone
 gutter guide                                   # guide for AI agents (docs/AGENT_GUIDE.md)
 ```
