@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createCommentService } from './comments.js';
@@ -631,6 +631,21 @@ esac
   it('uses the cwd clone for a PR URL with a matching remote', async () => {
     const { repoRoot } = await service.parseTarget(join(repo), ['https://github.com/ACME/widget/pull/7']);
     expect(repoRoot).toBe(repo);
+  });
+
+  it('roots a web-opened PR at the main checkout when a known review lives in a linked worktree', async () => {
+    const worktree = join(dir, 'wt');
+    gitSync(repo, 'worktree', 'add', '-q', worktree, '-b', 'feature');
+    const local = await service.parseTarget(worktree, []);
+    await service.register(local.repoRoot, local.target);
+
+    const cli = await service.parseTarget(worktree, ['pr', '7']);
+    const cliId = await service.register(cli.repoRoot, cli.target);
+    await service.deleteReview(cliId, { permanent: true });
+
+    const web = await service.openInput('https://github.com/acme/widget/pull/7');
+    expect(web.id).toBe(cliId);
+    expect((await service.list()).find((r) => r.id === web.id)!.repoRoot).toBe(realpathSync(repo));
   });
 
   it('works from a worktree of a bare repository', async () => {

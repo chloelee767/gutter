@@ -41,6 +41,12 @@
     }
   }
 
+  function select(e: MouseEvent & { currentTarget: HTMLInputElement }, id: string) {
+    selection = toggle(selection, id, ids, e.shiftKey);
+    // The browser already flipped the box; a range only adds, so a box that stays selected must be put back.
+    e.currentTarget.checked = selection.ids.has(id);
+  }
+
   function dismissConfirm() {
     confirming = null;
   }
@@ -105,7 +111,7 @@
               class="pick"
               aria-label={`Select ${r.title}`}
               checked={selection.ids.has(r.id)}
-              onclick={(e) => (selection = toggle(selection, r.id, ids, e.shiftKey))}
+              onclick={(e) => select(e, r.id)}
             />
             <span class="main">
               <span class="title">{r.title}</span>

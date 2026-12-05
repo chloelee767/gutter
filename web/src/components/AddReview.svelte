@@ -152,4 +152,8 @@
   .spec {
     width: 200px;
   }
+  code {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
 </style>

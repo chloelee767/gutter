@@ -112,6 +112,11 @@ describe('inspectInput', () => {
       },
     );
 
+    it('input containing a NUL byte', async () => {
+      await expect(service.inspectInput(`${repo}/a\0b`)).rejects.toMatchObject({ name: 'GutterError', code: 'INVALID' });
+      await expect(service.openInput(`${repo}/a\0b`)).rejects.toMatchObject({ name: 'GutterError', code: 'INVALID' });
+    });
+
     it('empty and blank input', async () => {
       await expect(service.inspectInput('')).rejects.toMatchObject({ name: 'GutterError', code: 'INVALID' });
       await expect(service.inspectInput('   ')).rejects.toMatchObject({ name: 'GutterError', code: 'INVALID' });
@@ -199,6 +204,12 @@ describe('openInput', () => {
 
     it.each(['-x', '', '  ', 'https://github.com/acme/widget/pull/7'])('rejects the spec %j', async (spec) => {
       await expect(service.openInput(repo, { mode: 'branch', spec })).rejects.toMatchObject({ name: 'GutterError', code: 'INVALID' });
+    });
+
+    it('opens a branch literally named pr', async () => {
+      gitSync(repo, 'branch', 'pr', 'topic');
+      const { id } = await service.openInput(repo, { mode: 'branch', spec: 'pr' });
+      expect((await service.view(id)).target).toEqual({ kind: 'local', base: 'pr', mergeBase: true });
     });
 
     it('treats the spec as a revision even when a folder has the same name', async () => {

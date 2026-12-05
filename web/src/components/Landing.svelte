@@ -74,6 +74,11 @@
     void reload();
   });
 
+  // Back/forward can restore the page from the bfcache as it was before the navigation.
+  function onpageshow(e: PageTransitionEvent) {
+    if (e.persisted) void reload();
+  }
+
   function startAdd(request: AddRequest) {
     const key = nextKey++;
     pending.unshift({ key, label: pendingLabel(request.inspection, request.choice?.mode), request, error: null });
@@ -91,6 +96,8 @@
       const dismissed = row() === undefined;
       const url = afterAddUrl(result, request.inspection);
       if (!result.restored && !dismissed) {
+        // Going back must not show a spinner for an add that already finished.
+        dismissAdd(key);
         window.location.assign(url);
         return;
       }
@@ -107,8 +114,10 @@
     pending = pending.filter((p) => p.key !== key);
   }
 
-  function select(id: string, range: boolean) {
-    selection = toggle(selection, id, shownIds, range);
+  function select(e: MouseEvent & { currentTarget: HTMLInputElement }, id: string) {
+    selection = toggle(selection, id, shownIds, e.shiftKey);
+    // The browser already flipped the box; a range only adds, so a box that stays selected must be put back.
+    e.currentTarget.checked = selection.ids.has(id);
   }
 
   function toggleAll() {
@@ -139,6 +148,8 @@
     if (failed.length > 0) pushToast(failureText(failed, titles), 'error');
   }
 </script>
+
+<svelte:window {onpageshow} />
 
 <div class="page">
   <TopBar />
@@ -201,7 +212,7 @@
               class="pick"
               aria-label={`Select ${r.title}`}
               checked={selection.ids.has(r.id)}
-              onclick={(e) => select(r.id, e.shiftKey)}
+              onclick={(e) => select(e, r.id)}
             />
             <a class="row" href={`/r/${encodeURIComponent(r.id)}`}>
               <Icon name={r.target.kind === 'pr' ? 'pull-request' : r.target.kind === 'files' ? 'folder' : 'branch'} size={16} />
@@ -298,6 +309,8 @@
     align-items: center;
     gap: 8px;
     padding-left: 12px;
+  }
+  .item:not(.pending) {
     user-select: none; /* shift-click selects a range, not text */
   }
   .item:hover {

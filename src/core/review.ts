@@ -58,7 +58,7 @@ import { githubPermalink } from './permalink.js';
 import { isGitDirPath, listDirectory, walkFiles } from './tree.js';
 import { clonesDir, isValidRelPath, validateRelPath } from './paths.js';
 import { assertAllowedFilesRoot, findFilesRoot, gitRepoRoot, isUnder, mainRepoRoot } from './roots.js';
-import { defaultTitle, forcesPath, parseTargetArgs, reviewIdFor, validateTarget } from './targets.js';
+import { defaultTitle, forcesPath, parseTargetArgs, reviewIdFor, validateTarget, type TargetSpec } from './targets.js';
 import { ensureWorktree, listManagedWorktrees, realpathOrSelf, removeWorktree, withDirLock, worktreePath } from './worktrees.js';
 
 export const MAX_SIDE_BYTES = 50 * 1024 * 1024;
@@ -297,17 +297,13 @@ export class LocalReviewService implements GutterReviewService {
   }
 
   async inspectInput(input: string): Promise<InputInspection> {
-    const inspection = await this.resolveInput(input);
-    if (inspection.kind === 'pr') assertGithubRepoName(inspection);
-    return inspection;
+    return this.resolveInput(input);
   }
 
   async openInput(input: string, choice?: OpenChoice): Promise<OpenResult> {
     const inspection = await this.resolveInput(input);
     if (inspection.kind === 'pr') {
-      // owner/repo come only from the strict URL parse; ensureClone re-validates them before any gh or rm.
       const ref: RepoRef = { owner: inspection.owner, repo: inspection.repo };
-      assertGithubRepoName(ref);
       const repoRoot = (await this.findKnownCheckout(ref)) ?? (await this.ensureClone(ref));
       const { id, restored } = await this.openOrRestore(repoRoot, { kind: 'pr', ...ref, number: inspection.number });
       return { id, path: null, restored };
@@ -330,7 +326,9 @@ export class LocalReviewService implements GutterReviewService {
         if (spec === '') throw new GutterError('INVALID', 'enter a branch, revision or range');
         // A PR URL would parse as a PR target and start a clone; a branch input never means that.
         if (parsePullRequestUrl(spec)) throw new GutterError('INVALID', `not a branch or revision: ${spec}`);
-        opened = { ...(await this.parseDiffTarget(git.repoRoot, [spec])), path: null };
+        // A branch named `pr` is a revision here; as a CLI word it would be the `pr` subcommand.
+        const revision: TargetSpec = spec === 'pr' ? { kind: 'local', base: 'pr', mergeBase: true } : parseTargetArgs([spec]);
+        opened = { ...(await this.resolveDiffSpec(git.repoRoot, revision)), path: null };
         break;
       }
     }
@@ -357,8 +355,12 @@ export class LocalReviewService implements GutterReviewService {
 
   private async resolveInput(input: string): Promise<InputInspection> {
     const text = input.trim();
+    if (text.includes('\0')) throw new GutterError('INVALID', 'not a path or PR URL');
     const pr = parsePullRequestUrl(text);
-    if (pr) return { kind: 'pr', ...pr };
+    if (pr) {
+      assertGithubRepoName(pr);
+      return { kind: 'pr', ...pr };
+    }
 
     const expanded = text === '~' || text.startsWith('~/') ? join(this.userHome, text.slice(1)) : text;
     if (!isAbsolute(expanded)) throw new GutterError('INVALID', 'use an absolute path or ~/...; a PR needs its full URL');
@@ -394,8 +396,11 @@ export class LocalReviewService implements GutterReviewService {
     return word;
   }
 
-  private async parseDiffTarget(cwd: string, args: string[]): Promise<{ repoRoot: string; target: Target }> {
-    const spec = parseTargetArgs(args);
+  private parseDiffTarget(cwd: string, args: string[]): Promise<{ repoRoot: string; target: Target }> {
+    return this.resolveDiffSpec(cwd, parseTargetArgs(args));
+  }
+
+  private async resolveDiffSpec(cwd: string, spec: TargetSpec): Promise<{ repoRoot: string; target: Target }> {
     if (spec.kind === 'pr') return this.parsePrTarget(cwd, spec);
 
     const { repoRoot } = await gitRepoRoot(cwd, this.home);
@@ -438,9 +443,13 @@ export class LocalReviewService implements GutterReviewService {
     const records = [...(await this.store.list()), ...(await this.store.listTrash()).map((t) => t.record)]
       .filter((r) => r.target.kind !== 'files')
       .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+    // A review made in a linked worktree counts as its main checkout, as for a CLI `pr` run there.
+    const mainRoots = await Promise.all(
+      records.filter((r) => existsSync(r.repoRoot)).map((r) => mainRepoRoot(r.repoRoot).then(realpathOrSelf, () => null)),
+    );
     // The gutter clone is checked separately, under the clone lock.
-    const candidates = [...new Set(records.map((r) => r.repoRoot))].filter(
-      (root) => existsSync(root) && root !== clone && root !== realpathOrSelf(clone),
+    const candidates = [...new Set(mainRoots)].filter(
+      (root): root is string => root !== null && root !== clone && root !== realpathOrSelf(clone),
     );
     for (const root of candidates) {
       if (await this.hasGithubRemote(root, ref)) return root;

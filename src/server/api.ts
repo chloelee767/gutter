@@ -39,6 +39,16 @@ const ID = '([A-Za-z0-9_-]+)';
 
 const MAX_INPUT_LENGTH = 4096;
 
+/** The trash can hold several copies of one review id (deleted, reopened, deleted again); the page shows one row per id. */
+function newestPerReview<T extends { id: string; deletedAt: string }>(trashed: T[]): T[] {
+  const newest = new Map<string, T>();
+  for (const entry of trashed) {
+    const seen = newest.get(entry.id);
+    if (!seen || entry.deletedAt > seen.deletedAt) newest.set(entry.id, entry);
+  }
+  return [...newest.values()];
+}
+
 function requireInput(body: Record<string, unknown>): string {
   const input = requireString(body.input, 'input');
   if (input.length > MAX_INPUT_LENGTH) throw new GutterError('INVALID', `"input" is longer than ${MAX_INPUT_LENGTH} characters`);
@@ -196,7 +206,7 @@ const routes: Route[] = [
       return ctx.reviews.openInput(requireInput(body), parseOpenChoice(body.choice));
     },
   },
-  { method: 'GET', pattern: /^\/api\/trash$/, handler: ({ ctx }) => ctx.reviews.listTrash() },
+  { method: 'GET', pattern: /^\/api\/trash$/, handler: async ({ ctx }) => newestPerReview(await ctx.reviews.listTrash()) },
   {
     method: 'POST',
     pattern: new RegExp(`^/api/trash/${ID}/restore$`),

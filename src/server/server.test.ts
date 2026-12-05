@@ -529,6 +529,22 @@ describe('trash', () => {
     expect((await api(`/api/trash/${reviewId}`, { method: 'DELETE' })).status).toBe(404);
   });
 
+  it('lists one row per review, the newest trashed copy, when the same review was deleted twice', async () => {
+    const target = { kind: 'local', base: 'HEAD', mergeBase: false } as const;
+    await services.store.trash(reviewId, { now: 1_000 });
+    await services.reviews.register(repo, target);
+    await services.store.trash(reviewId, { now: 2_000 });
+
+    const trash = await json<{ id: string; deletedAt: string }[]>('/api/trash');
+    expect(trash.map((r) => r.id)).toEqual([reviewId]);
+    expect(trash[0]!.deletedAt).toBe(new Date(2_000).toISOString());
+
+    expect(await json(`/api/trash/${reviewId}/restore`, { method: 'POST' })).toEqual({ ok: true });
+    expect(await json<{ id: string }[]>('/api/trash')).toEqual([expect.objectContaining({ id: reviewId })]);
+    expect(await json(`/api/trash/${reviewId}`, { method: 'DELETE' })).toEqual({ ok: true });
+    expect(await json('/api/trash')).toEqual([]);
+  });
+
   it('requires X-Gutter to restore or purge', async () => {
     expect((await fetch(`${server.url}/api/trash/${reviewId}/restore`, { method: 'POST' })).status).toBe(403);
     expect((await fetch(`${server.url}/api/trash/${reviewId}`, { method: 'DELETE' })).status).toBe(403);
