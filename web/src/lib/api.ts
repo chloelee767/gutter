@@ -1,10 +1,13 @@
 // Typed wrappers for every gutter HTTP endpoint (DESIGN §6.1).
 import type {
   FileDiff,
+  InputInspection,
   LspRequest,
   LspResponse,
   LspStatus,
+  OpenChoice,
   OpenedFile,
+  OpenResult,
   Permalink,
   PermalinkRequest,
   ResolvedThread,
@@ -13,6 +16,7 @@ import type {
   Side,
   Target,
   ThreadStatus,
+  TrashedReviewSummary,
   TreeListing,
 } from '../../../src/shared/types';
 import { request } from './http';
@@ -30,6 +34,13 @@ export const api = {
   registerReview: (repoRoot: string, target: Target) => request<{ id: string }>('POST', '/api/reviews', { repoRoot, target }),
   getReview: (id: string, opts?: Opts) => request<ReviewView>('GET', `/api/reviews/${enc(id)}`, undefined, opts),
   refreshReview: (id: string) => request<ReviewView>('POST', `/api/reviews/${enc(id)}/refresh`),
+  deleteReview: (id: string) => request<{ ok: boolean }>('DELETE', `/api/reviews/${enc(id)}`),
+
+  inspect: (input: string, opts?: Opts) => request<InputInspection>('POST', '/api/inspect', { input }, opts),
+  openInput: (input: string, choice?: OpenChoice) => request<OpenResult>('POST', '/api/open', { input, choice }),
+  listTrash: () => request<TrashedReviewSummary[]>('GET', '/api/trash'),
+  restoreReview: (id: string) => request<{ ok: boolean }>('POST', `/api/trash/${enc(id)}/restore`),
+  purgeReview: (id: string) => request<{ ok: boolean }>('DELETE', `/api/trash/${enc(id)}`),
 
   getFile: (id: string, path: string, opts?: Opts) =>
     request<FileDiff>('GET', `/api/reviews/${enc(id)}/file?path=${enc(path)}`, undefined, opts),
