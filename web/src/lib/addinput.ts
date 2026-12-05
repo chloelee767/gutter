@@ -18,9 +18,9 @@ export function canSubmit(i: InputInspection, picked: PathChoice, spec: string):
   return i.kind === 'pr' || picked !== 'branch' || spec.trim() !== '';
 }
 
-export function pendingLabel(i: InputInspection): string {
+export function pendingLabel(i: InputInspection, picked: PathChoice = i.kind === 'path' ? defaultPathChoice(i) : 'files'): string {
   if (i.kind === 'pr') return `${i.owner}/${i.repo}#${i.number}`;
-  return i.git ? i.git.repoRoot : `files review of ${i.filesRoot.root}`;
+  return i.git && picked !== 'files' ? i.git.repoRoot : `files review of ${i.filesRoot.root}`;
 }
 
 /** The route CLI users land on after opening: the review, focused on the path for a files review. */

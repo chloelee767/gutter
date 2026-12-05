@@ -71,6 +71,12 @@ describe('pendingLabel', () => {
 
   it('labels a path in a git repo by the repo root', () => {
     expect(pendingLabel(gitDir)).toBe('/code/foo');
+    expect(pendingLabel(gitDir, 'local')).toBe('/code/foo');
+    expect(pendingLabel(gitDir, 'branch')).toBe('/code/foo');
+  });
+
+  it('labels a files pick in a git repo as a files review of its files root', () => {
+    expect(pendingLabel(gitDir, 'files')).toBe('files review of /code/foo');
   });
 });
 

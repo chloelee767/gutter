@@ -18,12 +18,17 @@ export const toasts = $state<Toast[]>([]);
 let nextId = 1;
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 
-function schedule(id: number, kind: Toast['kind']): void {
-  const old = timers.get(id);
+export function toastDurationMs(toast: Pick<Toast, 'kind' | 'action'>): number {
+  // Errors and action toasts (eg. Undo) stay long enough to read and to click.
+  return toast.kind === 'error' || toast.action ? 8000 : 3500;
+}
+
+function schedule(toast: Toast): void {
+  const old = timers.get(toast.id);
   if (old) clearTimeout(old);
   timers.set(
-    id,
-    setTimeout(() => dismissToast(id), kind === 'error' ? 8000 : 3500),
+    toast.id,
+    setTimeout(() => dismissToast(toast.id), toastDurationMs(toast)),
   );
 }
 
@@ -32,13 +37,14 @@ export function pushToast(message: string, kind: Toast['kind'] = 'info', action?
   const existing = action ? undefined : toasts.find((t) => t.message === message && t.kind === kind && !t.action);
   if (existing) {
     existing.count++;
-    schedule(existing.id, kind);
+    schedule(existing);
     return;
   }
   const id = nextId++;
-  toasts.push({ id, message, kind, count: 1, ...(action ? { action } : {}) });
+  const toast: Toast = { id, message, kind, count: 1, ...(action ? { action } : {}) };
+  toasts.push(toast);
   if (toasts.length > 5) dismissToast(toasts[0].id);
-  schedule(id, kind);
+  schedule(toast);
 }
 
 export function dismissToast(id: number): void {
