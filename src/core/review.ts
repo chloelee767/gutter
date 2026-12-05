@@ -12,6 +12,7 @@ import type {
   FileSide,
   FileStatus,
   InputInspection,
+  OpenChoice,
   OpenedFile,
   OpenResult,
   Permalink,
@@ -292,8 +293,50 @@ export class LocalReviewService implements GutterReviewService {
     return this.resolveInput(input);
   }
 
-  async openInput(): Promise<OpenResult> {
-    throw new GutterError('UNAVAILABLE', 'not implemented');
+  async openInput(input: string, choice?: OpenChoice): Promise<OpenResult> {
+    const inspection = await this.resolveInput(input);
+    if (inspection.kind === 'pr') throw new GutterError('UNAVAILABLE', 'not implemented');
+
+    const { absPath, git } = inspection;
+    const mode: OpenChoice = choice ?? { mode: git ? 'local' : 'files' };
+    let opened: { repoRoot: string; target: Target; path: string | null };
+    switch (mode.mode) {
+      case 'files':
+        opened = await this.parseTarget(dirname(absPath), [absPath]);
+        break;
+      case 'local':
+        if (!git) throw new GutterError('INVALID', 'not in a git repository');
+        opened = await this.parseTarget(git.repoRoot, []);
+        break;
+      case 'branch': {
+        if (!git) throw new GutterError('INVALID', 'not in a git repository');
+        const spec = mode.spec.trim();
+        if (spec === '') throw new GutterError('INVALID', 'enter a branch, revision or range');
+        // A PR URL would parse as a PR target and start a clone; a branch input never means that.
+        if (parsePullRequestUrl(spec)) throw new GutterError('INVALID', `not a branch or revision: ${spec}`);
+        opened = { ...(await this.parseDiffTarget(git.repoRoot, [spec])), path: null };
+        break;
+      }
+    }
+    const { id, restored } = await this.openOrRestore(opened.repoRoot, opened.target);
+    return { id, path: opened.target.kind === 'files' ? opened.path : null, restored };
+  }
+
+  /** Registers the review, first bringing back a trashed one with the same id so its comments return. */
+  private async openOrRestore(repoRoot: string, target: Target): Promise<{ id: string; restored: boolean }> {
+    const id = reviewIdFor(realpathOrSelf(repoRoot), validateTarget(target));
+    let restored = false;
+    if (!(await this.store.read(id)) && (await this.store.listTrash()).some((t) => t.record.id === id)) {
+      try {
+        await this.restoreReview(id);
+        restored = true;
+      } catch (err) {
+        // Another open restored it (or recreated it) first; register below finds that record.
+        if (!(err instanceof GutterError && (err.code === 'CONFLICT' || err.code === 'NOT_FOUND'))) throw err;
+      }
+    }
+    if (!restored) await this.register(repoRoot, target);
+    return { id, restored };
   }
 
   private async resolveInput(input: string): Promise<InputInspection> {

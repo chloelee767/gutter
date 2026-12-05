@@ -103,6 +103,7 @@ export interface ReviewService {
   /**
    * Open (register) a review from a pasted PR URL or path. `choice` applies to paths only and defaults to `files` outside git, `local` inside.
    * A trashed review with the same id is restored instead of recreated (`restored: true`).
+   * `files` returns the root-relative `path` to focus; `branch` needs a revision or range (INVALID if empty or unknown); `local` and `branch` need a git work tree.
    */
   openInput(input: string, choice?: OpenChoice): Promise<OpenResult>;
   /** Create (or find) the review record; returns its id. Does not fetch/create worktrees. */
