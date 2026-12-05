@@ -124,6 +124,26 @@ export interface TrashedReviewSummary extends ReviewSummary {
   purgeAt: string; // ISO: when it is deleted for good
 }
 
+/** What a pasted PR URL or path points at, before anything is opened (see `ReviewService.inspectInput`). */
+export type InputInspection =
+  | { kind: 'pr'; owner: string; repo: string; number: number }
+  | {
+      kind: 'path';
+      absPath: string;
+      isDir: boolean;
+      git: { repoRoot: string } | null; // set when the path is inside a git work tree
+      filesRoot: { root: string; path: string }; // where a files review of it would be rooted, and the path within
+    };
+
+/** How to open a path input: a files review, local changes against HEAD, or a branch/range diff. Ignored for PR input. */
+export type OpenChoice = { mode: 'files' } | { mode: 'local' } | { mode: 'branch'; spec: string };
+
+export interface OpenResult {
+  id: string;
+  path: string | null; // root-relative path to focus for files reviews, else null
+  restored: boolean; // the review was brought back from the trash
+}
+
 export interface FileSide {
   content: string | null; // null: absent on this side (added/deleted), binary, or too large
   hash: string | null; // sha256 hex of content

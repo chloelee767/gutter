@@ -11,7 +11,9 @@ import type {
   FileEntry,
   FileSide,
   FileStatus,
+  InputInspection,
   OpenedFile,
+  OpenResult,
   Permalink,
   PermalinkRequest,
   PullRequestInfo,
@@ -50,7 +52,7 @@ import {
   tryResolveCommit,
   untrackedFiles,
 } from './git.js';
-import { cloneRepo, githubRemoteUrls, pickRemote, viewPullRequest, type PullRequestDetails, type RepoRef } from './github.js';
+import { cloneRepo, githubRemoteUrls, parsePullRequestUrl, pickRemote, viewPullRequest, type PullRequestDetails, type RepoRef } from './github.js';
 import { githubPermalink } from './permalink.js';
 import { isGitDirPath, listDirectory, walkFiles } from './tree.js';
 import { clonesDir, isValidRelPath, validateRelPath } from './paths.js';
@@ -284,6 +286,35 @@ export class LocalReviewService implements GutterReviewService {
     }
     if (opts.root !== undefined) throw new GutterError('INVALID', '--root needs a path target, e.g. gutter --root <dir> <path>');
     return { ...(await this.parseDiffTarget(cwd, args)), path: null };
+  }
+
+  async inspectInput(input: string): Promise<InputInspection> {
+    return this.resolveInput(input);
+  }
+
+  async openInput(): Promise<OpenResult> {
+    throw new GutterError('UNAVAILABLE', 'not implemented');
+  }
+
+  private async resolveInput(input: string): Promise<InputInspection> {
+    const text = input.trim();
+    const pr = parsePullRequestUrl(text);
+    if (pr) return { kind: 'pr', ...pr };
+
+    const expanded = text === '~' || text.startsWith('~/') ? join(this.userHome, text.slice(1)) : text;
+    if (!isAbsolute(expanded)) throw new GutterError('INVALID', 'use an absolute path or ~/...; a PR needs its full URL');
+    const absPath = realpathOrSelf(resolve(expanded));
+    const info = statSync(absPath, { throwIfNoEntry: false });
+    if (!info) throw new GutterError('INVALID', `does not exist: ${text}`);
+
+    const isDir = info.isDirectory();
+    const existingRoots = (await this.store.list()).filter((r) => r.target.kind === 'files').map((r) => r.repoRoot);
+    const filesRoot = await findFilesRoot(absPath, { existingRoots, home: this.userHome, gutterHome: this.home });
+    const git = await gitRepoRoot(isDir ? absPath : dirname(absPath), this.home).then(
+      ({ repoRoot }) => ({ repoRoot }),
+      () => null,
+    );
+    return { kind: 'path', absPath, isDir, git, filesRoot };
   }
 
   /** The single target word when it names a path (`./x`, `../x`, `/x`, `.`, `..`, or an existing path that is not also a revision). */

@@ -6,11 +6,14 @@
 
 import type {
   FileDiff,
+  InputInspection,
   LspFiles,
   LspRequest,
   LspResponse,
   LspStatus,
+  OpenChoice,
   OpenedFile,
+  OpenResult,
   Permalink,
   PermalinkRequest,
   ResolvedThread,
@@ -92,6 +95,16 @@ export interface ReviewService {
    * `root` (`--root`) overrides the files review root; it must contain the path.
    */
   parseTarget(cwd: string, args: string[], opts?: { root?: string }): Promise<{ repoRoot: string; target: Target; path: string | null }>;
+  /**
+   * Classify a pasted PR URL or absolute path (a leading `~` expands to the user's home), without side effects or network.
+   * INVALID if it is neither, the path does not exist, or its files review root is refused (e.g. `/`, the user's home).
+   */
+  inspectInput(input: string): Promise<InputInspection>;
+  /**
+   * Open (register) a review from a pasted PR URL or path. `choice` applies to paths only and defaults to `files` outside git, `local` inside.
+   * A trashed review with the same id is restored instead of recreated (`restored: true`).
+   */
+  openInput(input: string, choice?: OpenChoice): Promise<OpenResult>;
   /** Create (or find) the review record; returns its id. Does not fetch/create worktrees. */
   register(repoRoot: string, target: Target): Promise<string>;
   list(): Promise<ReviewSummary[]>;
