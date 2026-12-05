@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatCounts, formatRevs, lspLanguageLabel, revsLabel } from './format';
+import { formatCounts, formatRevs, lspLanguageLabel, purgeIn, revsLabel } from './format';
 
 describe('formatRevs', () => {
   it('local changes: base then working tree, like the review header', () => {
@@ -52,5 +52,23 @@ describe('lspLanguageLabel', () => {
     expect(lspLanguageLabel('typescript')).toBe('ts');
     expect(lspLanguageLabel('go')).toBe('go');
     expect(lspLanguageLabel('zig')).toBe('zig');
+  });
+});
+
+describe('purgeIn', () => {
+  const now = Date.parse('2026-12-05T12:00:00Z');
+
+  it('rounds the days left up', () => {
+    expect(purgeIn('2026-12-12T12:00:00Z', now)).toBe('purged in 7 days');
+    expect(purgeIn('2026-12-08T00:00:00Z', now)).toBe('purged in 3 days');
+  });
+
+  it('says 1 day when a day is left', () => {
+    expect(purgeIn('2026-12-06T12:00:00Z', now)).toBe('purged in 1 day');
+  });
+
+  it('says today when less than a day is left or the time has passed', () => {
+    expect(purgeIn('2026-12-06T11:59:00Z', now)).toBe('purged today');
+    expect(purgeIn('2026-12-01T12:00:00Z', now)).toBe('purged today');
   });
 });

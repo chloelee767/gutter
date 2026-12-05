@@ -16,3 +16,8 @@ export async function runBulk(ids: readonly string[], run: (id: string) => Promi
   }
   return result;
 }
+
+/** One `<title>: <message>` line per failure, for an error toast; an id with no known title is shown as the id. */
+export function failureText(failed: BulkResult['failed'], titles: ReadonlyMap<string, string>): string {
+  return failed.map((f) => `${titles.get(f.id) ?? f.id}: ${f.message}`).join('\n');
+}

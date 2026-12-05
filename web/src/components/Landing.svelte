@@ -1,9 +1,9 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import type { ReviewSummary } from '../../../src/shared/types';
+  import type { ReviewSummary, TrashedReviewSummary } from '../../../src/shared/types';
   import { afterAddUrl, pendingLabel } from '../lib/addinput';
   import { api } from '../lib/api';
-  import { runBulk } from '../lib/bulk';
+  import { failureText, runBulk } from '../lib/bulk';
   import { relativeTime } from '../lib/comments/format';
   import { revsLabel } from '../lib/format';
   import { emptySelection, pruneTo, selectAll, toggle } from '../lib/selection';
@@ -12,6 +12,7 @@
   import Icon from './Icon.svelte';
   import Revs from './Revs.svelte';
   import TopBar from './TopBar.svelte';
+  import TrashSection from './TrashSection.svelte';
 
   interface PendingAdd {
     key: number;
@@ -22,6 +23,8 @@
 
   let reviews = $state<ReviewSummary[] | null>(null);
   let error = $state<string | null>(null);
+  let trash = $state<TrashedReviewSummary[]>([]);
+  let trashError = $state<string | null>(null);
   let filter = $state('');
   let selection = $state(emptySelection);
   let pending = $state<PendingAdd[]>([]);
@@ -46,12 +49,24 @@
   });
 
   async function reload() {
-    try {
-      reviews = await api.listReviews();
+    // Independent: a trash failure must not hide the review list.
+    const [list, trashed] = await Promise.allSettled([api.listReviews(), api.listTrash()]);
+    if (list.status === 'fulfilled') {
+      reviews = list.value;
       error = null;
-    } catch (err) {
-      error = (err as Error).message;
+    } else {
+      error = (list.reason as Error).message;
     }
+    if (trashed.status === 'fulfilled') {
+      trash = trashed.value;
+      trashError = null;
+    } else {
+      trashError = (trashed.reason as Error).message;
+    }
+  }
+
+  function titleOf(): Map<string, string> {
+    return new Map([...trash, ...(reviews ?? [])].map((r) => [r.id, r.title]));
   }
 
   $effect(() => {
@@ -103,7 +118,7 @@
   async function deleteReviews(ids: string[]) {
     if (deleting || ids.length === 0) return;
     deleting = true;
-    const titles = new Map((reviews ?? []).map((r) => [r.id, r.title]));
+    const titles = titleOf();
     const result = await runBulk(ids, api.deleteReview);
     await reload();
     deleting = false;
@@ -117,12 +132,11 @@
   async function undoDelete(ids: string[]) {
     const result = await runBulk(ids, api.restoreReview);
     await reload();
-    reportFailures(result.failed, new Map((reviews ?? []).map((r) => [r.id, r.title])));
+    reportFailures(result.failed, titleOf());
   }
 
   function reportFailures(failed: { id: string; message: string }[], titles: Map<string, string>) {
-    if (failed.length === 0) return;
-    pushToast(failed.map((f) => `${titles.get(f.id) ?? f.id}: ${f.message}`).join('\n'), 'error');
+    if (failed.length > 0) pushToast(failureText(failed, titles), 'error');
   }
 </script>
 
@@ -209,6 +223,13 @@
       {#if reviews.length > 0 && shown.length === 0}
         <p class="none faint">No reviews match the filter.</p>
       {/if}
+    {/if}
+    <TrashSection items={trash} onchange={() => void reload()} />
+    {#if trashError}
+      <p class="none faint">
+        Could not load the trash: {trashError}
+        <button class="btn sm ghost" onclick={reload}>Retry</button>
+      </p>
     {/if}
   </main>
 </div>

@@ -31,6 +31,8 @@ A path opens a **files review** rooted at its git repo (or an existing files rev
 
 `gutter` registers the review, reuses a running server or starts one in the foreground (port 4488, or the next free one), and opens `http://127.0.0.1:<port>/r/<review-id>`. `--no-open` only prints the URL; `--port` picks the port; `gutter serve` just runs the server. Ctrl-C stops the server and its language servers.
 
+The home page (`/`) can also add a review (paste a PR URL or a path), delete reviews in bulk (with Undo) and restore or purge them from its Trash section.
+
 In the UI press `?` for the keyboard shortcuts (file navigation, viewed state, comments, go to definition / references, palette), including vim keys (on by default; turn off in the View settings menu).
 
 ### Comments from the CLI (and for AI agents)

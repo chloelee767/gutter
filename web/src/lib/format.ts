@@ -68,3 +68,13 @@ const SHORT_LANGUAGES: Record<string, string> = { typescript: 'ts', javascript: 
 export function lspLanguageLabel(languageId: string): string {
   return SHORT_LANGUAGES[languageId] ?? languageId;
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** When a trashed review is deleted for good, in days (rounded up); under a day left, or past, is "today". */
+export function purgeIn(purgeAt: string, now: number): string {
+  const msLeft = Date.parse(purgeAt) - now;
+  if (msLeft < DAY_MS) return 'purged today';
+  const days = Math.ceil(msLeft / DAY_MS);
+  return days === 1 ? 'purged in 1 day' : `purged in ${days} days`;
+}
